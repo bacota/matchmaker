@@ -101,7 +101,7 @@ object RegisterGames {
         } yield ()
 
     /** The engine's `game.json`, with this deployment's url, identity and character page put in. */
-    private def gameOf(engine: Engine): Game = {
+    private[api] def gameOf(engine: Engine): Game = {
         val json = ujson.read(Files.readString(Path.of(engine.definition)))
         json("url") = engine.url
         json("externalId") = engine.externalId

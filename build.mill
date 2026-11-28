@@ -310,6 +310,12 @@ object matchmaker extends ScalaModule {
         mvn"org.typelevel::otel4s-core-trace:0.11.2",
         mvn"org.typelevel::otel4s-core-metrics:0.11.2"
       )
+
+      // Where `RegisterGamesSpec` finds every engine's game.json. Absolute, because tests run in a
+      // sandbox directory of their own rather than the workspace.
+      def forkEnv = Task {
+        super.forkEnv() + ("ENGINES_DIR" -> (mill.api.BuildCtx.workspaceRoot / "engines").toString)
+      }
     }
   }
 
