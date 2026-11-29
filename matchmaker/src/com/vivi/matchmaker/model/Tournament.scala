@@ -130,7 +130,7 @@ case class Tournament(
 object Tournament {
 
     /** The fewest entries, none withdrawn, that a tournament of `game` may start with: enough for one match, and never
-      * fewer than two. The start refuses fewer, and the Start Competition buttons are shown only from this many.
+      * fewer than two. The start refuses fewer, and the Start buttons are shown only from this many.
       */
     def leastToStart(game: Game): Int = math.max(2, game.requiredSeats)
 }
