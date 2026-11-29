@@ -54,6 +54,7 @@ h1,
 h2,
 h3,
 h4,
+h5,
 button {
   overflow-wrap: normal;
 }
@@ -1686,6 +1687,13 @@ h3[tabindex="-1"]:focus-visible {
 
 .competition-form .with-tip:has(> label > input[type="checkbox"]) > .tip-toggle {
   margin: -10px 0;
+}
+
+/* "Optional Settings", under the form's "Settings": a step down from it, but not the browser's
+   small h5. */
+.competition-form h5 {
+  font-size: 1rem;
+  margin: 1rem 0 0.5rem;
 }
 
 /* A just-made access code: one tap selects all of it, for copying by hand when the Copy button cannot. */

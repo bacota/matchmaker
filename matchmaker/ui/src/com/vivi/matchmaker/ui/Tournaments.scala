@@ -1854,6 +1854,38 @@ object Tournaments {
                 } else emptyNode
               ),
           h4(Headings.tournaments.settings),
+          if (existing.isDefined) emptyNode
+          else {
+              val joinCaption = labelOf("competition.join", Labels.competition.join)
+              div(
+                checkbox(
+                  caption = joinCaption,
+                  v = join,
+                  tip = tipOf("competition.join", Tips.competition.join),
+                  onChoose = _ => hasChosenJoin = true
+                ),
+                if (!isCharacterGame) emptyNode
+                else
+                    field(
+                      labelOf("competition.enterWith", Labels.competition.enterWith)
+                          .combineWith(join.signal, joinCaption)
+                          .map((caption, isOn, shown) => caption.filter(_ => isOn && shown.isDefined)),
+                      select(
+                        onChange.mapToValue --> (v => joinWith.set(v.toLongOption.map(CharacterId(_)))),
+                        option(value := "", "Choose a character"),
+                        children <-- Store.charactersByGame.signal.map(
+                          _.getOrElse(game.gameId, Seq.empty).map(c =>
+                              option(
+                                value := c.characterId.value.toString,
+                                selected <-- joinWith.signal.map(_.contains(c.characterId)),
+                                c.name
+                              )
+                          )
+                        )
+                      )
+                    )
+              )
+          },
           checkbox(
             caption = labelOf("competition.invitational", Labels.competition.invitational),
             v = invitational,
@@ -1903,37 +1935,10 @@ object Tournaments {
             v = live,
             tip = tipOf("competition.live", Tips.competition.live)
           ),
-          number(
-            caption = labelOf("competition.maxEntrants", Labels.competition.maxEntrants),
-            v = maxEntrants,
-            tip = tipOf("competition.maxEntrants", Tips.competition.maxEntrants)
-          ),
           checkbox(
             caption = labelOf("competition.autoStart", Labels.competition.autoStart),
             v = autoStart,
             tip = tipOf("competition.autoStart", Tips.competition.autoStart)
-          ),
-          Views.tipField(
-            id = freshTipId(s"$key-tip"),
-            caption = labelOf("competition.plannedStart", Labels.competition.plannedStart),
-            text = tipOf("competition.plannedStart", Tips.competition.plannedStart)
-          )(
-            input(
-              tpe := "datetime-local",
-              controlled(value <-- plannedStart.signal, onInput.mapToValue --> plannedStart)
-            )
-          ),
-          // The game's own settings, as a challenge offers them: copied to every match, and so to the engine.
-          GameSettingsFields.parameterFields(game, parameters),
-          number(
-            caption = labelOf("competition.minRating", Labels.competition.minRating),
-            v = minRating,
-            tip = tipOf("competition.minRating", Tips.competition.minRating)
-          ),
-          number(
-            caption = labelOf("competition.maxRating", Labels.competition.maxRating),
-            v = maxRating,
-            tip = tipOf("competition.maxRating", Tips.competition.maxRating)
           ),
           number(
             caption = labelOf("competition.entries", Labels.competition.entries),
@@ -1960,38 +1965,34 @@ object Tournaments {
                 unit = turnUnit
               )
           else emptyNode,
-          if (existing.isDefined) emptyNode
-          else {
-              val joinCaption = labelOf("competition.join", Labels.competition.join)
-              div(
-                checkbox(
-                  caption = joinCaption,
-                  v = join,
-                  tip = tipOf("competition.join", Tips.competition.join),
-                  onChoose = _ => hasChosenJoin = true
-                ),
-                if (!isCharacterGame) emptyNode
-                else
-                    field(
-                      labelOf("competition.enterWith", Labels.competition.enterWith)
-                          .combineWith(join.signal, joinCaption)
-                          .map((caption, isOn, shown) => caption.filter(_ => isOn && shown.isDefined)),
-                      select(
-                        onChange.mapToValue --> (v => joinWith.set(v.toLongOption.map(CharacterId(_)))),
-                        option(value := "", "Choose a character"),
-                        children <-- Store.charactersByGame.signal.map(
-                          _.getOrElse(game.gameId, Seq.empty).map(c =>
-                              option(
-                                value := c.characterId.value.toString,
-                                selected <-- joinWith.signal.map(_.contains(c.characterId)),
-                                c.name
-                              )
-                          )
-                        )
-                      )
-                    )
-              )
-          },
+          // The game's own settings, as a challenge offers them: copied to every match, and so to the engine.
+          GameSettingsFields.parameterFields(game, parameters),
+          h5(Headings.tournaments.optionalSettings),
+          number(
+            caption = labelOf("competition.maxEntrants", Labels.competition.maxEntrants),
+            v = maxEntrants,
+            tip = tipOf("competition.maxEntrants", Tips.competition.maxEntrants)
+          ),
+          Views.tipField(
+            id = freshTipId(s"$key-tip"),
+            caption = labelOf("competition.plannedStart", Labels.competition.plannedStart),
+            text = tipOf("competition.plannedStart", Tips.competition.plannedStart)
+          )(
+            input(
+              tpe := "datetime-local",
+              controlled(value <-- plannedStart.signal, onInput.mapToValue --> plannedStart)
+            )
+          ),
+          number(
+            caption = labelOf("competition.minRating", Labels.competition.minRating),
+            v = minRating,
+            tip = tipOf("competition.minRating", Tips.competition.minRating)
+          ),
+          number(
+            caption = labelOf("competition.maxRating", Labels.competition.maxRating),
+            v = maxRating,
+            tip = tipOf("competition.maxRating", Tips.competition.maxRating)
+          ),
           div(
             cls := "row",
             busyButton(
