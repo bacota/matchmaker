@@ -237,6 +237,36 @@ object Router {
             case ("GET", "games" :: gameId :: "admins" :: Nil) =>
                 withGameId(gameId)(id => ok(services.gameAdmins.list(id, caller)))
 
+            /* The game screen's one request: everything it shows as it is opened, in place of the ten
+             * requests its sections used to make. The query is `/me/matches/completed`'s, for the
+             * screen's completed list; a `gameId` in it is ignored, the list being this game's. The
+             * per-section routes stay, for each section's refresh, its paging, and every other screen. */
+            case ("GET", "games" :: gameId :: "screen" :: Nil) =>
+                withGameId(gameId)(gid =>
+                    withCompletedQuery(request)(query =>
+                        gameScope(services, request).flatMap(games =>
+                            ok(
+                              services.gameScreen
+                                  .screen(gameId = gid, callerExternalId = caller, games = games, query = query)
+                                  .map(screen =>
+                                      TournamentJson.GameScreen(
+                                        completed = screen.completed,
+                                        results = screen.results.map(resultView),
+                                        tournaments = screen.tournaments,
+                                        tournamentModels = screen.tournamentModels,
+                                        allTournamentModels = screen.allTournamentModels,
+                                        characters = screen.characters,
+                                        admins = screen.admins,
+                                        barredGames = screen.barredGames,
+                                        leaderboard = screen.leaderboard,
+                                        standing = screen.standing
+                                      )
+                                  )
+                            )
+                        )
+                    )
+                )
+
             case ("PUT", "games" :: gameId :: "admins" :: playerId :: Nil) =>
                 withGameId(gameId)(gid =>
                     withPlayerId(playerId)(pid =>
@@ -528,22 +558,7 @@ object Router {
                         ok(
                           services.matches
                               .results(callerExternalId = caller, games = games, query = query)
-                              .map(_.map { r =>
-                                  Json.ParticipantResultView(
-                                    gameId = r.gameId,
-                                    matchId = r.matchId,
-                                    participantId = r.participantId,
-                                    nickname = r.nickname,
-                                    roleName = r.roleName,
-                                    rank = r.rank,
-                                    scores = r.scores.view.mapValues(JsonValues.fromScala).toMap,
-                                    isWinner = r.isWinner,
-                                    isForfeit = r.isForfeit,
-                                    timeTaken = r.timeTaken,
-                                    eloStart = r.eloStart,
-                                    eloDelta = r.eloDelta
-                                  )
-                              })
+                              .map(_.map(resultView))
                         )
                     )
                 )
@@ -1087,6 +1102,23 @@ object Router {
     }
 
     private val MaxCompletedPage = 10000
+
+    /* One line of a finished match's result table on its way out, for `/me/results` and the game screen alike. */
+    private def resultView(r: ParticipantResult): Json.ParticipantResultView =
+        Json.ParticipantResultView(
+          gameId = r.gameId,
+          matchId = r.matchId,
+          participantId = r.participantId,
+          nickname = r.nickname,
+          roleName = r.roleName,
+          rank = r.rank,
+          scores = r.scores.view.mapValues(JsonValues.fromScala).toMap,
+          isWinner = r.isWinner,
+          isForfeit = r.isForfeit,
+          timeTaken = r.timeTaken,
+          eloStart = r.eloStart,
+          eloDelta = r.eloDelta
+        )
 
     /* `?role=`, when there is one: which role's ratings are asked about, rather than the overall ones. */
     private def withRoleQuery(request: Request)(f: Option[GameRoleId] => IO[Response]): IO[Response] =

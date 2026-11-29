@@ -276,6 +276,33 @@ class GameScopeSpec extends FunSuite {
         check("barred")(games => services.engineAccess.barred(f.player.externalId, games))
     }
 
+    test("GameScreenService.screen") {
+        val f = fixture
+        run(TestSession.resource.use { session =>
+            val repo = new EngineAccessRepo(session)
+            List(f.first, f.second).traverse_(g =>
+                repo.unrestrict(EngineId(g.externalId)) *> repo.restrict(EngineId(g.externalId), f.watcher.playerId)
+            )
+        })
+        def screen(game: Game) =
+            services.gameScreen.screen(
+              gameId = game.gameId,
+              callerExternalId = f.player.externalId,
+              games = f.onlyFirst,
+              query = CompletedQuery()
+            )
+        val (shown, hidden) = run((screen(f.first), screen(f.second)).tupled)
+        assert(shown.completed.matches.nonEmpty)
+        assertEquals(shown.completed.matches.map(_.gameId).toSet, Set(f.first.gameId))
+        assert(shown.results.nonEmpty)
+        assertEquals(shown.results.map(_.gameId).toSet, Set(f.first.gameId))
+        assertEquals(shown.barredGames, List(f.first.gameId))
+        // A game the site does not show: none of its matches, and still only the site's barred games.
+        assertEquals(hidden.completed.matches.toList, Nil)
+        assertEquals(hidden.results, Nil)
+        assertEquals(hidden.barredGames, List(f.first.gameId))
+    }
+
     test("NotificationService.mine") {
         check("notifications")(games =>
             services.notifications.mine(fixture.player.externalId, games).map(_.games.map(_.gameId).toList)

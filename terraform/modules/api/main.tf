@@ -340,6 +340,8 @@ locals {
 
     "GET /games",
     "POST /games",
+    # A game's screen as it is opened, in one request.
+    "GET /games/{gameId}/screen",
     # A game's admins: who they are, making one, and taking it away.
     "GET /games/{gameId}/admins",
     "PUT /games/{gameId}/admins/{playerId}",

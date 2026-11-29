@@ -154,6 +154,13 @@ class RouterSpec extends FunSuite {
         )
     }
 
+    // The game screen reads its completed list's window as `/me/matches/completed` does, and refuses it alike.
+    test("a game screen's window with a part that is not well formed is a bad request") {
+        assertEquals(dispatch(request(method = "GET", path = "/games/1/screen?frame=fortnight")).statusCode, 400)
+        assertEquals(dispatch(request(method = "GET", path = "/games/1/screen?page=-1")).statusCode, 400)
+        assertEquals(dispatch(request(method = "GET", path = "/games/x/screen")).statusCode, 400)
+    }
+
     // Well formed, but naming a window that cannot be computed or stored: refused, not a 500.
     test("a completed list's window out of any history's range is a bad request") {
         // Parses, as Instant.MIN; a day before it is not an instant at all.
@@ -278,6 +285,7 @@ class RouterSpec extends FunSuite {
       ("GET", "/players/2/matches/completed", "{}"),
       ("GET", "/games", "{}"),
       ("POST", "/games", gameBody),
+      ("GET", "/games/1/screen?frame=week", "{}"),
       ("GET", "/games/1/admins", "{}"),
       ("PUT", "/games/1/admins/2", "{}"),
       ("DELETE", "/games/1/admins/2", "{}"),
@@ -392,7 +400,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 83)
+        assertEquals(routed.size, 84)
         assertEquals(routed.distinct.size, routed.size)
     }
 

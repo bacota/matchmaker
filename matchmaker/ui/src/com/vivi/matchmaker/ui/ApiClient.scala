@@ -99,6 +99,14 @@ object ApiClient {
     def characterCompletedMatches(character: CharacterName, query: CompletedQuery): Future[CompletedPage] =
         get[CompletedPage](characterPath(character) + "/matches/completed" + completedQueryString(query))
 
+    /** The game screen's one request: everything its sections show as it is opened, its completed list the first window
+      * of `frame`. Each section's refresh, paging and retry still ask its own route.
+      */
+    def gameScreen(gameId: GameId, frame: CompletedFrame): Future[TournamentJson.GameScreen] =
+        get[TournamentJson.GameScreen](
+          s"/games/${gameId.value}/screen" + completedQueryString(CompletedQuery(frame = frame))
+        )
+
     private def characterPath(character: CharacterName): String =
         s"/games/${character.gameId.value}/characters/${character.characterId.value}"
 

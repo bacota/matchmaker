@@ -3,6 +3,7 @@ package com.vivi.matchmaker.ui
 import com.vivi.matchmaker.ErrorText
 import scala.concurrent.Future
 import scala.concurrent.ExecutionContext.Implicits.global
+import scala.util.{Failure, Success, Try}
 import com.raquo.laminar.api.L.{*, given}
 import org.scalajs.dom
 import com.vivi.matchmaker.model._
@@ -134,8 +135,10 @@ object Ratings {
     /** The game's leaderboard, [[Leaderboard.pageSize]] places at a time, best first, for anybody signed in; and for
       * its admins, a box on each row that sets that player's rating, and a form that rates a player who has none yet.
       *
-      * Held in the section rather than the store, as [[adminMatchList]] holds its matches and for the same reason: an
-      * answer written into the store would rebuild the page this sits in, remount it, and ask again.
+      * The overall board's first page comes from the store, which the game screen's one request fills
+      * (`Store.rankingsByGame`). Every page after that, a refresh, a save and a role's board are held in the section,
+      * as [[adminMatchList]] holds its matches: nothing that rebuilds the page this sits in reads them, so an answer
+      * cannot remount it and ask again.
       */
     private[ui] def ratingsSection(game: Game): HtmlElement =
         div(
@@ -212,9 +215,31 @@ object Ratings {
         // each shown as a line of its own at the foot of the table -- or why there is no answer.
         val found = Var(Option.empty[Either[String, Leaderboard]])
 
-        /* Dropped if a newer request, mount or save has overtaken it, or it belongs to another sign-in --
-         * its failure as well as its answer: the section is the next session's by then. Asks for the
-         * player's own standing alongside the page, so that a refresh refreshes both. */
+        def noRating =
+            role.fold("You have no rating in this game yet.")(r => s"You have no rating as ${r.displayName} yet.")
+        def standingSaid(answer: Try[Option[EloRating]]): Either[String, EloRating] = answer match {
+            case Success(Some(standing)) => Right(standing)
+            case Success(None)           => Left(noRating)
+            case Failure(error)          => Left(ErrorText.loading.standing(error.getMessage))
+        }
+
+        /* The overall board's first page, as the store holds it from the game screen's request. Not while a
+         * page of the section's own is on its way, or another page is shown: what the section asked for is
+         * newer, or is what the reader moved to. */
+        def seed(held: Store.Rankings): Unit =
+            if (page.now() == 0 && !busy.now()) {
+                loadError.set(None)
+                board.set(Some(held.board))
+                mineRequest += 1
+                mine.set(Some(standingSaid(Success(held.standing))))
+            }
+
+        /* The section's own request, for a refresh, Previous and Next, and a role's board; the overall
+         * board's first page comes from the store, as the screen opens. Dropped if a newer request, mount
+         * or save has overtaken it, or it belongs to another sign-in -- its failure as well as its answer:
+         * the section is the next session's by then. Asks for the player's own standing alongside the
+         * page, so that a refresh refreshes both; and an overall first page is written back to the store,
+         * so that the section built again shows it rather than the older one. */
         def fetch(at: Int = page.now()): Future[Unit] = {
             request += 1
             val asked = request
@@ -222,24 +247,25 @@ object Ratings {
             def current = asked == request && Store.isStillSignedInAs(signIn)
             mineRequest += 1
             val askedMine = mineRequest
+            def currentMine = askedMine == mineRequest && Store.isStillSignedInAs(signIn)
             busy.set(true)
-            ApiClient
+            val standing: Future[Try[Option[EloRating]]] = ApiClient
                 .standing(gameId = game.gameId, playerId = player.playerId, role = roleId)
-                .map(Right(_))
+                .map(found => Success(Some(found)))
                 .recover {
-                    case ApiError(404, _) =>
-                        Left(
-                          role.fold("You have no rating in this game yet.")(r =>
-                              s"You have no rating as ${r.displayName} yet."
-                          )
-                        )
-                    case error => Left(ErrorText.loading.standing(error.getMessage))
+                    case ApiError(404, _) => Success(None)
+                    case error            => Failure(error)
                 }
-                .foreach(answer =>
-                    if (askedMine == mineRequest && Store.isStillSignedInAs(signIn)) mine.set(Some(answer))
-                )
-            ApiClient
-                .leaderboard(gameId = game.gameId, page = at, role = roleId)
+            standing.foreach(answer => if (currentMine) mine.set(Some(standingSaid(answer))))
+            val asking = ApiClient.leaderboard(gameId = game.gameId, page = at, role = roleId)
+            if (role.isEmpty && at == 0)
+                asking.zip(standing).foreach {
+                    case (found, Success(held)) if current && currentMine =>
+                        Store.rankingsByGame
+                            .update(_.updated(game.gameId, Store.Rankings(board = found, standing = held)))
+                    case _ => ()
+                }
+            asking
                 .map { found =>
                     if (current) {
                         loadError.set(None)
@@ -262,6 +288,23 @@ object Ratings {
                     }
                 }
                 .andThen(_ => if (asked == request) busy.set(false))
+        }
+
+        /* Where the section's first page comes from: the store for the overall board -- and, if the
+         * screen's request failed and there is nothing to show, why not, with the refresh to try again --
+         * or its own request for a role's, which is asked for by a click, not by the screen. */
+        val firstPage: Modifier[HtmlElement] = role match {
+            case Some(_) => onMountCallback(_ => fetch(0))
+            case None =>
+                Seq(
+                  Store.rankingsByGame.signal.map(_.get(game.gameId)).distinct --> (_.foreach(seed)),
+                  Store.failed(Store.Fetch.Rankings(game.gameId)) --> { isFailed =>
+                      if (isFailed && board.now().isEmpty && !busy.now()) {
+                          loadError.set(Some(ErrorText.loading.rankings))
+                          if (mine.now().isEmpty) mine.set(Some(Left(ErrorText.loading.rankingsStanding)))
+                      }
+                  }
+                )
         }
 
         /* A row's save is put in the row's place rather than re-sorted into the page: moving the row
@@ -311,7 +354,7 @@ object Ratings {
         }
 
         div(
-          onMountCallback(_ => fetch(0)),
+          firstPage,
           onUnmountCallback(_ => request += 1),
           refreshableSection(
             heading = role.fold(Headings.ratings.players)(r => Headings.ratings.role(r.displayName)),

@@ -29,7 +29,8 @@ case class Services[T](
     tournaments: TournamentService[T],
     tournamentModels: TournamentModelService[T],
     rounds: TournamentRounds[T],
-    handOffs: HandOffService
+    handOffs: HandOffService,
+    gameScreen: GameScreenService[T]
 )
 
 object Services {
@@ -143,31 +144,49 @@ object Services {
           notifications = notifications
         )
 
+        val players = new PlayerService(pool)
+        val gameAdmins = new GameAdminService[T](pool)
+        val engineAccess = new EngineAccessService[T](pool)
+        val ratings = new EloRatingService[T](pool, endings)
+        val characters = new CharacterService[T](pool)
+        // A tournament with automatic rounds begins its first as it starts. One `Notifications` for every
+        // service that causes something worth an email, because who is told what does not depend on which
+        // service the event came from -- that is the whole point of it being a class of its own.
+        val tournaments = new TournamentService[T](
+          sessionPool = pool,
+          notifications = notifications,
+          started = (g, t) => endings.tournamentRoundDue(g, t)
+        )
+        val tournamentModels = new TournamentModelService[T](pool)
+
         Services(
           registration = new RegistrationService(pool),
-          players = new PlayerService(pool),
+          players = players,
           games = new GameService[T](pool),
-          gameAdmins = new GameAdminService[T](pool),
-          engineAccess = new EngineAccessService[T](pool),
-          ratings = new EloRatingService[T](pool, endings),
-          characters = new CharacterService[T](pool),
+          gameAdmins = gameAdmins,
+          engineAccess = engineAccess,
+          ratings = ratings,
+          characters = characters,
           matches = matches,
           engine = engine,
           archives = archives,
           ending = ending,
           notifications = new NotificationService(pool),
           suppression = new SuppressionService(pool),
-          // A tournament with automatic rounds begins its first as it starts. One `Notifications` for every
-          // service that causes something worth an email, because who is told what does not depend on which
-          // service the event came from -- that is the whole point of it being a class of its own.
-          tournaments = new TournamentService[T](
-            sessionPool = pool,
-            notifications = notifications,
-            started = (g, t) => endings.tournamentRoundDue(g, t)
-          ),
-          tournamentModels = new TournamentModelService[T](pool),
+          tournaments = tournaments,
+          tournamentModels = tournamentModels,
           rounds = rounds,
-          handOffs = new HandOffService(pool)
+          handOffs = new HandOffService(pool),
+          gameScreen = new GameScreenService[T](
+            players = players,
+            matches = matches,
+            tournaments = tournaments,
+            tournamentModels = tournamentModels,
+            characters = characters,
+            gameAdmins = gameAdmins,
+            engineAccess = engineAccess,
+            ratings = ratings
+          )
         )
     }
 }

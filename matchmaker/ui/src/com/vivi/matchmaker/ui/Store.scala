@@ -7,7 +7,7 @@ import scala.util.{Failure, Success, Try}
 import com.raquo.laminar.api.L.{*, given}
 import org.scalajs.dom
 import com.vivi.matchmaker.model._
-import com.vivi.matchmaker.api.Json
+import com.vivi.matchmaker.api.{Json, TournamentJson}
 
 /** What the UI knows, and how it reloads it.
   *
@@ -115,6 +115,7 @@ object Store {
         tournamentsByGame.set(Map.empty)
         tournamentModelsByGame.set(Map.empty)
         allTournamentModels.set(Seq.empty)
+        rankingsByGame.set(Map.empty)
         tournament.set(None)
         // Whoever was about to be invited was being invited by the player who has just gone.
         invitee.set(None)
@@ -176,6 +177,8 @@ object Store {
         case OneTournament
         case TournamentModels(gameId: GameId)
         case AllTournamentModels
+        // A game's overall leaderboard's first page and the caller's standing on it, from its screen's request.
+        case Rankings(gameId: GameId)
     }
 
     /* How each list's *latest* answer went: absent until one has come, `true` for an answer that
@@ -281,6 +284,17 @@ object Store {
       * by one of them.
       */
     val allTournamentModels: Var[Seq[TournamentModel]] = Var(Seq.empty)
+
+    /** A game's overall leaderboard, its first page, and the caller's own standing on it: `None` when they have no
+      * rating in the game.
+      */
+    case class Rankings(board: Leaderboard, standing: Option[EloRating])
+
+    /** Each game's [[Rankings]], as its screen's request brought them, for the rankings section to start from. Its
+      * refresh, paging and saves are the section's own; a refresh that lands on the first page writes it back here, so
+      * that a section built again does not show the older page.
+      */
+    val rankingsByGame: Var[Map[GameId, Rankings]] = Var(Map.empty)
 
     /** The tournament whose page is showing: emptied as another is opened, so one tournament's page never shows
       * another's entries while it loads.
@@ -662,8 +676,8 @@ object Store {
         reload(ApiClient.notifications(), Fetch.NotificationSettings)(s => notificationSettings.set(Some(s)))
 
     /** How each finished match turned out, keyed by its match id: the rows of the result table shown under a completed
-      * match. For the window of the caller's completed list on screen, loaded with it by `showCompleted` in one
-      * request, not per row.
+      * match. For the window of the caller's completed list on screen, loaded with it in one request, not per row: by
+      * `showCompleted`, or with the rest of a game's screen.
       */
     val resultsByMatch: Var[Map[MatchId, Seq[Json.ParticipantResultView]]] = Var(Map.empty)
 
@@ -701,9 +715,9 @@ object Store {
 
     /** Goes to a screen, loading what it needs on the way.
       *
-      * A game's competitions and characters are fetched on arrival rather than held for every game at once: there is
-      * one request per game opened, and a game nobody looks at costs nothing. Re-selecting the game already shown
-      * reloads it, which is the only refresh this screen has.
+      * A game's screen is fetched on arrival, in one request (`loadGameScreen`), rather than held for every game at
+      * once: a game nobody looks at costs nothing. Re-selecting the game already shown reloads it, which is the only
+      * refresh this screen has as a whole; each section's own refresh asks its own route.
       */
     def show(next: Page): Unit = {
         /* Leaving a screen closes the New Competition dialog and forgets who it was to invite.
@@ -724,8 +738,12 @@ object Store {
 
         page.set(next)
         // The completed list this screen shows, if it shows one of the caller's: asked for on arriving,
-        // like the rest of what a screen needs, and again on arriving again, which is a refresh.
-        completedFor(next).foreach(showCompleted(_))
+        // like the rest of what a screen needs, and again on arriving again, which is a refresh. A game's
+        // comes with the rest of its screen.
+        next match {
+            case Page.OneGame(_) => ()
+            case _               => completedFor(next).foreach(showCompleted(_))
+        }
         next match {
             case Page.OneTournament(gameId, tournamentId) =>
                 if (!tournament.now().exists(_.summary.tournament.tournamentId == tournamentId)) tournament.set(None)
@@ -736,13 +754,7 @@ object Store {
                 refreshGameAdmins(gameId)
                 refreshBarredGames()
             case Page.OneGame(gameId) =>
-                reloadTournaments(gameId)
-                reloadTournamentModels(gameId)
-                // For its admins' choice of the models it offers; small, and anyone may read it.
-                reloadAllTournamentModels()
-                refreshCharacters(gameId)
-                refreshGameAdmins(gameId)
-                refreshBarredGames()
+                loadGameScreen(gameId)
                 ensureGame(gameId)
             /* Emptied before the request rather than left holding the last player's matches: the
              * page is about to be headed with a different nickname, and rows from the player before
@@ -1256,6 +1268,113 @@ object Store {
         }
     }
 
+    /** One part of an answer that speaks for several lists: the lists it is the answer for, and how it is written into
+      * this store. `hasAnswer` says whether a given answer has anything to say about them at all; one that has not
+      * leaves them, and what is known about them, as they were.
+      */
+    private case class Section[A](fetches: Seq[Fetch], commit: A => Unit, hasAnswer: A => Boolean = (_: A) => true)
+
+    /** `reloadAs` for one request that answers several lists, committed a part at a time rather than all or none.
+      *
+      * A part is committed only while its own lists are still the newest asked for under `stamp`: a refresh of one
+      * section asked while this is out is that section's newer answer, so that part is skipped and the rest are still
+      * written. A failure marks failed only the lists still waiting on this answer, and raises the banner once, for
+      * them; `onFailed` is told which they were. Nothing is touched after the session that asked has ended.
+      */
+    private def reloadEachAs[A](action: Future[A], stamp: Int, sections: Seq[Section[A]])(
+        onFailed: Seq[Fetch] => Unit
+    ): Future[Unit] = {
+        val signIn = currentSignIn
+        def latest(what: Fetch) = latestAsk.get(what)
+        action.transform { outcome =>
+            try
+                if (isStillSignedInAs(signIn)) outcome match {
+                    case Success(answer) =>
+                        val live = Stamps.committable(
+                          stamp = stamp,
+                          groups = sections.filter(_.hasAnswer(answer)).map(_.fetches),
+                          latest = latest
+                        )
+                        if (live.nonEmpty) settle(outcome, Banner.Background(live.flatten.toSet))(_ => ())
+                        sections.filter(section => live.contains(section.fetches)).foreach { section =>
+                            section.commit(answer)
+                            outcomes.update(_ ++ section.fetches.map(_ -> true))
+                        }
+                    case Failure(_) =>
+                        val live =
+                            Stamps.stillNewest(stamp = stamp, fetches = sections.flatMap(_.fetches), latest = latest)
+                        if (live.nonEmpty) {
+                            settle(outcome, Banner.Background(live.toSet))(_ => ())
+                            outcomes.update(_ ++ live.map(_ -> false))
+                            onFailed(live)
+                        }
+                }
+            catch { case t: Throwable => report(t) }
+            Success(())
+        }
+    }
+
+    /** Everything a game's screen shows as it is opened, in its one request: the completed list and its results, the
+      * competitions, the formats offered and, for an admin, every format, the caller's characters, the game's admins,
+      * the games the caller is barred from, and the overall rankings.
+      *
+      * Through `gated` like every fetch, keyed on all of those lists together, so that a quick back and forth between
+      * games costs one request a game. Each list is then committed for itself (`reloadEachAs`), and a section's own
+      * refresh or retry asks that section's own route.
+      */
+    private def loadGameScreen(gameId: GameId): Unit = {
+        val list = CompletedList.Mine(Some(gameId))
+        // Asked for now, as `showCompleted` asks: the history section shows this list as loading from here.
+        val completedAsk = beginCompleted(list)
+        val frame = completedFrame.now()
+        val sections = Seq[Section[TournamentJson.GameScreen]](
+          Section(
+            fetches = Seq(Fetch.Completed, Fetch.Results),
+            commit = screen =>
+                settleCompleted(
+                  ask = completedAsk,
+                  answer = Some(CompletedAnswer(page = screen.completed, results = Some(screen.results)))
+                )
+          ),
+          Section(
+            Seq(Fetch.Tournaments(gameId)),
+            screen => tournamentsByGame.update(_.updated(gameId, screen.tournaments))
+          ),
+          Section(
+            Seq(Fetch.TournamentModels(gameId)),
+            screen => tournamentModelsByGame.update(_.updated(gameId, screen.tournamentModels))
+          ),
+          // Only an admin of the game is sent every format, and only an admin is shown the panel that reads them.
+          Section(
+            fetches = Seq(Fetch.AllTournamentModels),
+            commit = screen => screen.allTournamentModels.foreach(allTournamentModels.set),
+            hasAnswer = _.allTournamentModels.isDefined
+          ),
+          Section(
+            Seq(Fetch.Characters(gameId)),
+            screen => charactersByGame.update(_.updated(gameId, screen.characters))
+          ),
+          Section(Seq(Fetch.GameAdmins(gameId)), screen => gameAdminsByGame.update(_.updated(gameId, screen.admins))),
+          Section(Seq(Fetch.BarredGames), screen => barredGames.set(screen.barredGames.toSet)),
+          Section(
+            Seq(Fetch.Rankings(gameId)),
+            screen =>
+                rankingsByGame.update(
+                  _.updated(gameId, Rankings(board = screen.leaderboard, standing = screen.standing))
+                )
+          )
+        )
+        val fetches = sections.flatMap(_.fetches)
+        val stamp = ask(fetches)
+        val settled = gated(fetches)(() =>
+            reloadEachAs(action = ApiClient.gameScreen(gameId, frame), stamp = stamp, sections = sections)(failed =>
+                if (failed.contains(Fetch.Completed)) settleCompleted(ask = completedAsk, answer = None)
+            )
+        )
+        // So that a section's refresh asked before this waits for it, as it would for another `reload` of its list.
+        fetches.foreach(newestReload.update(_, settled))
+    }
+
     /** One list at a time, for the refresh button each section carries.
       *
       * `refreshMatches` reloads all of them because an action in one list usually changes another. These exist for the
@@ -1315,44 +1434,68 @@ object Store {
       * The caller's own list brings the result tables of its window with it — see [[resultsByMatch]].
       */
     def showCompleted(list: CompletedList, page: Int = 0, asOf: Option[java.time.Instant] = None): Future[Unit] = {
-        completedAsks += 1
-        val thisAsk = completedAsks
-        val signIn = currentSignIn
-        completedAsked.set(Some(list))
-        completedLoading.set(Some(list))
-        completedFailed.set(None)
-        if (!completedView.now().exists(_.list == list)) completedView.set(None)
+        val thisAsk = beginCompleted(list)
         val query = CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = list.gameId)
-        def fetch: Future[(CompletedPage, Option[Seq[Json.ParticipantResultView]])] = list match {
+        def fetch: Future[CompletedAnswer] = list match {
             // The results of this window's matches, asked for once the window is known -- with the
             // `asOf` it was measured from, which on a first ask only the answer says -- and committed
             // with it, so that no row is shown before its outcome or beside another window's.
             case CompletedList.Mine(_) =>
                 ApiClient.completedMatches(query).flatMap { answer =>
-                    ApiClient.results(query.copy(asOf = Some(answer.asOf))).map(rows => (answer, Some(rows)))
+                    ApiClient
+                        .results(query.copy(asOf = Some(answer.asOf)))
+                        .map(rows => CompletedAnswer(page = answer, results = Some(rows)))
                 }
-            case CompletedList.Public(playerId, _) => ApiClient.publicCompletedMatches(playerId, query).map(_ -> None)
-            case CompletedList.OfCharacter(c)      => ApiClient.characterCompletedMatches(c, query).map(_ -> None)
+            case CompletedList.Public(playerId, _) =>
+                ApiClient.publicCompletedMatches(playerId, query).map(CompletedAnswer(_, None))
+            case CompletedList.OfCharacter(c) =>
+                ApiClient.characterCompletedMatches(c, query).map(CompletedAnswer(_, None))
         }
         val fetches = list match {
             case CompletedList.Mine(_) => Seq(Fetch.Completed, Fetch.Results)
             case _                     => Seq(Fetch.Completed)
         }
-        var answered = false
-        reload(fetch, fetches*) { case (answer, results) =>
-            answered = true
-            completedView.set(Some(CompletedView(list, answer)))
-            results.foreach(rows => resultsByMatch.set(rows.groupBy(_.matchId)))
+        var isAnswered = false
+        reload(fetch, fetches*) { answer =>
+            isAnswered = true
+            settleCompleted(ask = thisAsk, answer = Some(answer))
         }.map { _ =>
             // `reload` succeeds whatever happened, having raised the banner for a failure; what tells
-            // the two apart here is whether an answer was committed. Only for the latest ask -- an older
-            // one settling is about a list or a window nobody is waiting for -- and only in the session
-            // that asked: after a sign-out the request is skipped unanswered, which is not a failure,
-            // and the next player is not to be told a list of theirs could not be loaded.
-            if (thisAsk == completedAsks && isStillSignedInAs(signIn)) {
-                completedLoading.set(None)
-                if (!answered) completedFailed.set(Some(list))
-            }
+            // the two apart here is whether an answer was committed.
+            if (!isAnswered) settleCompleted(ask = thisAsk, answer = None)
+        }
+    }
+
+    /* One ask for a window of a completed list: which it was, of how many, and in which sign-in. */
+    private case class CompletedAsk(number: Int, signIn: Int, list: CompletedList)
+
+    /* A window of a completed list, and for the caller's own list the rows of its matches' results. */
+    private case class CompletedAnswer(page: CompletedPage, results: Option[Seq[Json.ParticipantResultView]])
+
+    /* The bookkeeping before a completed window is asked for: the list is the one asked for, it is loading and has not
+     * failed, and a different list is emptied at once rather than showing the last list's rows under its heading. */
+    private def beginCompleted(list: CompletedList): CompletedAsk = {
+        completedAsks += 1
+        completedAsked.set(Some(list))
+        completedLoading.set(Some(list))
+        completedFailed.set(None)
+        if (!completedView.now().exists(_.list == list)) completedView.set(None)
+        CompletedAsk(number = completedAsks, signIn = currentSignIn, list = list)
+    }
+
+    /* The bookkeeping once it has settled: the window committed when there is one, which its caller does only while
+     * it is the newest answer, or failed when there is none. Only the latest ask settles the loading and failed flags --
+     * an older one is about a list or a window nobody is waiting for -- and only in the session that asked: after a
+     * sign-out the request is skipped unanswered, which is not a failure, and the next player is not to be told a list
+     * of theirs could not be loaded. */
+    private def settleCompleted(ask: CompletedAsk, answer: Option[CompletedAnswer]): Unit = {
+        answer.foreach { found =>
+            completedView.set(Some(CompletedView(ask.list, found.page)))
+            found.results.foreach(rows => resultsByMatch.set(rows.groupBy(_.matchId)))
+        }
+        if (ask.number == completedAsks && isStillSignedInAs(ask.signIn)) {
+            completedLoading.set(None)
+            if (answer.isEmpty) completedFailed.set(Some(ask.list))
         }
     }
 
@@ -1486,4 +1629,20 @@ object Store {
 private[ui] object Outcomes {
     def of[K, A](all: Signal[Map[K, Boolean]], what: K)(read: Option[Boolean] => A): Signal[A] =
         all.map(outcomes => read(outcomes.get(what))).distinct
+}
+
+/** Which parts of a request's answer may still be committed, given the stamp it was asked under and the newest stamp
+  * asked for each list since (`latest`) -- see `Store.reloadEachAs`.
+  *
+  * Apart from `Store` so that it can be tested without one, as [[Outcomes]] is.
+  */
+private[ui] object Stamps {
+
+    /** The groups of lists, each committed together, whose every list is still waiting on this answer. */
+    def committable[K](stamp: Int, groups: Seq[Seq[K]], latest: K => Option[Int]): Seq[Seq[K]] =
+        groups.filter(_.forall(latest(_).contains(stamp)))
+
+    /** The lists still waiting on this answer: those a failure of it leaves failed. */
+    def stillNewest[K](stamp: Int, fetches: Seq[K], latest: K => Option[Int]): Seq[K] =
+        fetches.filter(latest(_).contains(stamp))
 }

@@ -62,4 +62,25 @@ object TournamentJson {
     case class TournamentCharacterInvite(characterId: CharacterId)
     given ReadWriter[TournamentCharacterInvite] = macroRW
 
+    /** A game's screen as it is opened, in one answer: `GET /games/{gameId}/screen`. Here rather than in [[Json]]
+      * because it holds competitions and their formats, whose codecs are these.
+      *
+      * `results` are the rows of `completed`'s matches, measured from its `asOf`. `allTournamentModels` is absent but
+      * for a caller who administers the game, and `standing` -- the caller's overall rating -- when they have none in
+      * it. `leaderboard` is the overall board's first page; a role's is asked for when the role is chosen.
+      */
+    case class GameScreen(
+        completed: CompletedPage,
+        results: Seq[Json.ParticipantResultView],
+        tournaments: Seq[TournamentSummary],
+        tournamentModels: Seq[TournamentModel],
+        allTournamentModels: Option[Seq[TournamentModel]] = None,
+        characters: Seq[Character[String]],
+        admins: Seq[GameAdmin],
+        barredGames: Seq[GameId],
+        leaderboard: Leaderboard,
+        standing: Option[EloRating] = None
+    )
+    given ReadWriter[GameScreen] = macroRW
+
 }

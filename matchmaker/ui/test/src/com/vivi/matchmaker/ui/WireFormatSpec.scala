@@ -3,7 +3,7 @@ package com.vivi.matchmaker.ui
 import java.time.{Duration, Instant}
 import munit.FunSuite
 import upickle.default.{read, write}
-import com.vivi.matchmaker.api.Json
+import com.vivi.matchmaker.api.{Json, TournamentJson}
 import com.vivi.matchmaker.api.Json.given
 import com.vivi.matchmaker.api.TournamentJson.given
 import com.vivi.matchmaker.model._
@@ -242,5 +242,48 @@ class FormatSpec extends FunSuite {
     test("parameter values that are not all numbers are offered in text order") {
         assertEquals(Format.parameterValues(Seq("5x5", "3x3", "4x4")), Seq("3x3", "4x4", "5x5"))
         assertEquals(Format.parameterValues(Seq("10", "fast", "3")), Seq("10", "3", "fast"))
+    }
+
+    test("a game screen round-trips, and leaves out the formats and the standing it does not have") {
+        val ann = PublicPlayer(PlayerId(2), "ann")
+        val rating = EloRating(player = ann, rating = 1516, matches = 1, rank = Some(1), record = MatchRecord(wins = 1))
+        val full = TournamentJson.GameScreen(
+          completed = CompletedPage(
+            matches = Seq.empty,
+            frame = CompletedFrame.Week,
+            page = 0,
+            asOf = Instant.parse("2030-01-08T00:00:00Z"),
+            from = Instant.parse("2030-01-01T00:00:00Z"),
+            until = Instant.parse("2030-01-08T00:00:00Z"),
+            hasOlder = false
+          ),
+          results = Seq(
+            Json.ParticipantResultView(
+              gameId = GameId(1),
+              matchId = MatchId(3),
+              participantId = ParticipantId(4),
+              nickname = "ann",
+              roleName = None,
+              rank = Some(1),
+              scores = Map("points" -> ujson.Num(3)),
+              isWinner = true
+            )
+          ),
+          tournaments = Seq.empty,
+          tournamentModels = Seq.empty,
+          allTournamentModels = Some(Seq.empty),
+          characters = Seq.empty,
+          admins = Seq(GameAdmin(player = ann, grantedBy = PublicPlayer(PlayerId(1), "root"))),
+          barredGames = Seq(GameId(5)),
+          leaderboard = Leaderboard(ratings = List(rating), hasMore = false),
+          standing = Some(rating)
+        )
+        assertEquals(read[TournamentJson.GameScreen](write(full)), full)
+
+        val plain = full.copy(allTournamentModels = None, standing = None)
+        val written = ujson.read(write(plain)).obj
+        assert(!written.contains("allTournamentModels"))
+        assert(!written.contains("standing"))
+        assertEquals(read[TournamentJson.GameScreen](write(plain)), plain)
     }
 }
