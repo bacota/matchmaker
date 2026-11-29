@@ -2001,9 +2001,9 @@ object Tournaments {
                 hasTriedSaving.set(true)
                 check()
                 val errors = problems.now().filterNot(_.isWarning)
-                if (name.now().trim.isEmpty) raiseNotice(ErrorText.competitionForm.noName)
-                // Asked for where it is shown; a format that leaves it out saves the default.
-                else if (duration.isEmpty && !isLeftOut("competition.timeLimit"))
+                // Asked for where it is shown; a format that leaves it out saves the default. A blank name is
+                // the server's to fill in: the creator's nickname and the day.
+                if (duration.isEmpty && !isLeftOut("competition.timeLimit"))
                     raiseNotice(ErrorText.competitionForm.noTimeLimit)
                 else if (isSimultaneous && duration.isDefined && turnDuration.isEmpty)
                     raiseNotice(ErrorText.competitionForm.noTurnLimit)

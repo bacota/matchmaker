@@ -98,6 +98,33 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assertEquals(t.defaultPoolSize, Some(f.game.poolSeats))
     }
 
+    test(
+      "a competition made without a name or description is named for its creator and the day; an edit that blanks it keeps it"
+    ) {
+        val (f, made, edited) = run(for {
+            f <- fixture(0)
+            made <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f).copy(name = "  ", description = ""),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            edited <- tournaments.update(
+              gameId = f.game.gameId,
+              tournamentId = made.tournamentId,
+              request = request(f = f).copy(name = "", description = ""),
+              callerExternalId = f.owner.externalId
+            )
+        } yield (f, made, edited))
+        val today = java.time.format.DateTimeFormatter
+            .ofPattern("d MMM yyyy", java.util.Locale.ENGLISH)
+            .withZone(java.time.ZoneOffset.UTC)
+            .format(java.time.Instant.now())
+        assertEquals(made.name, s"${f.owner.nickname}, $today")
+        assertEquals(made.description, "")
+        assertEquals(edited.name, made.name)
+    }
+
     // The game site it was made on, which its mail sends everyone in it to: see design/game-sites-plan.md.
     test("a tournament made on a game site records the site's origin, and one made elsewhere none") {
         val site = Site(origin = "https://ctf.example", heading = "Capture the Flag", games = List("capture-the-flag"))

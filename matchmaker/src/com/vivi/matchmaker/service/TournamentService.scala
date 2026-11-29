@@ -3,7 +3,9 @@ package com.vivi.matchmaker.service
 import com.vivi.matchmaker.ErrorText
 import cats.effect.IO
 import cats.syntax.all._
-import java.time.Instant
+import java.time.{Instant, ZoneOffset}
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.model.tournament.{
     Env,
@@ -231,7 +233,10 @@ class TournamentService[T](
               t = Tournament(
                 gameId = game.gameId,
                 tournamentId = TournamentId.unassigned,
-                name = request.name.trim,
+                name = TournamentService.nameOr(
+                  asked = request.name,
+                  default = TournamentService.defaultName(creator = caller.nickname, at = now())
+                ),
                 description = request.description.trim,
                 owner = caller.playerId,
                 tournamentModelId = model.tournamentModelId,
@@ -320,7 +325,7 @@ class TournamentService[T](
                                               .copy(game = gameId, tournament = tournamentId, design = model.design)
                                     )
                                 } yield t.copy(
-                                  name = request.name.trim,
+                                  name = TournamentService.nameOr(asked = request.name, default = t.name),
                                   description = request.description.trim,
                                   tournamentModelId = model.tournamentModelId,
                                   defaultPoolSize = poolSize,
@@ -329,9 +334,6 @@ class TournamentService[T](
                             case TournamentStatus.Running =>
                                 val s = request.settings
                                 for {
-                                    _ <- IO.raiseWhen(request.name.trim.isEmpty)(
-                                      ValidationError(ErrorText.tournament.blankName)
-                                    )
                                     _ <- IO.raiseWhen(s.roundDuration.exists(d => d.isZero || d.isNegative))(
                                       ValidationError(ErrorText.tournament.roundNotPositive)
                                     )
@@ -348,7 +350,7 @@ class TournamentService[T](
                                           !turnDuration.exists(_.getSeconds >= 1)
                                     )(ValidationError(ErrorText.tournament.liveTurnTooShort))
                                 } yield t.copy(
-                                  name = request.name.trim,
+                                  name = TournamentService.nameOr(asked = request.name, default = t.name),
                                   description = request.description.trim,
                                   settings = t.settings.copy(
                                     isAutoStarted = s.isAutoStarted,
@@ -901,7 +903,6 @@ class TournamentService[T](
         val s = settings
         val problems =
             List(
-              Option.when(request.name.trim.isEmpty)(ErrorText.tournament.blankName),
               Option.when(poolSize.exists(_ < 1))(ErrorText.design.emptyPool),
               Option.when(s.roundDuration.exists(d => d.isZero || d.isNegative))(ErrorText.tournament.roundNotPositive),
               Option.when(s.entriesPerPlayer < 1)(ErrorText.tournament.noEntriesAllowed),
@@ -1085,6 +1086,17 @@ class TournamentService[T](
 }
 
 object TournamentService {
+
+    private val nameDate = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).withZone(ZoneOffset.UTC)
+
+    /** The name of a competition made without one: its creator's nickname and the day it was made, in UTC. */
+    def defaultName(creator: String, at: Instant): String = s"$creator, ${nameDate.format(at)}"
+
+    /** The name asked for, trimmed, or `default` when it is blank: a competition need not be given a name. An edit that
+      * blanks it keeps the one it has.
+      */
+    def nameOr(asked: String, default: => String): String =
+        Option(asked.trim).filter(_.nonEmpty).getOrElse(default)
 
     /** A request's settings as its model makes them: a model whose seats choose their roles makes every tournament of
       * it choose them, and one that is one match takes as many entries as a match of `game` seats.
