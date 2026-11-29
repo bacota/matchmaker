@@ -609,7 +609,12 @@ object Tournaments {
                 case TournamentStatus.Open =>
                     span(
                       child <-- hasEnoughToStart(gameId = t.gameId, entered = d.entries.count(!_.isWithdrawn))
-                          .map(if (_) step(Buttons.tournaments.start, "start") else emptyNode)
+                          .map(isEnough =>
+                              if (!isEnough) emptyNode
+                              else
+                                  step(Buttons.tournaments.start, "start")
+                                      .amend(aria.label := Buttons.tournaments.startNamed(competition = t.name))
+                          )
                     )
                 case TournamentStatus.Running =>
                     span(
@@ -677,7 +682,7 @@ object Tournaments {
                         Store.reloadMyTournaments()
                         Store.reloadTournaments(t.gameId)
                         if (isStillHere) Store.show(Store.Page.OneGame(t.gameId))
-                    })
+                    }).amend(aria.label := Buttons.tournaments.cancelNamed(competition = t.name))
                 case TournamentStatus.Running if !t.isStopped =>
                     // The button goes with the reload, and the note that takes its place is drawn with the page, so
                     // it is said here. FocusKeeper takes the focus to this card's heading.
