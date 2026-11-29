@@ -317,6 +317,7 @@ class TournamentModelRepo(session: Session[IO]) {
                                 false,
                                 false,
                                 Map.empty,
+                                false,
                                 false
                               )
                             )
