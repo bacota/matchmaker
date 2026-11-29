@@ -8,8 +8,8 @@ package standard
 object RoundRobin
     extends StandardModel(
       id = "RR",
-      version = 7,
-      name = "Round Robin Challenge",
+      version = 8,
+      name = "Round Robin",
       description = "",
       classification = None,
       hasRoleChoice = true,
