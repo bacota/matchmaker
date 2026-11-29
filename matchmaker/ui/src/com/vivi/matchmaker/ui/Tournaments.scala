@@ -1362,9 +1362,10 @@ object Tournaments {
         val invitational = Var(s0.isInvitational || asked.isDefined)
         // Unticked for a new competition: an admin's is rated unless they tick it.
         val friendly = Var(existing.fold(false)(_.settings.isFriendly))
-        // Whether the creator of a new competition enters it as it is made: ticked unless they administer the game, who
-        // more often makes one for others to play. The game's admins can arrive after the form is drawn, and the box
-        // follows them until the creator ticks or unticks it. With a character of theirs, in a character game.
+        // Whether the creator of a new competition enters it as it is made: ticked for a format that is one match, which
+        // its creator most often makes to play in, and otherwise unless they administer the game, who more often makes
+        // one for others to play. The format chosen and the game's admins, who can arrive after the form is drawn, move
+        // the box until the creator ticks or unticks it. With a character of theirs, in a character game.
         val join = Var(!Store.isAdministering(game.gameId))
         var hasChosenJoin = false
         val joinWith: Var[Option[CharacterId]] = Var(None)
@@ -1764,10 +1765,14 @@ object Tournaments {
                       }
               }
           },
-          Store.currentPlayer.flatMapSwitch {
-              case Some(player) => Store.administers(game.gameId, player)
-              case None         => Val(false)
-          } --> (isAdmin => if (!hasChosenJoin) join.set(!isAdmin)),
+          Store.currentPlayer
+              .flatMapSwitch {
+                  case Some(player) => Store.administers(game.gameId, player)
+                  case None         => Val(false)
+              }
+              .combineWith(chosen.signal.map(_.exists(_.isOneMatch)).distinct) --> { (isAdmin, isOneMatch) =>
+              if (!hasChosenJoin) join.set(isOneMatch || !isAdmin)
+          },
           asked.fold(emptyNode)(who =>
               p(cls := "detail", s"Once it is made, you can invite ${who.nickname} from its page.")
           ),
