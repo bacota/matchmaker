@@ -351,8 +351,11 @@ ul {
   font-weight: 600;
 }
 
-/* "Issue Challenge or Create Tournament", set off from the first competition listed under it. */
+/* The "Issue Challenge" and "Create Tournament" buttons, set off from the first competition listed under them. */
 .new-competition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   margin-bottom: 0.75rem;
 }
 

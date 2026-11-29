@@ -40,35 +40,31 @@ object Tournaments {
         div(
           // Out here, not inside the list below: that is rebuilt whenever the list is reloaded, and a dialog inside it
           // would be rebuilt with it, losing what had been typed and the focus.
-          child <-- Store.showTournamentForm.signal.distinct.map(isOpen =>
-              if (!isOpen) emptyNode
-              else
+          child <-- Store.showTournamentForm.signal.distinct.map {
+              case None => emptyNode
+              case Some(kind) =>
                   Modal.dialog(
                     content = form(
                       game = game,
                       existing = None,
-                      onSaved = () => Store.showTournamentForm.set(false),
-                      headingId = Some("new-competition-heading")
+                      onSaved = () => Store.showTournamentForm.set(None),
+                      headingId = Some("new-competition-heading"),
+                      isChallenge = kind == NewCompetition.Challenge
                     ),
                     labelledBy = "new-competition-heading",
                     close = () => closeNewCompetition(game.gameId),
                     saving = savingBusy(game.gameId, None).signal
                   )
-          ),
+          },
           Views.refreshableSection(
             heading = Headings.tournaments.open,
             reload = () => Store.reloadTournaments(game.gameId),
             subsection = false
           )(
-            button(
-              tpe := "button",
+            div(
               cls := "new-competition",
-              htmlAttr("aria-haspopup", com.raquo.laminar.codecs.StringAsIsCodec) := "dialog",
-              aria.expanded <-- Store.showTournamentForm.signal,
-              Headings.tournaments.create,
-              onMountCallback(context => newCompetitionTrigger = Some(context.thisNode.ref)),
-              onUnmountCallback(_ => newCompetitionTrigger = None),
-              onClick --> (_ => Store.showTournamentForm.set(true))
+              newCompetitionButton(kind = NewCompetition.Challenge, caption = Headings.tournaments.issueChallenge),
+              newCompetitionButton(kind = NewCompetition.Tournament, caption = Headings.tournaments.createTournament)
             ),
             listing(
               Store.tournamentsByGame.signal.map(_.getOrElse(game.gameId, Seq.empty)),
@@ -94,17 +90,30 @@ object Tournaments {
           }
         )
 
-    /* The button the New Competition dialog is opened from, so closing it can put focus back. */
-    private var newCompetitionTrigger: Option[dom.html.Element] = None
+    /* The buttons the new competition dialogs are opened from, so closing one can put focus back on its own. */
+    private var newCompetitionTriggers: Map[NewCompetition, dom.html.Element] = Map.empty
+
+    /* Issue Challenge or Create Tournament: each opens the form as its own dialog, headed with its own words. */
+    private def newCompetitionButton(kind: NewCompetition, caption: String): HtmlElement =
+        button(
+          tpe := "button",
+          htmlAttr("aria-haspopup", com.raquo.laminar.codecs.StringAsIsCodec) := "dialog",
+          aria.expanded <-- Store.showTournamentForm.signal.map(_.contains(kind)),
+          caption,
+          onMountCallback(context => newCompetitionTriggers += kind -> context.thisNode.ref),
+          onUnmountCallback(_ => newCompetitionTriggers -= kind),
+          onClick --> (_ => Store.showTournamentForm.set(Some(kind)))
+        )
 
     /* Closing the dialog abandons the invitation it was opened for, so the next competition made here is not quietly
      * addressed to whoever was looked at before. Refused while its save is out: the answer closes it and goes to what
      * was made, and a dialog closed and opened again meanwhile could make a second one. */
     private def closeNewCompetition(gameId: GameId): Unit =
         if (!savingBusy(gameId, None).now()) {
+            val open = Store.showTournamentForm.now()
             Store.invitee.set(None)
-            Store.showTournamentForm.set(false)
-            newCompetitionTrigger.foreach(_.focus())
+            Store.showTournamentForm.set(None)
+            open.flatMap(newCompetitionTriggers.get).foreach(_.focus())
         }
 
     /* The form's save, busy for as long as it is out, whatever is drawn again or closed meanwhile. */
@@ -1334,14 +1343,18 @@ object Tournaments {
       *
       * For a game without roles it also asks how many players a match has, and — for a tournament not yet started, with
       * `entered` entries so far — offers the pool size that puts everyone entered in one pool. `headingId` heads it
-      * Headings.tournaments.create, under that id, for the dialog it is shown in.
+      * Issue Challenge or Create Tournament, under that id, for the dialog it is shown in.
+      *
+      * A new one made as a challenge (`isChallenge`) enters its creator without asking; one made as a tournament asks,
+      * unticked.
       */
     def form(
         game: Game,
         existing: Option[Tournament],
         onSaved: () => Unit,
         entered: Int = 0,
-        headingId: Option[String] = None
+        headingId: Option[String] = None,
+        isChallenge: Boolean = false
     ): HtmlElement = {
         val key = existing.fold("new-tournament")(t => s"tournament-${t.tournamentId.value}")
         val running = existing.exists(_.status == TournamentStatus.Running)
@@ -1362,12 +1375,10 @@ object Tournaments {
         val invitational = Var(s0.isInvitational || asked.isDefined)
         // Unticked for a new competition: an admin's is rated unless they tick it.
         val friendly = Var(existing.fold(false)(_.settings.isFriendly))
-        // Whether the creator of a new competition enters it as it is made: ticked unless they administer the game, who
-        // more often makes one for others to play, whatever the format. The game's admins can arrive after the form is
-        // drawn, and the box follows them until the creator ticks or unticks it. With a character of theirs, in a
-        // character game.
-        val join = Var(!Store.isAdministering(game.gameId))
-        var hasChosenJoin = false
+        // Whether the creator of a new competition enters it as it is made. A challenge's creator always does, and is
+        // not asked; a tournament's starts unticked, made for others to play unless the creator ticks it. With a
+        // character of theirs, in a character game.
+        val join = Var(isChallenge)
         val joinWith: Var[Option[CharacterId]] = Var(None)
         val isCharacterGame = game.gameType == GameType.Character
         val lateEntries = Var(s0.hasLateEntries)
@@ -1749,7 +1760,12 @@ object Tournaments {
           onChange --> (_ => withdrawNotice()),
           onUnmountCallback(_ => withdrawNotice()),
           // Headed when it is a dialog of its own, which is named by its heading.
-          headingId.fold(emptyNode)(id => h3(idAttr := id, Headings.tournaments.create)),
+          headingId.fold(emptyNode)(id =>
+              h3(
+                idAttr := id,
+                if (isChallenge) Headings.tournaments.issueChallenge else Headings.tournaments.createTournament
+              )
+          ),
           // The models as they come: an existing tournament's is found among them, and a new one starts on the first.
           models --> { ms =>
               chosen.now() match {
@@ -1765,10 +1781,6 @@ object Tournaments {
                       }
               }
           },
-          Store.currentPlayer.flatMapSwitch {
-              case Some(player) => Store.administers(game.gameId, player)
-              case None         => Val(false)
-          } --> (isAdmin => if (!hasChosenJoin) join.set(!isAdmin)),
           asked.fold(emptyNode)(who =>
               p(cls := "detail", s"Once it is made, you can invite ${who.nickname} from its page.")
           ),
@@ -1859,12 +1871,13 @@ object Tournaments {
           else {
               val joinCaption = labelOf("competition.join", Labels.competition.join)
               div(
-                checkbox(
-                  caption = joinCaption,
-                  v = join,
-                  tip = tipOf("competition.join", Tips.competition.join),
-                  onChoose = _ => hasChosenJoin = true
-                ),
+                if (isChallenge) emptyNode
+                else
+                    checkbox(
+                      caption = joinCaption,
+                      v = join,
+                      tip = tipOf("competition.join", Tips.competition.join)
+                    ),
                 if (!isCharacterGame) emptyNode
                 else
                     field(

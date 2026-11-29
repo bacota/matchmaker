@@ -9,6 +9,14 @@ import org.scalajs.dom
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.api.{Json, TournamentJson}
 
+/** Which of the game screen's two ways of making a competition was asked for. They open the same form: a challenge is
+  * made to be played in, so its creator enters it without being asked, and a tournament is made for others, so its
+  * creator enters it only by ticking "You will participate".
+  */
+enum NewCompetition {
+    case Tournament, Challenge
+}
+
 /** What the UI knows, and how it reloads it.
   *
   * One `Var` per list the API serves, each reloaded by re-fetching rather than by patching the copy held here. The
@@ -136,7 +144,7 @@ object Store {
         outcomes.set(Map.empty)
         latestAsk.clear()
         page.set(Page.Home)
-        showTournamentForm.set(false)
+        showTournamentForm.set(None)
         editingGame.set(None)
         // Closed and emptied with the rest: it holds a half-typed address and a password field, and
         // neither belongs to whoever signs in next. `forget` rather than `close`, which deliberately
@@ -732,7 +740,7 @@ object Store {
          * do. `showGameToInvite` below is the one caller that wants them set, which is why it sets
          * them after this rather than before. */
         if (next != page.now()) {
-            showTournamentForm.set(false)
+            showTournamentForm.set(None)
             invitee.set(None)
         }
 
@@ -772,7 +780,7 @@ object Store {
         }
     }
 
-    /** Goes to a game's screen with the New Competition dialog open, the competition to invite one player.
+    /** Goes to a game's screen with the Issue Challenge dialog open, the challenge to invite one player.
       *
       * The invite button on somebody's page: who to invite is the one thing the game's screen cannot ask. Setting the
       * two after the navigation rather than before it, because `show` clears them — which is what keeps every *other*
@@ -781,7 +789,7 @@ object Store {
     def showGameToInvite(gameId: GameId, asked: PublicPlayer): Unit = {
         show(Page.OneGame(gameId))
         invitee.set(Some(asked))
-        showTournamentForm.set(true)
+        showTournamentForm.set(Some(NewCompetition.Challenge))
     }
 
     /** The game whose admin edit form is open, if any. One slot rather than a set: editing two games at once is not a
@@ -789,8 +797,8 @@ object Store {
       */
     val editingGame: Var[Option[GameId]] = Var(None)
 
-    /** Whether the game screen's New Competition dialog is open. */
-    val showTournamentForm: Var[Boolean] = Var(false)
+    /** Which of the game screen's new competition dialogs is open, Create Tournament or Issue Challenge, if either. */
+    val showTournamentForm: Var[Option[NewCompetition]] = Var(None)
 
     /** How many finished matches the home screen shows at once. The whole history belongs to the game it was played in;
       * the home screen shows it a page of this size at a time, most recent first.
