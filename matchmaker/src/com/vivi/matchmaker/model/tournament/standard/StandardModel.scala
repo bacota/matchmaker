@@ -16,6 +16,8 @@ package standard
   * tournament made from it starts with: every match's seats choose their roles. `classification` is the heading it is
   * listed under where a tournament is created, if any. `hasPoolOfEveryone` makes a tournament made from it with no pool
   * size one pool of everyone entered, however many that is when it starts, rather than pools of the game's R.
+  * `isOneMatch` makes a tournament made from it take as many entries as one match seats -- the game's R, or for a game
+  * without roles the players per match -- whatever its owner asks for.
   *
   * `formOverrides` rewords the competition form while it is the format chosen: a key is a key of the UI's
   * `labels.properties` or `tips.properties` prefixed with the file's name -- `labels.competition.poolSize` for the pool
@@ -34,7 +36,8 @@ abstract class StandardModel(
     val hasLateEntries: Boolean = false,
     val hasRoleChoice: Boolean = false,
     val formOverrides: Map[String, Option[String]] = Map.empty,
-    val hasPoolOfEveryone: Boolean = false
+    val hasPoolOfEveryone: Boolean = false,
+    val isOneMatch: Boolean = false
 ) {
     def design: TournamentDesign
 
@@ -52,7 +55,8 @@ abstract class StandardModel(
           hasRoleChoice = hasRoleChoice,
           isRoot = true,
           formOverrides = formOverrides,
-          hasPoolOfEveryone = hasPoolOfEveryone
+          hasPoolOfEveryone = hasPoolOfEveryone,
+          isOneMatch = isOneMatch
         )
 }
 
@@ -61,6 +65,7 @@ object StandardModels {
     /** Every model the code defines: what the sync makes the stored models. A new model's object is added here. */
     val all: List[StandardModel] = List(
       RoundRobin,
+      SingleMatch,
       Ladder,
       SingleElimination,
       SingleEliminationConsolation,

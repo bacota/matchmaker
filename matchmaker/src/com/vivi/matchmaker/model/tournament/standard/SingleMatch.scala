@@ -1,0 +1,39 @@
+package com.vivi.matchmaker.model.tournament
+package standard
+
+/** Single Match: a round robin of exactly as many players as one match seats, so it is one match of everyone who
+  * enters. The number of players is the game's -- or, for a game without roles, the players per match -- so the form
+  * leaves out the number of participants and the pool size, with late entries and simultaneous matches, which one match
+  * has no use for.
+  */
+object SingleMatch
+    extends StandardModel(
+      id = "SM",
+      version = 1,
+      name = "Single Match",
+      description = "",
+      classification = None,
+      hasLateEntries = false,
+      isOneMatch = true,
+      formOverrides = Map(
+        "labels.competition.poolSize" -> None,
+        "labels.competition.maxEntrants" -> None,
+        "labels.competition.lateEntries" -> None,
+        "labels.competition.concurrentRounds" -> None,
+        "tips.competition.autoStart" -> Some("Start as soon as everybody signs up.")
+      )
+    ) {
+
+    val design: TournamentDesign = TournamentDesign(
+      List(
+        StageDesign(
+          repeat = Repetition.Fixed(1),
+          hasBrackets = false,
+          demote = None,
+          promote = None,
+          canTie = Some(true),
+          seedPolicy = SeedPolicy.Constant
+        )
+      )
+    )
+}

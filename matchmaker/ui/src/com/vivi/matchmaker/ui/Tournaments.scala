@@ -1480,8 +1480,10 @@ object Tournaments {
         // Left out, the server's default: the format's suggestion, else the game's R.
         def poolSizeAsked: Option[Int] =
             unlessLeftOut(key = "competition.poolSize", value = int(poolSize), default = None)
+        // A format that is one match takes as many as one match seats, as the server makes it.
         def maxEntrantsAsked: Option[Int] =
-            unlessLeftOut(key = "competition.maxEntrants", value = int(maxEntrants), default = fresh.maxEntrants)
+            if (chosen.now().exists(_.isOneMatch)) Some(r)
+            else unlessLeftOut(key = "competition.maxEntrants", value = int(maxEntrants), default = fresh.maxEntrants)
         def settings = TournamentSettings(
           // Anybody else, who is not shown the box, keeps what it was -- friendly, for a new competition.
           isFriendly = unlessLeftOut(

@@ -8,7 +8,7 @@ import scala.concurrent.duration._
 import munit.FunSuite
 import com.vivi.matchmaker.QuietTests
 import com.vivi.matchmaker.model._
-import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, StandardModels}
+import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, SingleMatch, StandardModels}
 import com.vivi.matchmaker.util.Site
 import com.vivi.matchmaker.persistence.{
     CharacterRepo,
@@ -684,6 +684,74 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         val eliminating =
             attempt(game = Some(open), playersPerMatch = Some(3), standard = "single-elimination").toOption.get
         assertEquals(eliminating.defaultPoolSize, Some(3))
+    }
+
+    test("a single match takes as many entries as one match seats, whatever is asked for, and fills up to start") {
+        val (withRoles, roleless, edited, full, refused) = run(for {
+            // A generated game has two roles, both required.
+            f <- fixture(3)
+            withRoles <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(
+                f = f,
+                standard = SingleMatch.id,
+                settings = TournamentSettings(isInvitational = false, maxEntrants = Some(10), isAutoStarted = true)
+              ),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            edited <- tournaments.update(
+              gameId = f.game.gameId,
+              tournamentId = withRoles.tournamentId,
+              request = request(
+                f = f,
+                standard = SingleMatch.id,
+                settings = TournamentSettings(isInvitational = false, maxEntrants = None, isAutoStarted = true)
+              ),
+              callerExternalId = f.owner.externalId
+            )
+            _ <- f.players
+                .take(2)
+                .traverse(p =>
+                    tournaments.enter(
+                      gameId = f.game.gameId,
+                      tournamentId = withRoles.tournamentId,
+                      characterId = None,
+                      callerExternalId = p.externalId
+                    )
+                )
+            refused <- tournaments
+                .enter(
+                  gameId = f.game.gameId,
+                  tournamentId = withRoles.tournamentId,
+                  characterId = None,
+                  callerExternalId = f.players(2).externalId
+                )
+                .attempt
+            full <- tournaments.detail(
+              gameId = f.game.gameId,
+              tournamentId = withRoles.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            open <- fixture(0, roleless = Some(Generators.genRolelessGame(least = 2, most = Some(5))))
+            roleless <- tournaments.create(
+              gameId = open.game.gameId,
+              request = request(
+                f = open,
+                standard = SingleMatch.id,
+                settings = TournamentSettings(isInvitational = false, playersPerMatch = Some(4))
+              ),
+              callerExternalId = open.owner.externalId,
+              site = None
+            )
+        } yield (withRoles, roleless, edited, full, refused))
+        assertEquals(withRoles.settings.maxEntrants, Some(2))
+        assertEquals(edited.settings.maxEntrants, Some(2))
+        assertEquals(withRoles.defaultPoolSize, Some(2))
+        assertEquals(full.summary.tournament.status, TournamentStatus.Running)
+        assert(refused.isLeft, refused)
+        assertEquals(roleless.settings.maxEntrants, Some(4))
+        assertEquals(roleless.defaultPoolSize, Some(4))
     }
 
     test("a game without roles, everyone in the pool, its pool set to the entries before the start, is one match") {

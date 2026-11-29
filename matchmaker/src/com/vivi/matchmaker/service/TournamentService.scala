@@ -224,7 +224,7 @@ class TournamentService[T](
         siteOrigin: Option[String]
     ): IO[Tournament] = {
         val poolSize = defaultPoolSize(game = game, model = model, request = request)
-        val settings = TournamentService.settingsFor(model, request.settings)
+        val settings = TournamentService.settingsFor(game = game, model = model, settings = request.settings)
         for {
             _ <- checkSettings(game = game, model = model, request = request, settings = settings, poolSize = poolSize)
             made <- repos.tournaments.create(
@@ -294,7 +294,11 @@ class TournamentService[T](
                                       kept = Some(t.tournamentModelId)
                                     )
                                     poolSize = defaultPoolSize(game = game, model = model, request = request)
-                                    settings = TournamentService.settingsFor(model, request.settings)
+                                    settings = TournamentService.settingsFor(
+                                      game = game,
+                                      model = model,
+                                      settings = request.settings
+                                    )
                                     _ <- IO.whenA(t.settings.isFriendly && !settings.isFriendly)(
                                       requireGameAdmin(repos = repos, player = caller, game = game)
                                     )
@@ -1083,10 +1087,15 @@ class TournamentService[T](
 object TournamentService {
 
     /** A request's settings as its model makes them: a model whose seats choose their roles makes every tournament of
-      * it choose them.
+      * it choose them, and one that is one match takes as many entries as a match of `game` seats.
       */
-    def settingsFor(model: TournamentModel, settings: TournamentSettings): TournamentSettings =
-        settings.copy(hasRoleChoice = settings.hasRoleChoice || model.hasRoleChoice)
+    def settingsFor(game: Game, model: TournamentModel, settings: TournamentSettings): TournamentSettings =
+        settings.copy(
+          hasRoleChoice = settings.hasRoleChoice || model.hasRoleChoice,
+          maxEntrants =
+              if (model.isOneMatch) Some(TournamentGame.of(game, settings.playersPerMatch).poolSeats)
+              else settings.maxEntrants
+        )
 
     /** What a tournament is called in a refusal: a challenge, or a tournament. */
     def noun(t: Tournament): String = if (t.tournamentModelId == RoundRobin.modelId) "challenge" else "tournament"
