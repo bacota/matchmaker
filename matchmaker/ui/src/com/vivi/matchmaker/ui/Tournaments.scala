@@ -1432,7 +1432,14 @@ object Tournaments {
                 ),
                 label(
                   cls := "field",
-                  span(cls := "sr-only", s"$name: "),
+                  // While the role has no preference the field is disabled, and this says why.
+                  span(
+                    cls := "sr-only",
+                    child.text <-- draft
+                        .ranks(r)
+                        .signal
+                        .map(rank => if (rank == 0) Labels.competition.unrankedBid(role = name) + " " else s"$name: ")
+                  ),
                   // The game's own caption for a bid: data, so it stays here.
                   bids.displayName,
                   input(
