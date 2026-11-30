@@ -138,6 +138,26 @@ class EntrantRepo(session: Session[IO]) {
     def players(game: GameId, tournament: TournamentId): IO[Map[EntrantId, Option[PlayerId]]] =
         list(game, tournament).map(_.map(e => e.entrantId -> e.playerId).toMap)
 
+    private val selectPlayersOf: Query[(GameId, TournamentId, Arr[Long]), (EntrantId, Long)] =
+        sql"""SELECT entrant_id, player_id FROM entrant_player
+          WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = ANY(${_int8})"""
+            .query(entrantId *: int8)
+
+    /** As [[players]], for only the entries named -- one match's seats, say -- rather than every entry in the
+      * tournament: an entry nobody plays now is `None`.
+      */
+    def playersOf(
+        game: GameId,
+        tournament: TournamentId,
+        entrants: List[EntrantId]
+    ): IO[Map[EntrantId, Option[PlayerId]]] =
+        if (entrants.isEmpty) IO.pure(Map.empty)
+        else
+            session.execute(selectPlayersOf)((game, tournament, Arr.fromFoldable(entrants.map(_.value)))).map { rows =>
+                val found = rows.map((e, p) => e -> PlayerId(p)).toMap
+                entrants.map(e => e -> found.get(e)).toMap
+            }
+
     // Each entry with whether anybody plays it now, that player's rating in the game if they have one, and the rating
     // it entered with. entrant_player holds a row only for an entry somebody plays.
     private val selectRatings: Query[(GameId, TournamentId), (EntrantId, Boolean, Option[Int], Int)] =

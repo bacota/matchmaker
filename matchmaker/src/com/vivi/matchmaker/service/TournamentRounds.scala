@@ -247,7 +247,8 @@ class TournamentRounds[T](
                         _ <- IO.raiseWhen(TournamentRounds.isBidding(game, tm.seats))(
                           ConflictError(ErrorText.round.useBids)
                         )
-                        players <- repos.entrants.players(gameId, tournamentId)
+                        // Only the match's seats', not every entry's: this is read under the tournament's lock.
+                        players <- repos.entrants.playersOf(gameId, tournamentId, tm.seats.map(_.entrantId))
                         turn = TournamentRounds.nextChooser(tm.seats)
                         seat <- turn match {
                             case Some(s) if players.get(s.entrantId).flatten.contains(caller.playerId) => IO.pure(s)
@@ -316,7 +317,8 @@ class TournamentRounds[T](
                         _ <- IO.raiseUnless(tm.status == TournamentMatchStatus.Choosing)(
                           ConflictError(ErrorText.round.rolesSettled)
                         )
-                        players <- repos.entrants.players(gameId, tournamentId)
+                        // Only the match's seats', not every entry's: this is read under the tournament's lock.
+                        players <- repos.entrants.playersOf(gameId, tournamentId, tm.seats.map(_.entrantId))
                         seat <- tm.seats.find(s =>
                             s.gameRoleId.isEmpty && !s.isForfeit && s.chooseOrder.isDefined &&
                                 players.get(s.entrantId).flatten.contains(caller.playerId)
