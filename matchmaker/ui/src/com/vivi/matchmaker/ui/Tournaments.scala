@@ -13,6 +13,7 @@ import com.vivi.matchmaker.model.tournament.{
     Problem,
     Repetition,
     StageRun,
+    standard,
     TournamentGame,
     Validation
 }
@@ -121,22 +122,34 @@ object Tournaments {
     private def savingBusy(gameId: GameId, existing: Option[Tournament]): Var[Boolean] =
         heldBusy(existing.fold(s"new competition in ${gameId.value}")(t => s"save tournament ${t.tournamentId.value}"))
 
-    /** The competitions the caller runs, those of one game on that game's screen, every game's on the main page. */
-    def runningSection(game: Option[Game]): HtmlElement =
+    /** The competitions the caller runs, those of one game on that game's screen, every game's on the main page: the
+      * challenges they have issued -- those of the Single Match format -- under one heading, and every other format's
+      * under another. Each heading is shown only while it has something under it.
+      */
+    def runningSection(game: Option[Game]): HtmlElement = {
+        val running = Store.myTournaments.signal
+            .map(_.filter(s => s.isOwner && game.forall(_.gameId == s.tournament.gameId)))
+            .distinct
+        def section(heading: String, isWanted: TournamentSummary => Boolean): Modifier[HtmlElement] =
+            child <-- running.map(_.filter(isWanted)).distinct.map { shown =>
+                if (shown.isEmpty) emptyNode
+                else
+                    Views.refreshableSection(
+                      heading = heading,
+                      reload = () => Store.reloadMyTournaments(),
+                      subsection = false
+                    )(ul(shown.map(runningRow(_, showGame = game.isEmpty))))
+            }
         div(
-          child <-- Store.myTournaments.signal
-              .map(_.filter(s => s.isOwner && game.forall(_.gameId == s.tournament.gameId)))
-              .distinct
-              .map { running =>
-                  if (running.isEmpty) emptyNode
-                  else
-                      Views.refreshableSection(
-                        heading = Headings.tournaments.running,
-                        reload = () => Store.reloadMyTournaments(),
-                        subsection = false
-                      )(ul(running.map(runningRow(_, showGame = game.isEmpty))))
-              }
+          section(heading = Headings.tournaments.issued, isWanted = isChallenge),
+          section(heading = Headings.tournaments.running, isWanted = s => !isChallenge(s))
         )
+    }
+
+    /* A challenge is a competition of the Single Match format: one match of everybody who enters it. */
+    private val challengeModelId = TournamentModelId(standard.SingleMatch.id)
+
+    private def isChallenge(s: TournamentSummary): Boolean = s.tournament.tournamentModelId == challengeModelId
 
     /** The main page's tournament sections: seats waiting on the caller to choose a role, and their tournaments. */
     def mainSections: HtmlElement =
@@ -183,7 +196,7 @@ object Tournaments {
                 .map(names => if (names.isEmpty) "" else names.mkString("A round is ready to start in ", ", ", "."))
           ),
           runningSection(None),
-          // Those the caller runs are listed above, under their own heading.
+          // Those the caller runs are listed above, under their own headings.
           child <-- Store.myTournaments.signal.map(_.filterNot(_.isOwner)).map { mine =>
               if (mine.isEmpty) emptyNode
               else
