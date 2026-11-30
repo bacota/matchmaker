@@ -562,7 +562,7 @@ object MatchTables {
           cls := "results",
           listing(
             Store.resultsByMatch.signal.map(_.getOrElse(summary.matchId, Seq.empty)),
-            Store.loading(Store.Fetch.Results)
+            Store.loading(Store.Fetch.Completed)
           )(
             p(
               cls := "empty",

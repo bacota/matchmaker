@@ -62,9 +62,11 @@ object ApiClient {
 
     def activeMatches(): Future[Seq[MatchSummary]] = get[Seq[MatchSummary]]("/me/matches")
 
-    /** One window of the caller's finished matches — see `CompletedQuery`. */
-    def completedMatches(query: CompletedQuery): Future[CompletedPage] =
-        get[CompletedPage]("/me/matches/completed" + completedQueryString(query))
+    /** One window of the caller's finished matches — see `CompletedQuery` — with the result rows of its matches,
+      * measured from the same `asOf`.
+      */
+    def completedMatches(query: CompletedQuery): Future[Json.MyCompletedPage] =
+        get[Json.MyCompletedPage]("/me/matches/completed" + completedQueryString(query))
 
     /** Players whose nickname begins with `prefix`, case insensitively, and whether there were more than the answer
       * shows.
@@ -325,12 +327,6 @@ object ApiClient {
         apiKey.foreach(key => body("apiKey") = ujson.Str(key))
         send[Game](method = HttpMethod.POST, path = "/games", body = Some(ujson.write(ujson.Obj(body))))
     }
-
-    /** How the finished matches of one window of the caller's completed list turned out, in one call — see
-      * `MatchService.results`.
-      */
-    def results(query: CompletedQuery): Future[Seq[Json.ParticipantResultView]] =
-        get[Seq[Json.ParticipantResultView]]("/me/results" + completedQueryString(query))
 
     def matchDetail(gameId: GameId, matchId: MatchId): Future[Match] =
         get[Match](s"/games/${gameId.value}/matches/${matchId.value}")

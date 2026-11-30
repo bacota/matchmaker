@@ -243,6 +243,14 @@ class GameScopeSpec extends FunSuite {
         check("results")(games => services.matches.results(fixture.player.externalId, games).map(_.map(_.gameId)))
     }
 
+    // Both halves of the caller's completed list, the page and its results, held to the scope apart.
+    test("MatchService.completedWithResults") {
+        def answer(games: GameScope) =
+            services.matches.completedWithResults(fixture.player.externalId, games, CompletedQuery())
+        check("completedWithResults page")(games => answer(games).map(_.page.matches.toList.map(_.gameId)))
+        check("completedWithResults results")(games => answer(games).map(_.results.map(_.gameId)))
+    }
+
     test("TournamentService.mine") {
         check("mine")(games =>
             services.tournaments.mine(fixture.player.externalId, games).map(_.map(_.tournament.gameId))

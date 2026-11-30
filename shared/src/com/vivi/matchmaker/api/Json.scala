@@ -394,6 +394,12 @@ object Json {
         eloDelta: Option[Int] = None
     )
 
+    /** A window of the caller's own completed list with the result rows of its matches, both measured from the page's
+      * `asOf`: `/me/matches/completed`'s answer. A type of its own rather than a field on `CompletedPage`, which the
+      * public and character lists share and which have no result rows to send.
+      */
+    case class MyCompletedPage(page: CompletedPage, results: Seq[ParticipantResultView])
+
     // ---- archiving a completed match: the engine's four calls (archiving-matches-plan.md) ----
 
     /** The engine asking for a url to upload a completed match's archive to: `size` bytes whose SHA-256 is `sha256`
@@ -466,4 +472,5 @@ object Json {
     given ReadWriter[ResultTurn] = macroRW
     given ReadWriter[MatchResults] = macroRW
     given ReadWriter[ParticipantResultView] = macroRW
+    given ReadWriter[MyCompletedPage] = macroRW
 }

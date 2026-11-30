@@ -195,6 +195,38 @@ class JsonSpec extends FunSuite {
         assertEquals(read[Character[String]](write(character)), character)
     }
 
+    test("the caller's completed page round-trips, with no results and with some") {
+        val empty = Json.MyCompletedPage(
+          page = CompletedPage(
+            matches = Seq.empty,
+            frame = CompletedFrame.Day,
+            page = 1,
+            asOf = Instant.parse("2030-01-08T00:00:00Z"),
+            from = Instant.parse("2030-01-06T00:00:00Z"),
+            until = Instant.parse("2030-01-07T00:00:00Z"),
+            hasOlder = true
+          ),
+          results = Seq.empty
+        )
+        assertEquals(read[Json.MyCompletedPage](write(empty)), empty)
+        val withResults = empty.copy(results =
+            Seq(
+              Json.ParticipantResultView(
+                gameId = GameId(1),
+                matchId = MatchId(3),
+                participantId = ParticipantId(4),
+                nickname = "ann",
+                roleName = Some("First"),
+                rank = Some(1),
+                scores = Map("points" -> ujson.Num(3)),
+                isWinner = true,
+                eloDelta = Some(16)
+              )
+            )
+        )
+        assertEquals(read[Json.MyCompletedPage](write(withResults)), withResults)
+    }
+
     test("a game screen round-trips, and leaves out the formats and the standing it does not have") {
         val ann = PublicPlayer(PlayerId(2), "ann")
         val rating = EloRating(player = ann, rating = 1516, matches = 1, rank = Some(1), record = MatchRecord(wins = 1))

@@ -165,7 +165,7 @@ object Store {
       * be tellable from the other. See `latestAsk`.
       */
     enum Fetch {
-        case Due, Active, Completed, Results, Games
+        case Due, Active, Completed, Games
         case Characters(gameId: GameId)
         case Game(gameId: GameId)
         // The games an admin has disabled, for the page that lists them.
@@ -1337,7 +1337,7 @@ object Store {
         val frame = completedFrame.now()
         val sections = Seq[Section[TournamentJson.GameScreen]](
           Section(
-            fetches = Seq(Fetch.Completed, Fetch.Results),
+            fetches = Seq(Fetch.Completed),
             commit = screen =>
                 settleCompleted(
                   ask = completedAsk,
@@ -1445,26 +1445,15 @@ object Store {
         val thisAsk = beginCompleted(list)
         val query = CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = list.gameId)
         def fetch: Future[CompletedAnswer] = list match {
-            // The results of this window's matches, asked for once the window is known -- with the
-            // `asOf` it was measured from, which on a first ask only the answer says -- and committed
-            // with it, so that no row is shown before its outcome or beside another window's.
             case CompletedList.Mine(_) =>
-                ApiClient.completedMatches(query).flatMap { answer =>
-                    ApiClient
-                        .results(query.copy(asOf = Some(answer.asOf)))
-                        .map(rows => CompletedAnswer(page = answer, results = Some(rows)))
-                }
+                ApiClient.completedMatches(query).map(a => CompletedAnswer(page = a.page, results = Some(a.results)))
             case CompletedList.Public(playerId, _) =>
                 ApiClient.publicCompletedMatches(playerId, query).map(CompletedAnswer(_, None))
             case CompletedList.OfCharacter(c) =>
                 ApiClient.characterCompletedMatches(c, query).map(CompletedAnswer(_, None))
         }
-        val fetches = list match {
-            case CompletedList.Mine(_) => Seq(Fetch.Completed, Fetch.Results)
-            case _                     => Seq(Fetch.Completed)
-        }
         var isAnswered = false
-        reload(fetch, fetches*) { answer =>
+        reload(fetch, Fetch.Completed) { answer =>
             isAnswered = true
             settleCompleted(ask = thisAsk, answer = Some(answer))
         }.map { _ =>

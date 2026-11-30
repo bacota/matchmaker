@@ -127,9 +127,8 @@ class GameScreenServiceSpec extends FunSuite {
         val sameWindow = inGame.copy(asOf = Some(screen.completed.asOf))
         val expected = run(
           for {
-              completed <- services.matches
-                  .completed(callerExternalId = caller, games = GameScope.All, query = sameWindow)
-              results <- services.matches.results(callerExternalId = caller, games = GameScope.All, query = sameWindow)
+              history <- services.matches
+                  .completedWithResults(callerExternalId = caller, games = GameScope.All, query = sameWindow)
               tournaments <- services.tournaments.listForGame(f.game.gameId, caller)
               models <- services.tournamentModels.list(f.game.gameId, caller)
               characters <- services.characters.listForGame(f.game.gameId, caller)
@@ -139,8 +138,8 @@ class GameScreenServiceSpec extends FunSuite {
               standing <- services.ratings
                   .standing(gameId = f.game.gameId, playerId = f.player.playerId, callerExternalId = caller)
           } yield GameScreenSections(
-            completed = completed,
-            results = results,
+            completed = history.page,
+            results = history.results,
             tournaments = tournaments,
             tournamentModels = models,
             allTournamentModels = None,

@@ -169,11 +169,19 @@ object Router {
                 gameScope(services, request).flatMap(games => ok(services.matches.due(caller, games)))
 
             /* Completed lists are a window of time at a time -- `CompletedQuery`, read from
-             * `?frame=day|week|month|year&page=<n>&asOf=<instant>&gameId=<id>`, every one optional. */
+             * `?frame=day|week|month|year&page=<n>&asOf=<instant>&gameId=<id>`, every one optional.
+             * The caller's own comes with the result rows of its matches, measured from the same
+             * `asOf`, so the window and its tables are one request rather than two in a row. */
             case ("GET", "me" :: "matches" :: "completed" :: Nil) =>
                 withCompletedQuery(request)(query =>
                     gameScope(services, request).flatMap(games =>
-                        ok(services.matches.completed(callerExternalId = caller, games = games, query = query))
+                        ok(
+                          services.matches
+                              .completedWithResults(callerExternalId = caller, games = games, query = query)
+                              .map(answer =>
+                                  Json.MyCompletedPage(page = answer.page, results = answer.results.map(resultView))
+                              )
+                        )
                     )
                 )
 
@@ -547,20 +555,6 @@ object Router {
             case ("GET", "games" :: gameId :: "matches" :: matchId :: Nil) =>
                 withMatch(gameId, matchId)((gid, mid) =>
                     ok(services.engine.read(gameId = gid, matchId = mid, callerExternalId = caller))
-                )
-
-            // How the caller's finished matches turned out, for one window of their completed list,
-            // named as `/me/matches/completed` names it. One call for the window: it is a join over
-            // five tables, and per-match would be a request per row.
-            case ("GET", "me" :: "results" :: Nil) =>
-                withCompletedQuery(request)(query =>
-                    gameScope(services, request).flatMap(games =>
-                        ok(
-                          services.matches
-                              .results(callerExternalId = caller, games = games, query = query)
-                              .map(_.map(resultView))
-                        )
-                    )
                 )
 
             // Re-checks a running match with the game engine, for a participant who suspects the
@@ -1103,7 +1097,7 @@ object Router {
 
     private val MaxCompletedPage = 10000
 
-    /* One line of a finished match's result table on its way out, for `/me/results` and the game screen alike. */
+    /* One line of a finished match's result table on its way out, for the caller's completed list and the game screen alike. */
     private def resultView(r: ParticipantResult): Json.ParticipantResultView =
         Json.ParticipantResultView(
           gameId = r.gameId,

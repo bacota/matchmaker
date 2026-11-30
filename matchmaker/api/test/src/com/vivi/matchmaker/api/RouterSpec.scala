@@ -277,7 +277,6 @@ class RouterSpec extends FunSuite {
       ("GET", "/me/matches", "{}"),
       ("GET", "/me/matches/due", "{}"),
       ("GET", "/me/matches/completed", "{}"),
-      ("GET", "/me/results", "{}"),
       // With a prefix, because a blank one is a 400 from the service and these tests are about the
       // route reaching it at all. `request` splits the query string off the path.
       ("GET", "/players?prefix=a", "{}"),
@@ -400,7 +399,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 84)
+        assertEquals(routed.size, 83)
         assertEquals(routed.distinct.size, routed.size)
     }
 

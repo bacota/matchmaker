@@ -69,3 +69,8 @@ case class CompletedPage(
     until: Instant,
     hasOlder: Boolean
 )
+
+/** A window of the caller's own completed list and the result rows of the matches in it, both measured from the page's
+  * `asOf`, so that the table under each match is the one it finished with.
+  */
+case class CompletedWithResults(page: CompletedPage, results: List[ParticipantResult])

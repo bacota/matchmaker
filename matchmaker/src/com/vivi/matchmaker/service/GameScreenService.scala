@@ -58,13 +58,7 @@ class GameScreenService[T](
         for {
             caller <- players.me(callerExternalId)
             admins <- gameAdmins.list(gameId, callerExternalId)
-            completed <- matches.completed(callerExternalId = callerExternalId, games = games, query = inGame)
-            // From the moment the list was measured from, which on a first ask only its answer says.
-            results <- matches.results(
-              callerExternalId = callerExternalId,
-              games = games,
-              query = inGame.copy(asOf = Some(completed.asOf))
-            )
+            history <- matches.completedWithResults(callerExternalId = callerExternalId, games = games, query = inGame)
             open <- tournaments.listForGame(gameId, callerExternalId)
             offered <- tournamentModels.list(gameId, callerExternalId)
             // The rule `GameAdmins.require` applies: an overall admin, or one of the game's own -- the rows just read.
@@ -79,8 +73,8 @@ class GameScreenService[T](
                 // No rating yet is something the screen says, not a failure; every other error still is one.
                 .recover { case NotFoundError(message) if message == ErrorText.rating.none => None }
         } yield GameScreenSections(
-          completed = completed,
-          results = results,
+          completed = history.page,
+          results = history.results,
           tournaments = open,
           tournamentModels = offered,
           allTournamentModels = all,

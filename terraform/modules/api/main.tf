@@ -327,9 +327,8 @@ locals {
     "PUT /me/notifications/games/{gameId}",
     "GET /me/matches",
     "GET /me/matches/due",
+    # The caller's finished matches, a window at a time, with every seat's result of each one.
     "GET /me/matches/completed",
-    # How the caller's finished matches ended: every seat of every one of them, in one call.
-    "GET /me/results",
 
     # Finding another player by a prefix of their nickname, and the two lists their page shows:
     # the matches they marked public, running and finished. The prefix is a query parameter, so it

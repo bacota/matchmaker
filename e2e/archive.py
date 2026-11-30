@@ -147,7 +147,7 @@ try:
                             as_player(alice))
         assert status in (200, 201), (status, made)
         tournament = made["tournamentId"]
-        for path, body in (("invitations", {"playerId": bob_id}), ("open", {}), ("entries", {})):
+        for path, body in (("invitations", {"playerId": bob_id}), ("entries", {})):
             status, answer = call("POST", f"{MM}/games/{game_id}/tournaments/{tournament}/{path}", body,
                                   as_player(alice))
             assert status in (200, 201, 204), (path, status, answer)
@@ -211,7 +211,7 @@ try:
     psql(f"UPDATE match SET archived_at = archived_at - interval '31 days' WHERE match_id = '{m2}'")
     # What the friendly bucket's lifecycle rule does at 30 days: a delete marker over the object.
     s3.delete_object(Bucket=FRIENDLY, Key=key2)
-    completed_list = call("GET", MM + "/me/matches/completed", headers=as_player(alice))[1]["matches"]
+    completed_list = call("GET", MM + "/me/matches/completed", headers=as_player(alice))[1]["page"]["matches"]
     row = next(m for m in completed_list if m["matchId"] == m2)
     check(row["isArchiveExpired"] is True and row.get("publicUrl") is None, "the finished list says it has expired")
     check(archive_row(m2)[2] == "t", "matchmaker recorded the expiry")

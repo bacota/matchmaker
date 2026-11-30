@@ -1795,6 +1795,81 @@ class MatchServiceSpec extends PropertySuite {
         }
     }
 
+    // The caller's completed list in one call: the rows are the window's own, measured from the page's `asOf`, which
+    // is what the UI used to ask `results` with in a second request.
+    test("completedWithResults' results cover exactly the matches in its page, as results asked with its asOf") {
+        val now = Instant.now()
+        val unique = genUniqueString.sample.get
+        val (shown, older) = run(TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = unique, externalId = unique)
+                (player, game, character) = prepared
+                first <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(2))
+                )
+                second <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(5))
+                )
+                older <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofDays(3))
+                )
+            } yield (Set(first, second), older)
+        })
+
+        val answer = run(matchService.completedWithResults(unique, GameScope.All, CompletedQuery()))
+        assertEquals(answer.page.matches.map(_.matchId).toSet, shown)
+        assertEquals(answer.results.map(_.matchId).toSet, shown)
+        assert(!answer.results.exists(_.matchId == older))
+        val asked = run(matchService.results(unique, GameScope.All, CompletedQuery(asOf = Some(answer.page.asOf))))
+        assertEquals(answer.results, asked)
+    }
+
+    test("completedWithResults narrowed to a game holds that game's matches and results only") {
+        val now = Instant.now()
+        val unique = genUniqueString.sample.get
+        val (game, here, there) = run(TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = unique, externalId = unique)
+                (player, game, character) = prepared
+                here <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(2))
+                )
+                elsewhere <- anotherGame(session, player)
+                (other, otherCharacter) = elsewhere
+                there <- finished(
+                  session = session,
+                  player = player,
+                  game = other,
+                  character = otherCharacter,
+                  at = now.minus(Duration.ofHours(3))
+                )
+            } yield (game, here, there)
+        })
+
+        val answer =
+            run(matchService.completedWithResults(unique, GameScope.All, CompletedQuery(gameId = Some(game.gameId))))
+        assertEquals(answer.page.matches.map(_.matchId), List(here))
+        assertEquals(answer.results.map(_.matchId).distinct, List(here))
+        assert(answer.results.forall(_.gameId == game.gameId))
+        assert(!answer.results.exists(_.matchId == there))
+    }
+
     property("the owner is told apart from a mere participant on every summary") {
         forAll(genUniqueString, genUniqueString, Generators.genMatchId) { (nickname, externalId, mid) =>
             val result = for {

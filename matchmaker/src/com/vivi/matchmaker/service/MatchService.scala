@@ -8,6 +8,7 @@ import com.vivi.matchmaker.model.{
     CharacterId,
     CompletedPage,
     CompletedQuery,
+    CompletedWithResults,
     EloRating,
     GameId,
     GameScope,
@@ -392,6 +393,24 @@ class MatchService(
                 .toMap
             summaries.map(s => byMatch.get((s.gameId, s.matchId)).fold(s)(clocks => s.copy(clocks = clocks)))
         }
+
+    /** A window of the caller's completed list and the result rows of its matches, measured from the same `asOf`: the
+      * page's own, which on a first ask only its answer says. The caller's completed list in one call, where it used to
+      * take two in a row.
+      */
+    def completedWithResults(
+        callerExternalId: String,
+        games: GameScope,
+        query: CompletedQuery
+    ): IO[CompletedWithResults] =
+        for {
+            page <- completed(callerExternalId = callerExternalId, games = games, query = query)
+            rows <- results(
+              callerExternalId = callerExternalId,
+              games = games,
+              query = query.copy(asOf = Some(page.asOf))
+            )
+        } yield CompletedWithResults(page = page, results = rows)
 
     /** How the caller's finished matches in one window of their completed list turned out: every seat, the winner
       * first. The window is read as [[completed]] reads it, so a query with the `asOf` that list answered with names
