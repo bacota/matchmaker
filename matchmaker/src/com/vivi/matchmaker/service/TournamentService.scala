@@ -124,7 +124,6 @@ class TournamentService[T](
                     case Some(g) => IO.pure(g)
                     case None    => IO.raiseError(NotFoundError(ErrorText.game.notFound))
                 }
-                entryRoles <- entryRolesOf(repos = repos, t = summary.tournament, game = game)
                 // Why a match is stuck is for whoever can do something about it.
                 canSeeFailures <-
                     if (summary.isOwner || caller.isAdmin || round.forall(_.createFailure.isEmpty)) IO.pure(true)
@@ -152,8 +151,7 @@ class TournamentService[T](
                   )
               },
               invitedCharacters = invitedCharacters,
-              hasBegunMatch = hasBegunMatch,
-              entryRoles = entryRoles
+              hasBegunMatch = hasBegunMatch
             )
         }
 
@@ -206,8 +204,7 @@ class TournamentService[T](
                               t = made,
                               game = game,
                               caller = caller,
-                              characterId = e.characterId,
-                              role = e.gameRoleId
+                              characterId = e.characterId
                             )
                         )
                     } yield entered.flatMap(_._2).getOrElse(made)
@@ -321,12 +318,6 @@ class TournamentService[T](
                                     _ <- IO.raiseWhen(settings.maxEntrants.exists(_ < entries.count(!_.isWithdrawn)))(
                                       ValidationError(ErrorText.tournament.moreEntriesThanThat)
                                     )
-                                    // A format whose entries choose their roles as they enter, for entries that chose
-                                    // none: their match could not be seated.
-                                    _ <- IO.raiseWhen(
-                                      Tournament.entryRoles(game, model.isOneMatch).nonEmpty &&
-                                          entries.exists(e => !e.isWithdrawn && e.gameRoleId.isEmpty)
-                                    )(ValidationError(ErrorText.tournament.entriesWithoutRoles))
                                     // Made from another model: its stages are the new model's from now on.
                                     _ <- IO.whenA(model.tournamentModelId != t.tournamentModelId)(
                                       repos.stages.removeAll(gameId, tournamentId) *>
@@ -557,16 +548,12 @@ class TournamentService[T](
       * its limits; they may not hold more entries than it allows; and it must not be full. A late entry joins the
       * tournament's stratum 0 straight away, to play from its next stage run. The entry that fills a tournament that
       * starts itself starts it.
-      *
-      * In a competition whose entries choose their roles as they enter (`Tournament.entryRoles`), `role` must be one of
-      * those roles that no other entry still in holds; anywhere else it is ignored.
       */
     def enter(
         gameId: GameId,
         tournamentId: TournamentId,
         characterId: Option[CharacterId],
-        callerExternalId: String,
-        role: Option[GameRoleId] = None
+        callerExternalId: String
     ): IO[Entrant] =
         sessionPool.use { session =>
             val repos = Repos(session)
@@ -588,8 +575,7 @@ class TournamentService[T](
                           t = t,
                           game = game,
                           caller = caller,
-                          characterId = characterId,
-                          role = role
+                          characterId = characterId
                         )
                         (entrant, startedNow) = entered
                     } yield (t, caller, entrant, invited && t.owner != caller.playerId, startedNow)
@@ -610,8 +596,7 @@ class TournamentService[T](
         t: Tournament,
         game: Game,
         caller: Player,
-        characterId: Option[CharacterId],
-        role: Option[GameRoleId]
+        characterId: Option[CharacterId]
     ): IO[(Entrant, Option[Tournament])] = {
         val tournamentId = t.tournamentId
         val gameId = t.gameId
@@ -657,8 +642,6 @@ class TournamentService[T](
             mine = existing.filter(_.playerId.contains(caller.playerId))
             // Coming back: the withdrawn entry with this character, or with none in a plain game.
             returning = mine.find(e => e.isWithdrawn && e.characterId == characterId)
-            offered <- entryRolesOf(repos = repos, t = t, game = game)
-            chosenRole <- checkEntryRole(offered = offered, role = role, existing = existing)
             entrant <- returning match {
                 case Some(e) =>
                     for {
@@ -668,15 +651,10 @@ class TournamentService[T](
                           id = e.entrantId,
                           at = None
                         )
-                        // Chosen again: the role it held may be another entry's now.
-                        _ <- IO.whenA(chosenRole != e.gameRoleId)(
-                          repos.entrants
-                              .setRole(game = gameId, tournament = tournamentId, id = e.entrantId, role = chosenRole)
-                        )
                         _ <- IO.whenA(late)(
                           updateState(repos = repos, t = t, game = game)(s => Progress.reenter(s, e.entrantId.value))
                         )
-                    } yield e.copy(withdrawnAt = None, gameRoleId = chosenRole)
+                    } yield e.copy(withdrawnAt = None)
                 case None =>
                     for {
                         _ <- IO.raiseWhen(mine.count(!_.isWithdrawn) >= t.settings.entriesPerPlayer)(
@@ -705,8 +683,7 @@ class TournamentService[T](
                           tournament = tournamentId,
                           player = caller.playerId,
                           character = characterId,
-                          rating = rating,
-                          role = chosenRole
+                          rating = rating
                         )
                         // Seeded against everyone's rating now, the newcomer's among them.
                         ratings <-
@@ -741,31 +718,6 @@ class TournamentService[T](
                 else IO.pure(None)
         } yield (entrant, startedNow)
     }
-
-    /* The roles an entry in `t` chooses between as it enters (`Tournament.entryRoles`). The model is read plainly, as
-     * the game is: a reference table read on the way to a write elsewhere, and one a tournament made from it holds
-     * against removal. */
-    private def entryRolesOf(repos: Repos, t: Tournament, game: Game): IO[List[GameRole]] =
-        repos.tournamentModels
-            .read(t.tournamentModelId)
-            .map(m => Tournament.entryRoles(game = game, isOneMatch = m.exists(_.isOneMatch)))
-
-    /* The role an entry takes: none where entries choose none, and otherwise `role`, which must be one `offered` that no
-     * entry still in among `existing` holds. */
-    private def checkEntryRole(
-        offered: List[GameRole],
-        role: Option[GameRoleId],
-        existing: List[Entrant]
-    ): IO[Option[GameRoleId]] =
-        if (offered.isEmpty) IO.pure(None)
-        else
-            role.flatMap(id => offered.find(_.gameRoleId == id)) match {
-                case None if role.isEmpty => IO.raiseError(ValidationError(ErrorText.tournament.chooseEntryRole))
-                case None                 => IO.raiseError(ValidationError(ErrorText.tournament.notAnEntryRole))
-                case Some(r) if existing.exists(e => !e.isWithdrawn && e.gameRoleId.contains(r.gameRoleId)) =>
-                    IO.raiseError(ConflictError(ErrorText.tournament.entryRoleTaken(r.displayName)))
-                case Some(r) => IO.pure(Some(r.gameRoleId))
-            }
 
     /** Withdraws an entry: its player's to do -- in a character game, its character's owner's -- or the owner's. Before
       * the tournament starts the entry is simply removed; once it is running, the entrant is put in no pool from then
@@ -850,22 +802,6 @@ class TournamentService[T](
               )
             )
             design <- requireDesign(repos, t)
-            // Where entries chose their roles as they entered, the match is seated in them, so it needs every required
-            // role held.
-            offered <- entryRolesOf(repos = repos, t = t, game = game)
-            held = entries.flatMap(_.gameRoleId).toSet
-            unheld = offered.filter(r => r.roleType == RoleType.Required && !held.contains(r.gameRoleId))
-            _ <- IO.raiseWhen(unheld.nonEmpty)(
-              ConflictError(
-                ErrorText.tournament.requiredRolesUnheld(
-                  noun = TournamentService.noun(t),
-                  roles = unheld.map(_.displayName).mkString(", ")
-                )
-              )
-            )
-            entryRoles =
-                if (offered.isEmpty) Map.empty[Long, Int]
-                else entries.flatMap(e => e.gameRoleId.map(r => e.entrantId.value -> r.value)).toMap
             // A pool of everyone entered is as many as have.
             sized = t.copy(defaultPoolSize = t.defaultPoolSize.orElse(Some(entries.size)))
             problems = Validation
@@ -881,7 +817,7 @@ class TournamentService[T](
             ratings <- currentRatings(repos = repos, gameId = t.gameId, entries = entries)
             state = Progress.start(
               entrants = entries.map(_.entrantId.value),
-              env = env(t = sized, design = design, game = game, ratings = ratings, entryRoles = entryRoles),
+              env = env(t = sized, design = design, game = game, ratings = ratings),
               firstPoolId = TournamentStateRepo.NewPoolIds
             )
             running = sized.copy(status = TournamentStatus.Running, startedAt = Some(now()))
@@ -901,18 +837,10 @@ class TournamentService[T](
             case None => IO.unit
         }
 
-    private def env(
-        t: Tournament,
-        design: TournamentDesign,
-        game: Game,
-        ratings: Map[Long, Int],
-        entryRoles: Map[Long, Int] = Map.empty
-    ): Env =
+    private def env(t: Tournament, design: TournamentDesign, game: Game, ratings: Map[Long, Int]): Env =
         Env(
           design = design,
-          game = TournamentGame
-              .of(game, t.settings.playersPerMatch)
-              .copy(hasRoleChoice = t.settings.hasRoleChoice, entryRoles = entryRoles),
+          game = TournamentGame.of(game, t.settings.playersPerMatch).copy(hasRoleChoice = t.settings.hasRoleChoice),
           ratings = ratings,
           defaultPoolSize = t.defaultPoolSize,
           hasConcurrentRounds = t.settings.hasConcurrentRounds

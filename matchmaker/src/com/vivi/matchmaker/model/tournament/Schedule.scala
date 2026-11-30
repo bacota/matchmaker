@@ -75,16 +75,14 @@ object Schedule {
         }
     }
 
-    /** The roles of a match whose roles are not rotated: none in a game without roles, whose seats are all alike; the
-      * roles its members chose as they entered, when every one of them did (`TournamentGame.entryRoles`); chosen, the
-      * strongest seed choosing first, in a tournament whose seats always choose; by preference where any role has a
-      * preference level, the most preferred to the strongest seed; and otherwise chosen (`tournament-design.md`,
-      * "Choice of Roles"). `subset` is in seed order. A match of one seat has nothing to choose between.
+    /** The roles of a match whose roles are not rotated: none in a game without roles, whose seats are all alike;
+      * chosen, the strongest seed choosing first, in a tournament whose seats always choose; by preference where any
+      * role has a preference level, the most preferred to the strongest seed; and otherwise chosen
+      * (`tournament-design.md`, "Choice of Roles"). `subset` is in seed order. A match of one seat has nothing to
+      * choose between.
       */
     def roles(subset: List[Long], seating: List[TournamentRole], game: TournamentGame): List[SeatPlan] =
         if (game.isRoleless) subset.map(e => SeatPlan(entrant = e, role = None))
-        else if (subset.nonEmpty && subset.forall(game.entryRoles.contains))
-            subset.map(e => SeatPlan(entrant = e, role = game.entryRoles.get(e)))
         else if (game.hasRoleChoice && subset.sizeIs > 1)
             subset.zipWithIndex.map((e, i) => SeatPlan(entrant = e, role = None, chooseOrder = Some(i)))
         else if (seating.exists(_.preferenceLevel.isDefined)) {

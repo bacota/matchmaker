@@ -36,7 +36,7 @@ object TournamentJson {
     /** A challenge as it is offered, and as its screens list it. */
 
     /** Entering a tournament: with which character, in a character game. */
-    case class EnterRequest(characterId: Option[CharacterId] = None, gameRoleId: Option[GameRoleId] = None)
+    case class EnterRequest(characterId: Option[CharacterId] = None)
     given ReadWriter[EnterRequest] = macroRW
 
     given ReadWriter[TournamentChoice] = macroRW

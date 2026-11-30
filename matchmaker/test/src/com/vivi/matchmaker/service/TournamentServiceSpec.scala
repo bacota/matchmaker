@@ -737,17 +737,14 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
               ),
               callerExternalId = f.owner.externalId
             )
-            // Each in a role of its own, as an entry in a single match of a game with required roles chooses.
             _ <- f.players
                 .take(2)
-                .zip(f.game.roles)
-                .traverse((p, role) =>
+                .traverse(p =>
                     tournaments.enter(
                       gameId = f.game.gameId,
                       tournamentId = withRoles.tournamentId,
                       characterId = None,
-                      callerExternalId = p.externalId,
-                      role = Some(role.gameRoleId)
+                      callerExternalId = p.externalId
                     )
                 )
             refused <- tournaments
@@ -782,78 +779,6 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assert(refused.isLeft, refused)
         assertEquals(roleless.settings.maxEntrants, Some(4))
         assertEquals(roleless.defaultPoolSize, Some(4))
-    }
-
-    test("in a single match of a game with required roles, each entry chooses a role nobody holds, and plays it") {
-        val (creatorRoleless, offered, noRole, taken, entries, seats) = run(
-          for {
-              // A generated game has two roles, both required.
-              f <- fixture(2)
-              roles = f.game.roles.sortBy(_.gameRoleId.value).toList
-              settings = TournamentSettings(isInvitational = false, isAutoStarted = false)
-              singleMatch = request(f = f, standard = SingleMatch.id, settings = settings)
-              // Joining as it is made, the creator chooses too.
-              creatorRoleless <- tournaments
-                  .create(
-                    gameId = f.game.gameId,
-                    request = singleMatch.copy(entry = Some(TournamentEntry())),
-                    callerExternalId = f.owner.externalId,
-                    site = None
-                  )
-                  .attempt
-              t <- tournaments.create(
-                gameId = f.game.gameId,
-                request = singleMatch.copy(entry = Some(TournamentEntry(gameRoleId = Some(roles(1).gameRoleId)))),
-                callerExternalId = f.owner.externalId,
-                site = None
-              )
-              enter = (role: Option[GameRole]) =>
-                  tournaments.enter(
-                    gameId = f.game.gameId,
-                    tournamentId = t.tournamentId,
-                    characterId = None,
-                    callerExternalId = f.players.head.externalId,
-                    role = role.map(_.gameRoleId)
-                  )
-              noRole <- enter(None).attempt
-              taken <- enter(Some(roles(1))).attempt
-              _ <- enter(Some(roles(0)))
-              open <- tournaments.detail(
-                gameId = f.game.gameId,
-                tournamentId = t.tournamentId,
-                callerExternalId = f.owner.externalId
-              )
-              _ <- tournaments.start(gameId = f.game.gameId, tournamentId = t.tournamentId, f.owner.externalId)
-              started <- tournaments.detail(
-                gameId = f.game.gameId,
-                tournamentId = t.tournamentId,
-                callerExternalId = f.owner.externalId
-              )
-              byEntrant = open.entries.map(e => e.entrantId.value -> e.playerId).toMap
-          } yield (
-            creatorRoleless,
-            open.entryRoles.map(_.gameRoleId),
-            noRole,
-            taken,
-            open.entries.map(e => e.playerId -> e.gameRoleId).toSet,
-            started.state.get.root.runs.head.pools
-                .flatMap(_.matches)
-                .flatMap(_.planned.seats)
-                .map(s => (byEntrant(s.entrant), s.role, s.chooseOrder))
-                .toSet
-          )
-        )
-        assert(creatorRoleless.left.exists(_.isInstanceOf[ValidationError]), creatorRoleless)
-        assertEquals(offered.size, 2)
-        assert(noRole.left.exists(_.isInstanceOf[ValidationError]), noRole)
-        assert(taken.left.exists(_.isInstanceOf[ConflictError]), taken)
-        val (ownerRole, playerRole) = (offered(1), offered(0))
-        assertEquals(entries.map(_._2), Set[Option[GameRoleId]](Some(ownerRole), Some(playerRole)))
-        // One match, each seated in the role it entered in, nobody left to choose.
-        assertEquals(seats.size, 2)
-        assert(seats.forall(_._3.isEmpty), seats)
-        assertEquals(seats.map(_._2), Set[Option[Int]](Some(ownerRole.value), Some(playerRole.value)))
-        assert(entries.forall((player, role) => seats.contains((player, role.map(_.value), None))), (entries, seats))
     }
 
     test("a game without roles, everyone in the pool, its pool set to the entries before the start, is one match") {

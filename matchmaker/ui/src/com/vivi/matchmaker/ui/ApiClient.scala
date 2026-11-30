@@ -442,16 +442,11 @@ object ApiClient {
           body = None
         )
 
-    def enterTournament(
-        gameId: GameId,
-        tournamentId: TournamentId,
-        characterId: Option[CharacterId],
-        role: Option[GameRoleId]
-    ): Future[Entrant] =
+    def enterTournament(gameId: GameId, tournamentId: TournamentId, characterId: Option[CharacterId]): Future[Entrant] =
         send[Entrant](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/entries",
-          body = Some(write(TournamentJson.EnterRequest(characterId = characterId, gameRoleId = role)))
+          body = Some(write(TournamentJson.EnterRequest(characterId)))
         )
 
     def withdrawFromTournament(gameId: GameId, tournamentId: TournamentId, entrantId: EntrantId): Future[Unit] =
