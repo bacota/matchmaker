@@ -1243,18 +1243,44 @@ object Tournaments {
 
     /** What the caller has typed into a preferences form, by role: its rank, 0 for none, and its bid as typed. Held
       * here rather than in the form, which the page draws afresh with every answer, so that a poll or a reload never
-      * undoes what is being typed. Filled from what the caller last sent, once, as the form is first drawn.
+      * undoes what is being typed. Filled from what the caller last sent as the form is first drawn, and again whenever
+      * the server's copy changes -- sent from another tab or device -- unless something typed here is still unsent.
       */
     private final class PreferencesDraft(roles: List[GameRoleId], saved: Option[List[RolePreference]]) {
-        val ranks: Map[GameRoleId, Var[Int]] = roles.map { r =>
-            r -> Var(saved.getOrElse(Nil).indexWhere(_.gameRoleId == r) + 1)
-        }.toMap
-        val bids: Map[GameRoleId, Var[String]] = roles.map { r =>
-            r -> Var(saved.getOrElse(Nil).find(_.gameRoleId == r).flatMap(_.bid).fold("")(_.toString))
-        }.toMap
+        val ranks: Map[GameRoleId, Var[Int]] = roles.map(r => r -> Var(0)).toMap
+        val bids: Map[GameRoleId, Var[String]] = roles.map(r => r -> Var("")).toMap
 
         /** Whether the caller has sent preferences for the match: the button then changes them. */
-        val isSent: Var[Boolean] = Var(saved.isDefined)
+        val isSent: Var[Boolean] = Var(false)
+
+        /** The server's copy as this draft last took it, or as this tab last sent it. */
+        private var lastSaved: Option[List[RolePreference]] = None
+
+        /** Whether something has been typed here since then, and not sent. */
+        var isEdited: Boolean = false
+
+        /** Takes the server's copy, if it is not the one this draft already holds and nothing typed here is unsent: a
+          * newer answer sent elsewhere must not be sent back over by this tab's older one.
+          */
+        def takeSaved(server: Option[List[RolePreference]]): Unit =
+            if (server.isDefined && server != lastSaved && !isEdited) {
+                val preferences = server.getOrElse(Nil)
+                roles.foreach { r =>
+                    ranks(r).set(preferences.indexWhere(_.gameRoleId == r) + 1)
+                    bids(r).set(preferences.find(_.gameRoleId == r).flatMap(_.bid).fold("")(_.toString))
+                }
+                lastSaved = server
+                isSent.set(true)
+            }
+
+        /** What this tab sent, which is now the server's copy. */
+        def sent(preferences: List[RolePreference]): Unit = {
+            lastSaved = Some(preferences)
+            isEdited = false
+            isSent.set(true)
+        }
+
+        takeSaved(saved)
 
         /** What the form says it refuses, and which roles' rank or bid fields are wrong. */
         val problem: Var[Option[String]] = Var(None)
@@ -1304,6 +1330,7 @@ object Tournaments {
           (Store.currentSignIn, m.matchId),
           new PreferencesDraft(roles, mine.map(_.preferences))
         )
+        draft.takeSaved(mine.map(_.preferences))
         val busy = heldBusy(s"state preferences in ${m.matchId}")
         val legendId = s"preferences-${m.matchId.value}"
         val tipId = s"preferences-tip-${m.matchId.value}"
@@ -1397,7 +1424,7 @@ object Tournaments {
                           case _ => ()
                       }
                     ) { _ =>
-                        draft.isSent.set(true)
+                        draft.sent(preferences)
                         draft.isSaved.set(true)
                         draft.focusOnDrawUntil = focusDeadline
                         // Through the page's one announcer, which outlives the redraw this save brings, and says the
@@ -1432,9 +1459,15 @@ object Tournaments {
                   select(
                     idAttr := fieldId(r, isRank = true),
                     aria.invalid <-- isWrong(draft.invalidRanks),
-                    onChange.mapToValue --> (v => draft.ranks(r).set(v.toIntOption.getOrElse(0))),
-                    rankChoices
-                        .map(n => option(value := n.toString, rankName(n), selected := draft.ranks(r).now() == n))
+                    // Bound to the draft rather than drawn from it, so that a newer copy taken from the server shows.
+                    rankChoices.map(n => option(value := n.toString, rankName(n))),
+                    controlled(
+                      value <-- draft.ranks(r).signal.map(_.toString),
+                      onChange.mapToValue --> { v =>
+                          draft.isEdited = true
+                          draft.ranks(r).set(v.toIntOption.getOrElse(0))
+                      }
+                    )
                   )
                 ),
                 label(
@@ -1458,7 +1491,13 @@ object Tournaments {
                     aria.invalid <-- isWrong(draft.invalidBids),
                     // Only a ranked role can carry a bid.
                     disabled <-- draft.ranks(r).signal.map(_ == 0),
-                    controlled(value <-- draft.bids(r).signal, onInput.mapToValue --> draft.bids(r))
+                    controlled(
+                      value <-- draft.bids(r).signal,
+                      onInput.mapToValue --> { v =>
+                          draft.isEdited = true
+                          draft.bids(r).set(v)
+                      }
+                    )
                   )
                 )
               )
