@@ -980,26 +980,12 @@ object Store {
       * Nothing is reported for a dead session either, which is why the check wraps `settle` rather than sitting inside
       * it: a 401 for a request the previous session made is not news, and `ApiClient` has already ended that session
       * over it.
+      *
+      * `reload` without the `Future`, for a caller with nothing waiting on it: the same path, so a `reload` of the same
+      * list asked while this is out waits for it, as it would for another `reload`.
       */
     private def load[A](action: => Future[A], fetch: Fetch)(commit: A => Unit): Unit = {
-        val fetches = Seq(fetch)
-        val signIn = currentSignIn
-        val stamp = ask(fetches)
-        gated(fetches) { () =>
-            action.transform { outcome =>
-                // Superseded as well as signed out: an answer to a question since asked again is not this
-                // list's current answer, and committing it would undo the newer one. See `isNewest`.
-                try
-                    if (isStillSignedInAs(signIn) && isNewest(stamp, fetches)) {
-                        settle(outcome, Banner.Background(fetches.toSet))(commit)
-                        // However it ended: what the section shows next is decided by which of the two it was.
-                        // See `outcomes`.
-                        outcomes.update(_.updated(fetch, outcome.isSuccess))
-                    }
-                catch { case t: Throwable => report(t) }
-                Success(())
-            }
-        }
+        reload(action, fetch)(commit)
         ()
     }
 
@@ -1266,29 +1252,14 @@ object Store {
       * running list do: stamping each separately would have the second supersede the first, and one stamp shared
       * between them makes the pair the single question it is.
       */
-    private def reloadAs[A](action: Future[A], stamp: Int, fetch: Fetch)(onSuccess: A => Unit): Future[Unit] = {
-        val fetches = Seq(fetch)
-        val signIn = currentSignIn
-
-        action.transform { outcome =>
-            // Dropped rather than committed when the session that asked has ended, or when this list
-            // has since been asked for again — as in `load`, and for the same two reasons. The
-            // `Future` still completes either way: the section that is waiting to stop showing itself
-            // as reloading has been unmounted by the sign-out, but it must not be left hanging if it
-            // has not, and a superseded reload is still a reload that has finished.
-            try
-                if (isStillSignedInAs(signIn) && isNewest(stamp, fetches)) {
-                    settle(outcome, Banner.Background(fetches.toSet))(onSuccess)
-                    outcomes.update(_.updated(fetch, outcome.isSuccess))
-                }
-            catch { case t: Throwable => report(t) }
-            Success(())
-        }
-    }
+    private def reloadAs[A](action: Future[A], stamp: Int, fetch: Fetch)(onSuccess: A => Unit): Future[Unit] =
+        reloadEachAs(action = action, stamp = stamp, sections = Seq(Section(fetch = fetch, commit = onSuccess)))
 
     /** One part of an answer that speaks for several lists: the list it is the answer for, and how it is written into
       * this store. `hasAnswer` says whether a given answer has anything to say about it at all; one that has not leaves
       * it, and what is known about it, as it was.
+      *
+      * Every screen that opens in one request goes through `loadScreen` with a section per list it carries.
       */
     private case class Section[A](fetch: Fetch, commit: A => Unit, hasAnswer: A => Boolean = (_: A) => true)
 
@@ -1298,6 +1269,8 @@ object Store {
       * section asked while this is out is that section's newer answer, so that part is skipped and the rest are still
       * written. A failure marks failed only the lists still waiting on this answer, and raises the banner once, for
       * them. Nothing is touched after the session that asked has ended.
+      *
+      * Every screen that opens in one request reaches this through `loadScreen`.
       */
     private def reloadEachAs[A](action: Future[A], stamp: Int, sections: Seq[Section[A]]): Future[Unit] = {
         val signIn = currentSignIn
@@ -1334,19 +1307,15 @@ object Store {
       * the games the caller is barred from, and the overall rankings.
       *
       * Through `gated` like every fetch, keyed on all of those lists together, so that a quick back and forth between
-      * games costs one request a game. Each list is then committed for itself (`reloadEachAs`), and a section's own
-      * refresh or retry asks that section's own route.
+      * games costs one request a game, through `loadScreen`. Each list is then committed for itself, and a section's
+      * own refresh or retry asks that section's own route.
       */
-    private def loadGameScreen(gameId: GameId): Unit = {
+    private def loadGameScreen(gameId: GameId): Future[Unit] = {
         val list = CompletedList.Mine(Some(gameId))
-        val completed = Fetch.Completed(list)
-        val signIn = currentSignIn
-        // Asked for now, as `showCompleted` asks: the history section shows this list as loading from here.
-        beginCompleted(list)
         val frame = completedFrame.now()
         val sections = Seq[Section[TournamentJson.GameScreen]](
           Section(
-            fetch = completed,
+            fetch = Fetch.Completed(list),
             commit = screen => showWindow(list = list, answer = screen.completed)
           ),
           Section(
@@ -1380,15 +1349,38 @@ object Store {
                 )
           )
         )
+        loadScreen(action = ApiClient.gameScreen(gameId, frame), sections = sections, completed = Some(list))
+    }
+
+    /** A screen opened in one request: every section's list stamped together at the ask, the request let go through
+      * `gated` keyed on all of them, and each section committed for itself (`reloadEachAs`).
+      *
+      * With a `completed` list, that list is shown as loading from the ask, as `showCompleted` shows it, and until this
+      * and any history request asked meanwhile have answered; the completed section's own commit calls `showWindow`.
+      *
+      * Settles once the request has answered and, with a list, once every history request asked meanwhile has too.
+      */
+    private def loadScreen[A](
+        action: => Future[A],
+        sections: Seq[Section[A]],
+        completed: Option[CompletedList]
+    ): Future[Unit] = {
+        val signIn = currentSignIn
+        // Asked for now, as `showCompleted` asks: the history section shows this list as loading from here.
+        completed.foreach(beginCompleted)
         val fetches = sections.map(_.fetch)
         val stamp = ask(fetches)
-        val settled = gated(fetches)(() =>
-            reloadEachAs(action = ApiClient.gameScreen(gameId, frame), stamp = stamp, sections = sections)
-        )
+        val settled = gated(fetches)(() => reloadEachAs(action = action, stamp = stamp, sections = sections))
         // So that a section's refresh asked before this waits for it, as it would for another `reload` of its list.
         fetches.foreach(newestReload.update(_, settled))
-        // Busy until this and any history refresh asked meanwhile have answered, as `showCompleted` is.
-        settled.flatMap(_ => answered(Seq(completed))).foreach(_ => endCompleted(list = list, signIn = signIn))
+        completed match {
+            case None => settled
+            // Busy until this and any history refresh asked meanwhile have answered, as `showCompleted` is.
+            case Some(list) =>
+                settled
+                    .flatMap(_ => answered(Seq(Fetch.Completed(list))))
+                    .map(_ => endCompleted(list = list, signIn = signIn))
+        }
     }
 
     /** One list at a time, for the refresh button each section carries.
