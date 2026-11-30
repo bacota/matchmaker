@@ -124,6 +124,12 @@ class TournamentService[T](
                     case Some(g) => IO.pure(g)
                     case None    => IO.raiseError(NotFoundError(ErrorText.game.notFound))
                 }
+                // The caller's own current answer for each of their seats still bidding for roles, and nobody else's:
+                // a seat's preferences are sealed until its match's roles are settled.
+                players <-
+                    if (game.hasRoleBids && round.exists(_.status == TournamentMatchStatus.Choosing))
+                        repos.entrants.players(gameId, tournamentId)
+                    else IO.pure(Map.empty[EntrantId, Option[PlayerId]])
                 // Why a match is stuck is for whoever can do something about it.
                 canSeeFailures <-
                     if (summary.isOwner || caller.isAdmin || round.forall(_.createFailure.isEmpty)) IO.pure(true)
@@ -151,7 +157,16 @@ class TournamentService[T](
                   )
               },
               invitedCharacters = invitedCharacters,
-              hasBegunMatch = hasBegunMatch
+              hasBegunMatch = hasBegunMatch,
+              myPreferences = round.flatMap { m =>
+                  m.seats
+                      .find(s =>
+                          m.status == TournamentMatchStatus.Choosing && s.gameRoleId.isEmpty && s.chosenAt.isDefined &&
+                              !s.isForfeit && s.chooseOrder.isDefined && game.hasRoleBids &&
+                              players.get(s.entrantId).flatten.contains(caller.playerId)
+                      )
+                      .map(s => SeatPreferences(matchId = m.matchId, preferences = s.preferences))
+              }
             )
         }
 
@@ -1119,16 +1134,22 @@ object TournamentService {
           poolId = m.poolId,
           matchId = m.matchId,
           status = m.status,
-          seats = m.seats.map(s =>
+          seats = m.seats.map { s =>
+              val isChoosing =
+                  m.status == TournamentMatchStatus.Choosing && s.gameRoleId.isEmpty && s.chooseOrder == next &&
+                      next.isDefined
               TournamentSeatView(
                 entrantId = s.entrantId,
                 role = s.gameRoleId,
-                isChoosing =
-                    m.status == TournamentMatchStatus.Choosing && s.gameRoleId.isEmpty && s.chooseOrder == next &&
-                        next.isDefined,
-                chooseBy = None
+                isChoosing = isChoosing,
+                chooseBy = None,
+                // The price, once the seat holds its role; never its preferences, which are sealed.
+                bid = s.bid.filter(_ => s.gameRoleId.isDefined),
+                // A seat that has stated its preferences for roles bid for and waits on the others: chosen, but with
+                // no role, which a seat choosing one role never is.
+                hasStatedPreferences = isChoosing && s.chosenAt.isDefined
               )
-          )
+          }
         )
     }
 }

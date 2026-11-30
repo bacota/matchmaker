@@ -1,5 +1,7 @@
 package com.vivi.matchmaker.service
 
+import com.vivi.matchmaker.model.tournament.Draw
+
 import cats.effect.{IO, Resource}
 import com.vivi.matchmaker.archive.ArchiveStore
 import com.vivi.matchmaker.ending.MatchEndings
@@ -97,7 +99,9 @@ object Services {
         archiveStore: ArchiveStore = ArchiveStore.fromEnvironment(),
         /** Where a match's end is said. `None` is the queue the environment names, or, with none, settling it inline.
           */
-        matchEndings: Option[MatchEndings] = None
+        matchEndings: Option[MatchEndings] = None,
+        /** What settles a tie between bids for a role, and draws the roles nobody claimed. */
+        draw: Draw = SecureDraw
     )(using codec: TextCodec[T]): Services[T] = {
         val notifications = new Notifications(notifier, mail)
         val archives = new ArchiveService(sessionPool = pool, store = archiveStore)
@@ -144,7 +148,8 @@ object Services {
           sessionPool = pool,
           engine = engine,
           endings = endings,
-          notifications = notifications
+          notifications = notifications,
+          draw = draw
         )
 
         val players = new PlayerService(pool)

@@ -14,6 +14,12 @@ import java.time.Instant
   * `nickname` is for the engine to show players by, as it stood when the match started: a rename afterwards does not
   * reach a match already under way. Optional, so an engine that predates it reads the request as it always did.
   * `characterName` is the same for the character a seat is played by, and absent for a seat with none.
+  *
+  * `bid` is present for every seat of a game whose roles are bid for (design/role-bids-plan.md): the price the seat
+  * holds its role at, never the bid it offered. That is 0 where the role cost it nothing -- uncontested, won without a
+  * bid, drawn at random, or given by rotation. Absent for a game without bids. What it means is the game's own: a turn
+  * limit, points given to the opponent, or nothing. Optional, so an engine that predates it reads the request as
+  * before.
   */
 case class EnginePlayer(
     cognitoId: String,
@@ -22,7 +28,8 @@ case class EnginePlayer(
     characterId: Option[Long],
     characterState: Option[String],
     nickname: Option[String] = None,
-    characterName: Option[String] = None
+    characterName: Option[String] = None,
+    bid: Option[Int] = None
 )
 
 /** The request of step 1: create a game, given its parameters, its players and their roles, and whether it is public.

@@ -418,6 +418,7 @@ locals {
     "POST /games/{gameId}/tournaments/{tournamentId}/check",
     "POST /games/{gameId}/tournaments/{tournamentId}/stop-repeating",
     "POST /games/{gameId}/tournaments/{tournamentId}/matches/{matchId}/role",
+    "POST /games/{gameId}/tournaments/{tournamentId}/matches/{matchId}/preferences",
     "POST /games/{gameId}/tournaments/{tournamentId}/matches/{matchId}/result",
     "GET /me/tournament-choices",
     # A one-time code for opening an engine's page signed in (HandOffService.create).

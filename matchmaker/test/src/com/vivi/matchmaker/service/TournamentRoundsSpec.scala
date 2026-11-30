@@ -14,6 +14,7 @@ import com.vivi.matchmaker.{ErrorText, QuietTests}
 import com.vivi.matchmaker.engine._
 import com.vivi.matchmaker.ending.MatchEndings
 import com.vivi.matchmaker.model._
+import com.vivi.matchmaker.model.tournament.Draw
 import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, SingleElimination}
 import com.vivi.matchmaker.notify.RecordingNotifier
 import com.vivi.matchmaker.persistence.{
@@ -24,6 +25,7 @@ import com.vivi.matchmaker.persistence.{
     SkunkIdCodecs,
     TestSession,
     TournamentMatchRepo,
+    TournamentModelRepo,
     TournamentRepo,
     TournamentStateRepo
 }
@@ -81,7 +83,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
 
     private case class World(services: Services[String], engine: StubEngine, mail: RecordingNotifier)
 
-    private def world(): World = {
+    private def world(draw: Draw = SecureDraw): World = {
         val engine = StubEngine()
         val endings = SyncEndings()
         val mail = RecordingNotifier()
@@ -89,7 +91,8 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
           engine = engine,
           notifier = mail,
           mail = TestServices.mailSettings,
-          matchEndings = Some(endings)
+          matchEndings = Some(endings),
+          draw = draw
         )
         endings.services = services
         World(services = services, engine = engine, mail = mail)
@@ -111,9 +114,11 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
             TournamentSettings(isInvitational = false, roundDuration = Some(Duration.ofDays(2))),
         game: Option[Game] = None,
         poolSize: Option[Int] = None,
-        isMailed: Boolean = false
+        isMailed: Boolean = false,
+        draw: Draw = SecureDraw,
+        isRotating: Boolean = false
     ): IO[Fixture] = {
-        val w = world()
+        val w = world(draw)
         val s = w.services
         for {
             game <- TestSession.resource.use(
@@ -138,7 +143,9 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
                   email = Option.when(isMailed)(s"${unique("p")}@example.com")
                 )
             )
-            model <- TestSession.resource.use(TournamentFixtures.model(_, game, design))
+            model <- TestSession.resource.use(session =>
+                if (isRotating) rotatingRoundRobin(session, game) else TournamentFixtures.model(session, game, design)
+            )
             t <- s.tournaments.create(
               gameId = game.gameId,
               request = TournamentRequest(
@@ -167,6 +174,31 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
               callerExternalId = owner.externalId
             )
         } yield Fixture(w = w, game = game, owner = owner, players = players, t = running)
+    }
+
+    /** A round robin of one stage whose matches rotate the roles, offered in `game`. */
+    private def rotatingRoundRobin(session: skunk.Session[IO], game: Game): IO[TournamentModel] = {
+        val repo = new TournamentModelRepo(session)
+        val model = TournamentModel(
+          tournamentModelId = TournamentModelId(s"test-rotating-${java.util.UUID.randomUUID()}"),
+          version = 1,
+          name = "Rotating round robin",
+          description = "",
+          classification = None,
+          poolSize = None,
+          hasLateEntries = false,
+          isRoot = true,
+          design = com.vivi.matchmaker.model.tournament.TournamentDesign(
+            List(
+              com.vivi.matchmaker.model.tournament
+                  .StageDesign(hasBrackets = false, demote = None, isRotatingRoles = true)
+            )
+          )
+        )
+        session.transaction.use(_ =>
+            repo.create(model) *> repo.offer(game.gameId, model.tournamentModelId) *>
+                repo.read(model.tournamentModelId).map(_.get)
+        )
     }
 
     private def round(f: Fixture): IO[List[TournamentMatch]] =
@@ -1161,5 +1193,350 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         assertEquals(detailNow.state.get.root.ranking.get(entries(1).entrantId.value), 1)
         // Decided without being played: the engine never made a game of it.
         assertEquals(created, 0)
+    }
+
+    // ---- bidding for roles (design/role-bids-plan.md) ----
+
+    /** Every pick the first, and every shuffle the order given. */
+    private object FirstDraw extends Draw {
+        override def pick[A](among: List[A]): A = among.head
+        override def shuffle[A](as: List[A]): List[A] = as
+    }
+
+    private val highBids = RoleBids(wins = BidWins.High, displayName = "Bid", minBid = 0)
+    private val lowBids = RoleBids(wins = BidWins.Low, displayName = "Moves to win", minBid = 1, maxBid = Some(1000))
+
+    /** A two-role match of a game whose roles are bid for, its round begun: both seats bidding, `first` the player of
+      * the first seat and `second` of the other, and `roles` the game's two roles in the order the match hands them
+      * out.
+      */
+    private case class Bidders(f: Fixture, m: TournamentMatch, entries: List[Entrant], roles: List[GameRoleId]) {
+        def playerOf(s: TournamentSeat): Player =
+            f.players.find(p => entries.find(_.entrantId == s.entrantId).flatMap(_.playerId).contains(p.playerId)).get
+        def seatOf(p: Player, seats: List[TournamentSeat]): TournamentSeat =
+            seats.find(s => playerOf(s).playerId == p.playerId).get
+        val first: Player = playerOf(m.seats.head)
+        val second: Player = playerOf(m.seats(1))
+    }
+
+    private def biddingMatch(bids: RoleBids = highBids, draw: Draw = FirstDraw): IO[Bidders] =
+        for {
+            f <- started(
+              n = 2,
+              game = Some(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(bids))),
+              draw = draw
+            )
+            _ <- f.w.services.rounds.startRound(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            m <- round(f).map(_.head)
+            entries <- TestSession.resource.use(
+              new com.vivi.matchmaker.persistence.EntrantRepo(_).list(f.game.gameId, f.t.tournamentId)
+            )
+        } yield Bidders(f = f, m = m, entries = entries, roles = f.game.roles.toList.map(_.gameRoleId).sortBy(_.value))
+
+    private def state(b: Bidders, who: Player, ranked: (GameRoleId, Option[Int])*): IO[SeatPreferences] =
+        b.f.w.services.rounds.statePreferences(
+          gameId = b.f.game.gameId,
+          tournamentId = b.f.t.tournamentId,
+          matchId = b.m.matchId,
+          preferences = ranked.toList.map((r, bid) => RolePreference(gameRoleId = r, bid = bid)),
+          callerExternalId = who.externalId
+        )
+
+    private def reread(b: Bidders): IO[TournamentMatch] =
+        TestSession.resource.use(new TournamentMatchRepo(_).read(b.f.game.gameId, b.m.matchId)).map(_.get)
+
+    private def detailFor(b: Bidders, who: Player): IO[TournamentDetail] =
+        b.f.w.services.tournaments.detail(
+          gameId = b.f.game.gameId,
+          tournamentId = b.f.t.tournamentId,
+          callerExternalId = who.externalId
+        )
+
+    test(
+      "two bids on one first choice: the best wins at one better, the other gets the other role at 0, and the engine is sent the prices"
+    ) {
+        val (before, after, request, view) = run(for {
+            b <- biddingMatch()
+            before <- reread(b)
+            _ <- state(b, b.first, b.roles.head -> Some(5))
+            _ <- state(b, b.second, b.roles.head -> Some(2))
+            after <- reread(b)
+            d <- detail(b.f)
+        } yield ((b, before), after, b.f.w.engine.lastRequest, d.round.find(_.matchId == b.m.matchId)))
+        val (b, choosing) = before
+        assertEquals(choosing.status, TournamentMatchStatus.Choosing)
+        // Bidding opened for both seats at once.
+        assert(choosing.seats.forall(s => s.chooseOrder.contains(0) && s.chooseStartedAt.isDefined), choosing.toString)
+        assertEquals(after.status, TournamentMatchStatus.Started)
+        val won = b.seatOf(b.first, after.seats)
+        val lost = b.seatOf(b.second, after.seats)
+        assertEquals((won.gameRoleId, won.bid), (Some(b.roles.head), Some(3)))
+        assertEquals((lost.gameRoleId, lost.bid), (Some(b.roles(1)), Some(0)))
+        assert(after.seats.forall(_.preferences.isEmpty))
+        val sent = request.get.players.map(p => p.participantId -> p.bid).toMap
+        assertEquals(sent, Map(won.participantId.value -> Some(3), lost.participantId.value -> Some(0)))
+        val prices = view.get.seats.map(s => s.entrantId -> s.bid).toMap
+        assertEquals(prices, Map(won.entrantId -> Some(3), lost.entrantId -> Some(0)))
+    }
+
+    test(
+      "a ranking with no bid against no preference: the ranked role is uncontested at 0, and the other gets the role left"
+    ) {
+        val (b, after) = run(for {
+            b <- biddingMatch(bids = lowBids)
+            _ <- state(b, b.first, b.roles(1) -> None)
+            _ <- state(b, b.second)
+            after <- reread(b)
+        } yield (b, after))
+        assertEquals(b.seatOf(b.first, after.seats).gameRoleId, Some(b.roles(1)))
+        assertEquals(b.seatOf(b.second, after.seats).gameRoleId, Some(b.roles.head))
+        assert(after.seats.forall(_.bid.contains(0)), after.toString)
+    }
+
+    test("both with no preference: the roles are drawn, at 0") {
+        val (b, after) = run(for {
+            b <- biddingMatch()
+            _ <- state(b, b.first)
+            _ <- state(b, b.second)
+            after <- reread(b)
+        } yield (b, after))
+        // The test's draw keeps every order: the first seat gets the first role.
+        assertEquals(after.seats.sortBy(_.participantId.value).map(_.gameRoleId), b.roles.map(Some(_)))
+        assert(after.seats.forall(_.bid.contains(0)), after.toString)
+    }
+
+    test("a format that rotates roles asks for no preferences, and every seat is sent a bid of 0") {
+        val (m, request, refusal) = run(for {
+            f <- started(
+              n = 2,
+              game = Some(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids))),
+              isRotating = true,
+              poolSize = Some(2)
+            )
+            _ <- f.w.services.rounds.startRound(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            m <- round(f).map(_.head)
+            refusal <- f.w.services.rounds
+                .statePreferences(
+                  gameId = f.game.gameId,
+                  tournamentId = f.t.tournamentId,
+                  matchId = m.matchId,
+                  preferences = Nil,
+                  callerExternalId = f.players.head.externalId
+                )
+                .attempt
+        } yield (m, f.w.engine.lastRequest, refusal))
+        assertEquals(m.status, TournamentMatchStatus.Started)
+        assert(m.seats.forall(s => s.chooseOrder.isEmpty && s.gameRoleId.isDefined && s.bid.contains(0)), m.toString)
+        assertEquals(request.get.players.map(_.bid), List(Some(0), Some(0)))
+        assertEquals(refusal.left.toOption.map(_.getMessage), Some(ErrorText.round.noBids))
+    }
+
+    test(
+      "a seat that never states its preferences forfeits once its time runs out, and the roles are settled without it"
+    ) {
+        val (b, after) = run(for {
+            b <- biddingMatch()
+            _ <- state(b, b.first, b.roles(1) -> Some(4))
+            _ <- TestSession.resource.use(
+              _.execute(
+                sql"UPDATE participant SET choose_started_at = now() - interval '7 days' WHERE tournament_id = ${skunk.codec.all.int8}".command
+              )(b.f.t.tournamentId.value)
+            )
+            _ <- b.f.w.services.rounds.checkRound(
+              gameId = b.f.game.gameId,
+              tournamentId = b.f.t.tournamentId,
+              callerExternalId = b.f.owner.externalId
+            )
+            after <- reread(b)
+        } yield (b, after))
+        val late = b.seatOf(b.second, after.seats)
+        val kept = b.seatOf(b.first, after.seats)
+        assert(late.isForfeit, after.toString)
+        assertEquals(kept.gameRoleId, Some(b.roles(1)))
+        assert(after.seats.forall(_.preferences.isEmpty))
+        // One seat left cannot play: the match is decided as it is created.
+        assertEquals(after.status, TournamentMatchStatus.Done)
+    }
+
+    test(
+      "preferences are refused for a role ranked twice, bids out of order, a role not in the match, or a bid out of range"
+          .tag(Quiet)
+    ) {
+        val outcomes = run(for {
+            b <- biddingMatch()
+            l <- biddingMatch(bids = lowBids)
+            r = b.roles
+            attempts <- List(
+              state(b, b.first, r.head -> Some(3), r.head -> Some(2)),
+              state(b, b.first, r.head -> Some(2), r(1) -> Some(5)),
+              state(b, b.first, r.head -> None, r(1) -> Some(0)),
+              state(b, b.first, GameRoleId(Int.MaxValue) -> None),
+              state(l, l.first, l.roles.head -> Some(0)),
+              state(l, l.first, l.roles.head -> Some(1001)),
+              state(l, l.first, l.roles.head -> Some(40), l.roles(1) -> Some(30))
+            ).traverse(_.attempt)
+            nothing <- reread(b)
+        } yield (b, l, attempts.map(_.left.toOption.map(_.getMessage)), nothing))
+        val (b, l, messages, nothing) = outcomes
+        val name = (id: GameRoleId) => (b.f.game.roles ++ l.f.game.roles).find(_.gameRoleId == id).get.displayName
+        assertEquals(
+          messages,
+          List(
+            Some(ErrorText.round.roleRankedTwice),
+            Some(ErrorText.round.bidsOutOfOrder(lower = name(b.roles(1)), higher = name(b.roles.head))),
+            Some(ErrorText.round.bidsOutOfOrder(lower = name(b.roles(1)), higher = name(b.roles.head))),
+            Some(ErrorText.round.roleTaken),
+            Some(ErrorText.round.bidOutOfRange(min = "1", max = "1000")),
+            Some(ErrorText.round.bidOutOfRange(min = "1", max = "1000")),
+            Some(ErrorText.round.bidsOutOfOrder(lower = name(l.roles(1)), higher = name(l.roles.head)))
+          )
+        )
+        assert(nothing.seats.forall(s => s.chosenAt.isEmpty && s.preferences.isEmpty), nothing.toString)
+    }
+
+    test(
+      "preferences are refused once the roles are settled, and for a match that does not bid; a role is refused where they bid"
+          .tag(Quiet)
+    ) {
+        val (settled, notBidding, chosen) = run(for {
+            b <- biddingMatch()
+            chosen <- b.f.w.services.rounds
+                .chooseRole(
+                  gameId = b.f.game.gameId,
+                  tournamentId = b.f.t.tournamentId,
+                  matchId = b.m.matchId,
+                  role = b.roles.head,
+                  callerExternalId = b.first.externalId
+                )
+                .attempt
+            _ <- state(b, b.first, b.roles.head -> Some(5))
+            _ <- state(b, b.second)
+            settled <- state(b, b.first, b.roles(1) -> Some(1)).attempt
+            f <- started(n = 2)
+            _ <- f.w.services.rounds.startRound(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            m <- round(f).map(_.head)
+            notBidding <- f.w.services.rounds
+                .statePreferences(
+                  gameId = f.game.gameId,
+                  tournamentId = f.t.tournamentId,
+                  matchId = m.matchId,
+                  preferences = Nil,
+                  callerExternalId = f.players.head.externalId
+                )
+                .attempt
+        } yield (settled, notBidding, chosen))
+        assertEquals(settled.left.toOption.map(_.getMessage), Some(ErrorText.round.rolesSettled))
+        assertEquals(notBidding.left.toOption.map(_.getMessage), Some(ErrorText.round.noBids))
+        assertEquals(chosen.left.toOption.map(_.getMessage), Some(ErrorText.round.useBids))
+    }
+
+    test(
+      "a changed answer replaces the first whole, moves its time on, does not settle the roles alone, and is what they are settled from"
+    ) {
+        val (b, firstAnswer, changed, settledSeats, turns) = run(for {
+            b <- biddingMatch()
+            _ <- state(b, b.first, b.roles.head -> Some(5), b.roles(1) -> None)
+            firstAnswer <- reread(b)
+            _ <- IO.sleep(5.millis)
+            _ <- state(b, b.first, b.roles(1) -> Some(3))
+            changed <- reread(b)
+            _ <- state(b, b.second, b.roles(1) -> Some(1))
+            settled <- reread(b)
+            turns <- TestSession.resource.use(
+              _.execute(
+                sql"""SELECT participant_id, started_at, taken_at FROM turn
+                      WHERE game_id = ${skunk.codec.all.int4} AND match_id = ${skunk.codec.all.int8}"""
+                    .query(
+                      skunk.codec.all.int8 *: com.vivi.matchmaker.persistence.SkunkCodecs.instant *: com.vivi.matchmaker.persistence.SkunkCodecs.instant
+                    )
+              )((b.f.game.gameId.value, b.m.matchId.value))
+            )
+        } yield (b, firstAnswer, changed, settled.seats, turns))
+        val first = b.seatOf(b.first, firstAnswer.seats)
+        val second = b.seatOf(b.first, changed.seats)
+        assertEquals(changed.status, TournamentMatchStatus.Choosing)
+        assertEquals(second.preferences, List(RolePreference(gameRoleId = b.roles(1), bid = Some(3))))
+        assert(second.chosenAt.get.isAfter(first.chosenAt.get), s"$first / $second")
+        // The second seat ranked role 2 first with a bid of 1, so the first pays 2 for it.
+        val won = b.seatOf(b.first, settledSeats)
+        assertEquals((won.gameRoleId, won.bid), (Some(b.roles(1)), Some(2)))
+        assertEquals(b.seatOf(b.second, settledSeats).gameRoleId, Some(b.roles.head))
+        // Each seat is charged from when bidding opened to its last answer.
+        val charged = turns.map((p, from, to) => p -> (from, to)).toMap
+        settledSeats.foreach(s =>
+            assertEquals(charged.get(s.participantId.value), Some((s.chooseStartedAt.get, s.chosenAt.get)), s.toString)
+        )
+        assertEquals(won.chosenAt, second.chosenAt)
+    }
+
+    test("changing an answer to no preference removes every ranking, and the seat stays answered") {
+        val (b, after) = run(for {
+            b <- biddingMatch()
+            _ <- state(b, b.first, b.roles.head -> Some(5), b.roles(1) -> None)
+            _ <- state(b, b.first)
+            after <- reread(b)
+        } yield (b, after))
+        val seat = b.seatOf(b.first, after.seats)
+        assertEquals(seat.preferences, Nil)
+        assert(seat.chosenAt.isDefined)
+        assertEquals(after.status, TournamentMatchStatus.Choosing)
+    }
+
+    test("myPreferences holds the caller's own answer and nobody else's, and nothing once the roles are settled") {
+        val (b, mine, theirs, owner, afterBoth) = run(for {
+            b <- biddingMatch()
+            _ <- state(b, b.first, b.roles.head -> Some(5))
+            mine <- detailFor(b, b.first)
+            theirs <- detailFor(b, b.second)
+            owner <- detail(b.f)
+            _ <- state(b, b.second)
+            afterBoth <- detailFor(b, b.first)
+        } yield (b, mine, theirs, owner, afterBoth))
+        assertEquals(
+          mine.myPreferences,
+          List(SeatPreferences(matchId = b.m.matchId, preferences = List(RolePreference(b.roles.head, Some(5)))))
+        )
+        assertEquals(theirs.myPreferences, Nil)
+        assertEquals(owner.myPreferences, Nil)
+        assertEquals(afterBoth.myPreferences, Nil)
+    }
+
+    test("a seat's view says only whether another has stated preferences, never what they are") {
+        // A seat's view has no field for preferences at all; what it does say is checked here.
+        val (b, view) = run(for {
+            b <- biddingMatch()
+            _ <- state(b, b.first, b.roles.head -> Some(5))
+            d <- detailFor(b, b.second)
+        } yield (b, d.round.find(_.matchId == b.m.matchId).get))
+        val byEntrant = view.seats.map(s => s.entrantId -> s).toMap
+        val answered = byEntrant(b.seatOf(b.first, b.m.seats).entrantId)
+        val waiting = byEntrant(b.seatOf(b.second, b.m.seats).entrantId)
+        assert(answered.hasStatedPreferences && answered.isChoosing && answered.bid.isEmpty, answered.toString)
+        assert(!waiting.hasStatedPreferences && waiting.isChoosing, waiting.toString)
+        assert(waiting.chooseBy.isDefined && waiting.chooseBy == answered.chooseBy, view.toString)
+    }
+
+    test("the waiting-on-me list drops a seat once it has answered, even with no preference") {
+        val (b, before, after) = run(for {
+            b <- biddingMatch()
+            before <- b.f.w.services.rounds.choicesFor(b.second.externalId, GameScope.All)
+            _ <- state(b, b.second)
+            after <- b.f.w.services.rounds.choicesFor(b.second.externalId, GameScope.All)
+        } yield (b, before, after))
+        val listed = before.find(_.matchId == b.m.matchId)
+        assert(listed.exists(c => c.hasRoleBids && c.chooseBy.isDefined), before.toString)
+        assertEquals(after.find(_.matchId == b.m.matchId), None)
     }
 }

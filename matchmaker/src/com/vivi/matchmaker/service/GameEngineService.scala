@@ -149,7 +149,8 @@ class GameEngineService[T](
         participant: Participant,
         player: Player,
         roleName: Option[String],
-        characterId: Option[CharacterId]
+        characterId: Option[CharacterId],
+        bid: Option[Int] = None
     ): IO[EnginePlayer] =
         characterId.flatTraverse(repos.characters[T].read).map { c =>
             EnginePlayer(
@@ -159,7 +160,8 @@ class GameEngineService[T](
               characterId = c.map(_.characterId.value),
               characterState = c.map(ch => codec.encode(ch.state)),
               nickname = Some(player.nickname),
-              characterName = c.map(_.name)
+              characterName = c.map(_.name),
+              bid = bid
             )
         }
 

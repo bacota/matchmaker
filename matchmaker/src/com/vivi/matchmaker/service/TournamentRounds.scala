@@ -10,9 +10,11 @@ import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.notify.Notifications
 import com.vivi.matchmaker.model.tournament.{
     Clock,
+    Draw,
     Env,
     MatchClock,
     MultipleEntries,
+    RoleBidding,
     Tournament as Progress,
     TournamentDesign,
     TournamentGame,
@@ -49,7 +51,9 @@ class TournamentRounds[T](
     engine: GameEngineService[T],
     endings: MatchEndings,
     notifications: Notifications = Notifications.disabled,
-    now: () => Instant = () => Instant.now()
+    now: () => Instant = () => Instant.now(),
+    /* What settles a tie between bids for a role, and draws the roles nobody claimed. */
+    draw: Draw = SecureDraw
 )(using codec: TextCodec[T]) {
 
     /** How long after one Check round another is refused, so that a burst of presses is one check. */
@@ -203,7 +207,12 @@ class TournamentRounds[T](
         val marked =
             m.seats.map(s => if (forfeits(s.entrantId.value)) s.copy(isForfeit = true, chooseOrder = None) else s)
         val settled =
-            TournamentRounds.settleChoices(seats = marked, allowed = allowedRoles(game, m.seats.size), at = at)
+            // Every seat of a match whose roles are bid for states its preferences at once, from now.
+            if (TournamentRounds.isBidding(game, marked))
+                marked.map(s =>
+                    if (TournamentRounds.isAwaitingPreferences(s)) s.copy(chooseStartedAt = Some(at)) else s
+                )
+            else TournamentRounds.settleChoices(seats = marked, allowed = allowedRoles(game, m.seats.size), at = at)
         val status = TournamentRounds.statusOf(settled, game.requiredSeats)
         settled.filterNot(m.seats.contains).traverse_(repos.tournamentMatches.updateSeat(m.gameId, _)) *>
             repos.tournamentMatches
@@ -235,6 +244,9 @@ class TournamentRounds[T](
                           ConflictError(ErrorText.round.notChoosingRoles)
                         )
                         game <- requireGame(repos, gameId)
+                        _ <- IO.raiseWhen(TournamentRounds.isBidding(game, tm.seats))(
+                          ConflictError(ErrorText.round.useBids)
+                        )
                         players <- repos.entrants.players(gameId, tournamentId)
                         turn = TournamentRounds.nextChooser(tm.seats)
                         seat <- turn match {
@@ -265,6 +277,130 @@ class TournamentRounds[T](
                 )
             } yield TournamentService.view(chosen)
         }
+
+    /** A seat stating its preferences for the roles of a match whose roles are bid for: its ranking of them, best
+      * first, and its bid on any it ranks, an empty list being no preference. It may send them again, as often as it
+      * likes, while the match is still choosing; each answer replaces the last whole.
+      *
+      * Under the tournament's lock and then the match's, as [[chooseRole]], and checked against the seats as read under
+      * them: the match must be bidding and still choosing, the caller must hold a seat still without a role, every role
+      * must be one the match hands out and ranked once, every bid within the game's range, and the bids must follow the
+      * ranking -- no role may carry a better bid than one ranked above it, so that a ranked role with no bid comes
+      * after every role with one.
+      *
+      * The last seat still to answer settles the roles with its first answer, in the same transaction
+      * ([[RoleBidding.resolve]]): a change by a seat that had answered never does, since the match would be settled if
+      * every seat had. A change that loses that race finds the match no longer choosing and is refused, never lost. A
+      * match then due is queued to be created. The answer is the seat's preferences as saved.
+      */
+    def statePreferences(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        matchId: MatchId,
+        preferences: List[RolePreference],
+        callerExternalId: String
+    ): IO[SeatPreferences] =
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                status <- session.transaction.use { _ =>
+                    for {
+                        caller <- requireCaller(repos, callerExternalId)
+                        t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
+                        tm <- requireMatchForUpdate(repos = repos, t = t, matchId = matchId)
+                        game <- requireGame(repos, gameId)
+                        bids <- game.roleBids.filter(_ => TournamentRounds.isBidding(game, tm.seats)) match {
+                            case Some(b) => IO.pure(b)
+                            case None    => IO.raiseError(ConflictError(ErrorText.round.noBids))
+                        }
+                        _ <- IO.raiseUnless(tm.status == TournamentMatchStatus.Choosing)(
+                          ConflictError(ErrorText.round.rolesSettled)
+                        )
+                        players <- repos.entrants.players(gameId, tournamentId)
+                        seat <- tm.seats.find(s =>
+                            s.gameRoleId.isEmpty && !s.isForfeit && s.chooseOrder.isDefined &&
+                                players.get(s.entrantId).flatten.contains(caller.playerId)
+                        ) match {
+                            case Some(s) => IO.pure(s)
+                            case None    => IO.raiseError(UnauthorizedError(ErrorText.round.notYourChoice))
+                        }
+                        _ <- checkPreferences(
+                          game = game,
+                          bids = bids,
+                          allowed = allowedRoles(game, tm.seats.size),
+                          preferences = preferences
+                        )
+                        at = now()
+                        answered = seat.copy(chosenAt = Some(at), preferences = preferences)
+                        _ <- repos.tournamentMatches.updateSeat(gameId, answered)
+                        _ <- repos.tournamentMatches.replacePreferences(
+                          game = gameId,
+                          seat = seat.participantId,
+                          preferences = preferences
+                        )
+                        seats = tm.seats.map(s => if (s.participantId == seat.participantId) answered else s)
+                        isLast = seat.chosenAt.isEmpty && TournamentRounds.awaitingPreferences(seats).isEmpty
+                        status <-
+                            if (isLast) settleBids(repos = repos, game = game, tm = tm.copy(seats = seats), bids = bids)
+                            else IO.pure(tm.status)
+                    } yield status
+                }
+                _ <- IO.whenA(status == TournamentMatchStatus.Due)(
+                  endings.tournamentMatchDue(gameId = gameId, tournamentId = tournamentId, matchId = matchId)
+                )
+            } yield SeatPreferences(matchId = matchId, preferences = preferences)
+        }
+
+    /* What statePreferences refuses in a seat's answer, the server's half of what the form refuses. */
+    private def checkPreferences(
+        game: Game,
+        bids: RoleBids,
+        allowed: List[GameRoleId],
+        preferences: List[RolePreference]
+    ): IO[Unit] = {
+        val nameOf = game.roles.map(r => r.gameRoleId -> r.displayName).toMap
+        val ranked = preferences.map(_.gameRoleId)
+        val outOfOrder =
+            preferences.zip(preferences.drop(1)).find((above, below) => bids.compare(below.bid, above.bid) > 0)
+        for {
+            _ <- IO.raiseUnless(ranked.forall(allowed.contains))(ValidationError(ErrorText.round.roleTaken))
+            _ <- IO.raiseUnless(ranked.distinct.sizeIs == ranked.size)(ValidationError(ErrorText.round.roleRankedTwice))
+            _ <- IO.raiseUnless(preferences.flatMap(_.bid).forall(bids.isAllowed))(
+              ValidationError(bids.maxBid match {
+                  case Some(most) => ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
+                  case None       => ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString)
+              })
+            )
+            _ <- outOfOrder.traverse_((above, below) =>
+                IO.raiseError(
+                  ValidationError(
+                    ErrorText.round.bidsOutOfOrder(
+                      lower = nameOf.getOrElse(below.gameRoleId, ""),
+                      higher = nameOf.getOrElse(above.gameRoleId, "")
+                    )
+                  )
+                )
+            )
+        } yield ()
+    }
+
+    /* Settles the roles of a match whose roles are bid for, from the preferences its seats stated, under the caller's
+     * locks: every seat's role and price written, the rankings deleted, and the match due -- unless too few are left to
+     * play, when it is due to be decided as it is created. The status it is left in. */
+    private def settleBids(repos: Repos, game: Game, tm: TournamentMatch, bids: RoleBids): IO[TournamentMatchStatus] = {
+        val resolved = RoleBidding.resolve(
+          seats = tm.seats,
+          allowed = TournamentGame.of(game).seatingRoles.take(tm.seats.size),
+          bids = bids,
+          draw = draw
+        )
+        val status = TournamentRounds.statusOf(resolved, game.requiredSeats)
+        resolved
+            .filterNot(s => tm.seats.exists(_.copy(preferences = Nil) == s))
+            .traverse_(repos.tournamentMatches.updateSeat(tm.gameId, _)) *>
+            repos.tournamentMatches.deletePreferences(tm.gameId, tm.matchId) *>
+            repos.tournamentMatches.setStatus(game = tm.gameId, id = tm.matchId, to = status).as(status)
+    }
 
     /** The roles a match of `seats` seats hands out: the game's required roles, then its recommended ones, as many as
       * there are seats.
@@ -301,7 +437,8 @@ class TournamentRounds[T](
                   tournamentName = t.name,
                   gameName = game.displayName,
                   matchId = tm.matchId,
-                  chooseBy = TournamentRounds.chooseBy(t = t, game = game, tm = tm)
+                  chooseBy = TournamentRounds.chooseBy(t = t, game = game, tm = tm),
+                  hasRoleBids = TournamentRounds.isBidding(game, tm.seats)
                 )
             }
         }
@@ -514,7 +651,9 @@ class TournamentRounds[T](
                           participant = participant,
                           player = player,
                           roleName = s.gameRoleId.map(roleName),
-                          characterId = characterOf.get(s.entrantId).flatten
+                          characterId = characterOf.get(s.entrantId).flatten,
+                          // The price it holds its role at, in a game whose roles are bid for: 0 where nobody bid.
+                          bid = Option.when(game.hasRoleBids)(s.bid.getOrElse(0))
                         )
                     case None => IO.raiseError(NotFoundError(ErrorText.player.notFound))
                 }
@@ -759,7 +898,8 @@ class TournamentRounds[T](
 
     /** The seat whose time to choose has run out forfeits, and the choosing moves on without it. Whether its time has
       * run out is decided here, under the match's lock: a seat that has chosen meanwhile, or whose turn has only just
-      * begun, is left alone.
+      * begun, is left alone. In a match whose roles are bid for, every seat still to state its preferences forfeits,
+      * and the roles are settled from the preferences the others stated.
       */
     private def forfeitChooser(gameId: GameId, tournamentId: TournamentId, matchId: MatchId): IO[Unit] =
         sessionPool.use { session =>
@@ -774,7 +914,24 @@ class TournamentRounds[T](
                         late = TournamentRounds.chooseBy(t = t, game = game, tm = tm).exists(!at.isBefore(_))
                         status <-
                             if (tm.status != TournamentMatchStatus.Choosing || !late) IO.pure(tm.status)
-                            else {
+                            else if (TournamentRounds.isBidding(game, tm.seats)) {
+                                val out = TournamentRounds.awaitingPreferences(tm.seats).map(_.participantId).toSet
+                                val forfeited = tm.seats.map(s =>
+                                    if (out(s.participantId)) s.copy(isForfeit = true, chooseOrder = None) else s
+                                )
+                                // Written first, so that settling sees them as changed from what was read.
+                                forfeited
+                                    .filterNot(tm.seats.contains)
+                                    .traverse_(repos.tournamentMatches.updateSeat(gameId, _)) *>
+                                    game.roleBids.fold(IO.pure(tm.status))(bids =>
+                                        settleBids(
+                                          repos = repos,
+                                          game = game,
+                                          tm = tm.copy(seats = forfeited),
+                                          bids = bids
+                                        )
+                                    )
+                            } else {
                                 val out = TournamentRounds.nextChooser(tm.seats).map(_.entrantId)
                                 val forfeited = tm.seats.map(s =>
                                     if (out.contains(s.entrantId)) s.copy(isForfeit = true, chooseOrder = None) else s
@@ -1017,6 +1174,21 @@ class TournamentRounds[T](
 
 object TournamentRounds {
 
+    /** Whether a match's seats bid for their roles: the game's roles are bid for, and the match did not seat them by
+      * rotation, which gives no seat a turn to choose.
+      */
+    def isBidding(game: Game, seats: List[TournamentSeat]): Boolean =
+        game.hasRoleBids && seats.exists(_.chooseOrder.isDefined)
+
+    /** Whether a seat of a match whose roles are bid for is still to state its preferences: no role, not answered, not
+      * forfeited, and in the choosing.
+      */
+    def isAwaitingPreferences(seat: TournamentSeat): Boolean =
+        seat.gameRoleId.isEmpty && seat.chosenAt.isEmpty && !seat.isForfeit && seat.chooseOrder.isDefined
+
+    /** The seats of a match whose roles are bid for still to state their preferences. */
+    def awaitingPreferences(seats: List[TournamentSeat]): List[TournamentSeat] = seats.filter(isAwaitingPreferences)
+
     /** The seat whose turn it is to choose: the earliest in the order of choosing that has not, and has not forfeited.
       */
     def nextChooser(seats: List[TournamentSeat]): Option[TournamentSeat] =
@@ -1064,11 +1236,14 @@ object TournamentRounds {
           seats = tm.seats.count(!_.isForfeit)
         )
 
-    /** When the seat whose turn it is to choose runs out of time to. */
+    /** When the seat whose turn it is to choose runs out of time to -- or, in a match whose roles are bid for, when the
+      * seats still to state their preferences do, from when bidding opened for them all.
+      */
     def chooseBy(t: Tournament, game: Game, tm: TournamentMatch): Option[Instant] =
         for {
-            seat <- nextChooser(tm.seats)
-            from <- seat.chooseStartedAt
+            from <-
+                if (isBidding(game, tm.seats)) awaitingPreferences(tm.seats).flatMap(_.chooseStartedAt).minOption
+                else nextChooser(tm.seats).flatMap(_.chooseStartedAt)
             clock <- clockOf(t = t, game = game, tm = tm)
         } yield from.plus(Clock.toChoose(clock))
 

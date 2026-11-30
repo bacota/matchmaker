@@ -62,7 +62,8 @@ object TestServices {
         notifier: Notifier = Notifier.disabled,
         mail: MailSettings = MailSettings.none,
         archiveStore: ArchiveStore = ArchiveStore.Unavailable,
-        matchEndings: Option[MatchEndings] = None
+        matchEndings: Option[MatchEndings] = None,
+        draw: com.vivi.matchmaker.model.tournament.Draw = SecureDraw
     ): Services[String] =
         Services.fromPool[String](
           pool = pool,
@@ -71,7 +72,8 @@ object TestServices {
           notifier = notifier,
           mail = mail,
           archiveStore = archiveStore,
-          matchEndings = matchEndings
+          matchEndings = matchEndings,
+          draw = draw
         )
 
     /** As [[servicesWith]], with every ending, round and match the queue would settle settled in the call that says it,

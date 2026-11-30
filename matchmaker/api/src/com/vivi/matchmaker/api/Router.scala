@@ -967,6 +967,22 @@ object Router {
                     )
                 )
 
+            // A seat's ranking of the roles and its bids, in a game whose roles are bid for.
+            case ("POST", "games" :: gameId :: "tournaments" :: tid :: "matches" :: matchId :: "preferences" :: Nil) =>
+                withTournamentMatch(rawGame = gameId, rawTournament = tid, rawMatch = matchId)((gid, t, mid) =>
+                    body[TournamentJson.PreferencesRequest](request).flatMap(r =>
+                        ok(
+                          services.rounds.statePreferences(
+                            gameId = gid,
+                            tournamentId = t,
+                            matchId = mid,
+                            preferences = r.preferences,
+                            callerExternalId = caller
+                          )
+                        )
+                    )
+                )
+
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "matches" :: matchId :: "result" :: Nil) =>
                 withTournamentMatch(rawGame = gameId, rawTournament = tid, rawMatch = matchId)((gid, t, mid) =>
                     body[TournamentJson.DecideRequest](request).flatMap(r =>
