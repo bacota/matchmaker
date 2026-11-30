@@ -1503,6 +1503,8 @@ object Tournaments {
 
         // The number of participants choosing a model last filled in, while the field still holds it.
         var filledEntrants: Option[String] = None
+        // Whether starting when the seats are filled is ticked as choosing a model last left it.
+        var filledAutoStart: Boolean = s0.isAutoStarted
         /* Choosing a model fills in the pool size it suggests -- the game's R where it suggests none -- whether it
          * takes late entries, and whether its players choose their roles; all stay the creator's to change, but for a
          * model whose players always choose, which every tournament made from it does. A model whose pool is everyone
@@ -1519,6 +1521,12 @@ object Tournaments {
             if (isUntyped) {
                 filledEntrants = Option.when(m.hasPoolOfEveryone)(math.max(r, 2).toString)
                 maxEntrants.set(filledEntrants.getOrElse(""))
+            }
+            // A new competition of one match starts when its seats are filled unless the creator unticks it; one of
+            // another format starts unticked. Left alone once the creator has ticked or unticked it themselves.
+            if (existing.isEmpty && autoStart.now() == filledAutoStart) {
+                filledAutoStart = m.isOneMatch || fresh.isAutoStarted
+                autoStart.set(filledAutoStart)
             }
         }
 
