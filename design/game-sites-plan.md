@@ -244,8 +244,8 @@ and use it in exactly these routes, passing the scope to the service:
 
 - `GET /games`
 - `GET /me/notifications`
-- `GET /me/matches`, `GET /me/matches/due`, `GET /me/matches/completed`
-- `GET /me/results`
+- `GET /me/matches`, `GET /me/matches/due`, `GET /me/matches/completed` (which now carries the window's results too,
+  in place of the `GET /me/results` once listed here)
 - `GET /players/{playerId}/matches`, `GET /players/{playerId}/matches/completed`
 - `GET /me/tournaments`, `GET /me/tournaments/ended`
 - `GET /me/tournament-standings`
