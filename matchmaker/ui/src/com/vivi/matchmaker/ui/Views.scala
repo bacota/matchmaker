@@ -435,8 +435,9 @@ object Views {
           // games below it are a way of getting to a game. The list of games can be long, and an
           // entry after it is an entry that has to be scrolled to.
           menuItem(Buttons.menu.findPlayers, Store.Page.FindPlayers),
-          listing(Store.games.signal, Store.loading(Store.Fetch.Games))(p(cls := "empty", "No games yet."))(games =>
-              div(games.map(gameMenuItem))
+          // Distinct: `games` is written by every reload of the main page's lists, equal or not.
+          listing(Store.games.signal.distinct, Store.loading(Store.Fetch.Games))(p(cls := "empty", "No games yet."))(
+            games => div(games.map(gameMenuItem))
           ),
           // Only for admins, because only an admin can create a game: the server answers anyone else
           // with a 403, and a menu entry that always fails is worse than no entry.

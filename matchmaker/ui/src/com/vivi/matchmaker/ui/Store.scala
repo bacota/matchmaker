@@ -1666,9 +1666,12 @@ object Store {
       * The two slots asked as one question, so a screen does not have to know that there are two.
       */
     def game(gameId: GameId): Signal[Option[Game]] =
-        games.signal.combineWith(unlistedGames.signal).map { (active, unlisted) =>
-            active.find(_.gameId == gameId).orElse(unlisted.get(gameId))
-        }
+        games.signal
+            .combineWith(unlistedGames.signal)
+            .map { (active, unlisted) =>
+                active.find(_.gameId == gameId).orElse(unlisted.get(gameId))
+            }
+            .distinct
 
     /** Reads the caller's characters in a game again, and answers with what the store then holds: `None` when the fetch
       * failed or its answer was dropped, for a newer one or for a session that has ended.

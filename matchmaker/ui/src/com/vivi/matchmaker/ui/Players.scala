@@ -183,9 +183,11 @@ object Players {
           // it, and an admin's view of their matches there.
           sectionTag(
             h2(Headings.players.games),
-            listing(Store.games.signal, Store.loading(Store.Fetch.Games))(p(cls := "empty", "No games yet."))(games =>
-                ul(games.map(publicGameRow(player, _)))
-            )
+            // Distinct: `games` is written by every reload of the main page's lists, equal or not, and a rebuilt row
+            // remounts an admin's open match list, which asks again and draws over a Friendly box being changed.
+            listing(Store.games.signal.distinct, Store.loading(Store.Fetch.Games))(
+              p(cls := "empty", "No games yet.")
+            )(games => ul(games.map(publicGameRow(player, _))))
           )
         )
 
@@ -275,7 +277,8 @@ object Players {
         val chosen = Var(Option.empty[GameId])
 
         div(
-          child <-- Store.games.signal.combineWith(currentPlayer).map { (games, me) =>
+          // Distinct, so that an equal list written again does not rebuild the card and take the focus off its select.
+          child <-- Store.games.signal.combineWith(currentPlayer).distinct.map { (games, me) =>
               if (games.isEmpty || me.exists(_.playerId == invitee.playerId)) emptyNode
               else {
                   // Pre-selected rather than left blank: one game is the usual case, and a select whose

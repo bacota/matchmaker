@@ -480,7 +480,8 @@ object Account {
                       chosen.set(raw.toIntOption.map(GameId.apply))
                   },
                   option(value := "", "Choose a game"),
-                  children <-- Store.games.signal.map(
+                  // Distinct, so that an equal list written again does not rebuild the options under the select.
+                  children <-- Store.games.signal.distinct.map(
                     _.map(game => option(value := game.gameId.value.toString, game.displayName)).toList
                   )
                 )
