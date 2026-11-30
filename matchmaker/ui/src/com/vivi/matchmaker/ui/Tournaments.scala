@@ -1424,7 +1424,9 @@ object Tournaments {
         // Who a new competition is for, when it was asked for from their page: invitational, and once it is made its
         // page opens with them found, ready to invite.
         val asked = if (existing.isEmpty) Store.invitee.now() else None
-        val invitational = Var(s0.isInvitational || asked.isDefined)
+        // A new competition starts open to anybody, unless it was asked for from someone's page.
+        def isNewInvitational = asked.isDefined
+        val invitational = Var(existing.fold(isNewInvitational)(_.settings.isInvitational))
         // Unticked for a new competition: an admin's is rated unless they tick it.
         val friendly = Var(existing.fold(false)(_.settings.isFriendly))
         // Whether the creator of a new competition enters it as it is made. A challenge's creator always does, and is
@@ -1558,7 +1560,7 @@ object Tournaments {
           isInvitational = unlessLeftOut(
             key = "competition.invitational",
             value = invitational.now(),
-            default = fresh.isInvitational || asked.isDefined
+            default = isNewInvitational
           ),
           hasLateEntries = unlessLeftOut(
             key = "competition.lateEntries",
