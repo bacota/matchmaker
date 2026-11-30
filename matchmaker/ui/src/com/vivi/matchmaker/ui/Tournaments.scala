@@ -1140,7 +1140,7 @@ object Tournaments {
                       // Where the focus goes when the caller's preferences form is taken away by the roles settling.
                       tabIndex := -1,
                       onMountCallback(ctx =>
-                          if (focusRowOnDraw.remove((Store.currentSignIn, m.matchId)) && myTurn.isEmpty)
+                          if (isFocusDue(focusRowOnDraw.remove((Store.currentSignIn, m.matchId))) && myTurn.isEmpty)
                               ctx.thisNode.ref.focus()
                       ),
                       div(
@@ -1264,8 +1264,10 @@ object Tournaments {
         /** Whether the status line after a save is shown. */
         val isSaved: Var[Boolean] = Var(false)
 
-        /** Whether the next drawing of the form takes the focus back to its button: after a save, which redraws it. */
-        var isFocusedOnDraw: Boolean = false
+        /** Until when the next drawing of the form takes the focus back to its button: shortly after a save, which
+          * redraws it. 0 for not.
+          */
+        var focusOnDrawUntil: Double = 0
     }
 
     /* Each preferences form's draft, by session and match: the next player's forms do not start with this one's. */
@@ -1273,7 +1275,16 @@ object Tournaments {
 
     /* The matches whose row takes the focus as it is next drawn: one whose form was taken away by the roles settling
      * while its button had the focus. */
-    private val focusRowOnDraw = scala.collection.mutable.Set.empty[(Int, MatchId)]
+    private val focusRowOnDraw = scala.collection.mutable.Map.empty[(Int, MatchId), Double]
+
+    /* How long a redraw may take to come and still be handed the focus: the reload a save brings. One that never comes
+     * -- the reload failed -- must not have a redraw much later take the focus from wherever the player has gone. */
+    private val focusOnDrawMillis = 5000.0
+
+    private def focusDeadline: Double = scala.scalajs.js.Date.now() + focusOnDrawMillis
+
+    /* Whether a focus asked for until `until` is still due. */
+    private def isFocusDue(until: Option[Double]): Boolean = until.exists(_ >= scala.scalajs.js.Date.now())
 
     /** The caller's preferences for the roles of a match whose roles are bid for: a rank for each role, and a bid on
       * any role ranked. It stays on the page once sent, filled in with what was sent, so that it can be changed until
@@ -1374,18 +1385,18 @@ object Tournaments {
                           case ApiError(409, _) =>
                               // In the banner, since the form goes as the page shows the roles.
                               Store.reportProblem(ErrorText.competitionForm.settledMeanwhile)
-                              focusRowOnDraw += ((Store.currentSignIn, m.matchId))
+                              focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
                               Store.tournament.now().foreach(reload)
                           case _ => ()
                       }
                     ) { _ =>
                         draft.isSent.set(true)
                         draft.isSaved.set(true)
-                        draft.isFocusedOnDraw = true
+                        draft.focusOnDrawUntil = focusDeadline
                         // Through the page's one announcer, which outlives the redraw this save brings, and says the
                         // same words again on each save.
                         Views.announce(savedNote)
-                        focusRowOnDraw += ((Store.currentSignIn, m.matchId))
+                        focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
                         Store.tournament.now().foreach(reload)
                     }
             }
@@ -1447,8 +1458,9 @@ object Tournaments {
               if (_) Buttons.tournaments.changePreferences else Buttons.tournaments.sendPreferences
             ),
             onMountCallback { ctx =>
-                if (draft.isFocusedOnDraw) {
-                    draft.isFocusedOnDraw = false
+                val isDue = isFocusDue(Some(draft.focusOnDrawUntil))
+                draft.focusOnDrawUntil = 0
+                if (isDue) {
                     focusRowOnDraw -= ((Store.currentSignIn, m.matchId))
                     ctx.thisNode.ref.focus()
                 }
