@@ -1385,6 +1385,13 @@ object Tournaments {
                           case ApiError(409, _) =>
                               // In the banner, since the form goes as the page shows the roles.
                               Store.reportProblem(ErrorText.competitionForm.settledMeanwhile)
+                              // To the match's row now, and to its new row as the reload draws it: the form is about to
+                              // go, and if the reload fails the focus is still somewhere sensible rather than on a form
+                              // for roles already settled.
+                              Option(dom.document.getElementById(matchRowId(m.matchId))).foreach {
+                                  case el: dom.HTMLElement => el.focus()
+                                  case _                   => ()
+                              }
                               focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
                               Store.tournament.now().foreach(reload)
                           case _ => ()
