@@ -1354,10 +1354,10 @@ object Store {
                     case Failure(_) =>
                         val live =
                             Stamps.stillNewest(stamp = stamp, fetches = sections.map(_.fetch), latest = latest)
-                        if (live.nonEmpty) {
-                            settle(outcome, Banner.Background(live.toSet))(_ => ())
-                            outcomes.update(_ ++ live.map(_ -> false))
-                        }
+                        // Each list is marked failed, but the banner is raised only for the lists still on screen.
+                        val shown = live.filterNot(isLeftBehind)
+                        if (shown.nonEmpty) settle(outcome, Banner.Background(shown.toSet))(_ => ())
+                        outcomes.update(_ ++ live.map(_ -> false))
                 }
             catch { case t: Throwable => report(t) }
             Success(())
@@ -1544,6 +1544,15 @@ object Store {
             completedView.set(
               Some(CompletedView(list = list, page = answer.page, results = answer.results.groupBy(_.matchId)))
             )
+
+    /* A completed list the viewer has left for another since asking for it: `showWindow`'s test, for a failure. Its
+     * failure is still its own list's newest answer, since each list is stamped for itself, but it is not news on the
+     * screen the viewer is on now: a late failure of the main page's list, asked before a game was opened, would
+     * otherwise put up a banner on the game's screen, where nothing has failed. The list is asked again on return. */
+    private def isLeftBehind(fetch: Fetch): Boolean = fetch match {
+        case Fetch.Completed(list) => !completedAsked.now().contains(list)
+        case _                     => false
+    }
 
     /* No request for the list is out any more. Only in the session that asked: the next player's lists are theirs. */
     private def endCompleted(list: CompletedList, signIn: Int): Unit =
