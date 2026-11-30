@@ -124,12 +124,8 @@ class TournamentService[T](
                     case Some(g) => IO.pure(g)
                     case None    => IO.raiseError(NotFoundError(ErrorText.game.notFound))
                 }
-                // The caller's own current answer for each of their seats still bidding for roles, and nobody else's:
-                // a seat's preferences are sealed until its match's roles are settled.
-                players <-
-                    if (game.hasRoleBids && round.exists(_.status == TournamentMatchStatus.Choosing))
-                        repos.entrants.players(gameId, tournamentId)
-                    else IO.pure(Map.empty[EntrantId, Option[PlayerId]])
+                // Who plays each entry, for the caller's own seats below: from the entries read above, not asked again.
+                players = entries.map(e => e.entrantId -> e.playerId).toMap
                 // Why a match is stuck is for whoever can do something about it.
                 canSeeFailures <-
                     if (summary.isOwner || caller.isAdmin || round.forall(_.createFailure.isEmpty)) IO.pure(true)
@@ -158,6 +154,8 @@ class TournamentService[T](
               },
               invitedCharacters = invitedCharacters,
               hasBegunMatch = hasBegunMatch,
+              // The caller's own current answer for each of their seats still bidding for roles, and nobody else's: a
+              // seat's preferences are sealed until its match's roles are settled.
               myPreferences = round.flatMap { m =>
                   m.seats
                       .find(s =>
