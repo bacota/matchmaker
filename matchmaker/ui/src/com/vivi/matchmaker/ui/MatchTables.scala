@@ -14,7 +14,6 @@ object MatchTables {
         freshTipId,
         friendlyHeading,
         friendlyLabel,
-        listing,
         openSignedIn,
         scopeAttr,
         tipIcon,
@@ -560,65 +559,64 @@ object MatchTables {
     private def resultTable(summary: MatchSummary): HtmlElement =
         div(
           cls := "results",
-          listing(
-            Store.resultsByMatch.signal.map(_.getOrElse(summary.matchId, Seq.empty)),
-            Store.loading(Store.Fetch.Completed)
-          )(
-            p(
-              cls := "empty",
-              if (summary.isCancelled) "Called off before it finished." else "No result was reported."
-            )
-          )(rows =>
-              div(
-                // Said once above the table rather than on each line: a forfeit is how the match
-                // ended, which is one fact about the match, not a separate fact about each seat.
-                // The lines below still say which of the two things it meant for each player.
-                if (summary.isCancelled)
-                    p(cls := "detail", "Called off by its creator: every player forfeited.")
-                else if (rows.exists(_.isForfeit))
-                    p(cls := "detail", "Ended by forfeit: a player ran out of time on their turn.")
-                else emptyNode,
-                ul(
-                  cls := "result-rows",
-                  rows.map { row =>
-                      li(
-                        cls := "result-row",
-                        // The emoji reads out as "trophy", which is a guess at what it means rather than
-                        // a statement of it. The text says it; the emoji is decoration over the top.
-                        if (row.isWinner) span(cls := "winner", aria.hidden := true, "🏆 ") else emptyNode,
-                        if (row.isWinner) span(cls := "sr-only", "winner: ") else emptyNode,
-                        span(cls := "who", row.nickname + row.roleName.fold("")(role => s" ($role)")),
-                        // Their Elo rating as the match began, in a friendly match as in any other, and
-                        // what the match did to it if it was rated.
-                        span(cls := "detail", s" — ${Format.elo(row.eloStart, row.eloDelta)}"),
-                        // Which side of the forfeit this player was on. `isWinner` is what separates
-                        // them, and without this a win by forfeit would read as a win on the board.
-                        if (!row.isForfeit) emptyNode
-                        else if (row.isWinner) span(cls := "detail", " — won by forfeit")
-                        else if (summary.isCancelled) span(cls := "detail", " — forfeited")
-                        else span(cls := "detail", " — forfeited on time"),
-                        // How long they spent over their turns, all told. Only when the match has
-                        // turns recorded against somebody: a match played before turns were recorded
-                        // would otherwise report a table of zeroes as if everybody had moved instantly.
-                        if (rows.forall(_.timeTaken.isZero)) emptyNode
-                        else span(cls := "detail", s" — ${Format.spent(row.timeTaken)} on the clock"),
-                        // Whatever else the engine chose to report. Which keys exist is the game's
-                        // business, so they are shown as they came rather than being named here.
-                        if (row.scores.isEmpty) emptyNode
-                        else
-                            span(
-                              cls := "scores",
-                              " — ",
-                              row.scores.toSeq
-                                  .sortBy(_._1)
-                                  .map((key, value) => s"$key: ${Format.jsonValue(value)}")
-                                  .mkString(", ")
-                            )
-                      )
-                  }
-                )
-              )
-          )
+          // No "Loading…" state: a row is drawn only once its window is committed, and its results with it.
+          child <-- Store.resultsOf(summary.matchId).map {
+              case Seq() =>
+                  p(
+                    cls := "empty",
+                    if (summary.isCancelled) "Called off before it finished." else "No result was reported."
+                  )
+              case rows =>
+                  div(
+                    // Said once above the table rather than on each line: a forfeit is how the match
+                    // ended, which is one fact about the match, not a separate fact about each seat.
+                    // The lines below still say which of the two things it meant for each player.
+                    if (summary.isCancelled)
+                        p(cls := "detail", "Called off by its creator: every player forfeited.")
+                    else if (rows.exists(_.isForfeit))
+                        p(cls := "detail", "Ended by forfeit: a player ran out of time on their turn.")
+                    else emptyNode,
+                    ul(
+                      cls := "result-rows",
+                      rows.map { row =>
+                          li(
+                            cls := "result-row",
+                            // The emoji reads out as "trophy", which is a guess at what it means rather than
+                            // a statement of it. The text says it; the emoji is decoration over the top.
+                            if (row.isWinner) span(cls := "winner", aria.hidden := true, "🏆 ") else emptyNode,
+                            if (row.isWinner) span(cls := "sr-only", "winner: ") else emptyNode,
+                            span(cls := "who", row.nickname + row.roleName.fold("")(role => s" ($role)")),
+                            // Their Elo rating as the match began, in a friendly match as in any other, and
+                            // what the match did to it if it was rated.
+                            span(cls := "detail", s" — ${Format.elo(row.eloStart, row.eloDelta)}"),
+                            // Which side of the forfeit this player was on. `isWinner` is what separates
+                            // them, and without this a win by forfeit would read as a win on the board.
+                            if (!row.isForfeit) emptyNode
+                            else if (row.isWinner) span(cls := "detail", " — won by forfeit")
+                            else if (summary.isCancelled) span(cls := "detail", " — forfeited")
+                            else span(cls := "detail", " — forfeited on time"),
+                            // How long they spent over their turns, all told. Only when the match has
+                            // turns recorded against somebody: a match played before turns were recorded
+                            // would otherwise report a table of zeroes as if everybody had moved instantly.
+                            if (rows.forall(_.timeTaken.isZero)) emptyNode
+                            else span(cls := "detail", s" — ${Format.spent(row.timeTaken)} on the clock"),
+                            // Whatever else the engine chose to report. Which keys exist is the game's
+                            // business, so they are shown as they came rather than being named here.
+                            if (row.scores.isEmpty) emptyNode
+                            else
+                                span(
+                                  cls := "scores",
+                                  " — ",
+                                  row.scores.toSeq
+                                      .sortBy(_._1)
+                                      .map((key, value) => s"$key: ${Format.jsonValue(value)}")
+                                      .mkString(", ")
+                                )
+                          )
+                      }
+                    )
+                  )
+          }
         )
 
     /** What every player has left of a chess-clock budget.

@@ -327,8 +327,23 @@ object Store {
         }
     }
 
-    /** The window of a completed list being shown, with the list it is a window of. */
-    case class CompletedView(list: CompletedList, page: CompletedPage)
+    /** The window of a completed list being shown, with the list it is a window of.
+      *
+      * `results` are the rows of the result table under each finished match in the window, keyed by match id: loaded
+      * with the window in one request, by `showCompleted` or with the rest of a game's screen, not per row. Empty for a
+      * public or character list, which shows no result tables.
+      */
+    case class CompletedView(
+        list: CompletedList,
+        page: CompletedPage,
+        results: Map[MatchId, Seq[Json.ParticipantResultView]]
+    )
+
+    /** The result rows of one finished match in the window on screen. `.distinct`, since `completedView` is shared and
+      * every commit of any window would otherwise redraw every result table.
+      */
+    def resultsOf(matchId: MatchId): Signal[Seq[Json.ParticipantResultView]] =
+        completedView.signal.map(_.flatMap(_.results.get(matchId)).getOrElse(Seq.empty)).distinct
 
     /** How long a window is, as the viewer last chose: the last day until they choose otherwise, and kept as they move
       * from one list to another.
@@ -682,12 +697,6 @@ object Store {
       */
     def reloadNotifications(): Future[Unit] =
         reload(ApiClient.notifications(), Fetch.NotificationSettings)(s => notificationSettings.set(Some(s)))
-
-    /** How each finished match turned out, keyed by its match id: the rows of the result table shown under a completed
-      * match. For the window of the caller's completed list on screen, loaded with it in one request, not per row: by
-      * `showCompleted`, or with the rest of a game's screen.
-      */
-    val resultsByMatch: Var[Map[MatchId, Seq[Json.ParticipantResultView]]] = Var(Map.empty)
 
     /** Which screen the left-hand menu has selected.
       *
@@ -1341,7 +1350,7 @@ object Store {
             commit = screen =>
                 settleCompleted(
                   ask = completedAsk,
-                  answer = Some(CompletedAnswer(page = screen.completed, results = Some(screen.results)))
+                  answer = Some(Json.MyCompletedPage(page = screen.completed, results = screen.results))
                 )
           ),
           Section(
@@ -1439,18 +1448,21 @@ object Store {
       * Prev, a Next and a change of frame in quick succession, or a move to another screen, leave the window last asked
       * for. A different list is emptied at once rather than showing the last list's rows under its heading.
       *
-      * The caller's own list brings the result tables of its window with it — see [[resultsByMatch]].
+      * The caller's own list brings the result tables of its window with it — see [[CompletedView]].
       */
     def showCompleted(list: CompletedList, page: Int = 0, asOf: Option[java.time.Instant] = None): Future[Unit] = {
         val thisAsk = beginCompleted(list)
         val query = CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = list.gameId)
-        def fetch: Future[CompletedAnswer] = list match {
-            case CompletedList.Mine(_) =>
-                ApiClient.completedMatches(query).map(a => CompletedAnswer(page = a.page, results = Some(a.results)))
+        def fetch: Future[Json.MyCompletedPage] = list match {
+            case CompletedList.Mine(_) => ApiClient.completedMatches(query)
             case CompletedList.Public(playerId, _) =>
-                ApiClient.publicCompletedMatches(playerId, query).map(CompletedAnswer(_, None))
+                ApiClient
+                    .publicCompletedMatches(playerId, query)
+                    .map(page => Json.MyCompletedPage(page = page, results = Seq.empty))
             case CompletedList.OfCharacter(c) =>
-                ApiClient.characterCompletedMatches(c, query).map(CompletedAnswer(_, None))
+                ApiClient
+                    .characterCompletedMatches(c, query)
+                    .map(page => Json.MyCompletedPage(page = page, results = Seq.empty))
         }
         var isAnswered = false
         reload(fetch, Fetch.Completed) { answer =>
@@ -1465,9 +1477,6 @@ object Store {
 
     /* One ask for a window of a completed list: which it was, of how many, and in which sign-in. */
     private case class CompletedAsk(number: Int, signIn: Int, list: CompletedList)
-
-    /* A window of a completed list, and for the caller's own list the rows of its matches' results. */
-    private case class CompletedAnswer(page: CompletedPage, results: Option[Seq[Json.ParticipantResultView]])
 
     /* The bookkeeping before a completed window is asked for: the list is the one asked for, it is loading and has not
      * failed, and a different list is emptied at once rather than showing the last list's rows under its heading. */
@@ -1485,10 +1494,11 @@ object Store {
      * an older one is about a list or a window nobody is waiting for -- and only in the session that asked: after a
      * sign-out the request is skipped unanswered, which is not a failure, and the next player is not to be told a list
      * of theirs could not be loaded. */
-    private def settleCompleted(ask: CompletedAsk, answer: Option[CompletedAnswer]): Unit = {
+    private def settleCompleted(ask: CompletedAsk, answer: Option[Json.MyCompletedPage]): Unit = {
         answer.foreach { found =>
-            completedView.set(Some(CompletedView(ask.list, found.page)))
-            found.results.foreach(rows => resultsByMatch.set(rows.groupBy(_.matchId)))
+            completedView.set(
+              Some(CompletedView(list = ask.list, page = found.page, results = found.results.groupBy(_.matchId)))
+            )
         }
         if (ask.number == completedAsks && isStillSignedInAs(ask.signIn)) {
             completedLoading.set(None)
