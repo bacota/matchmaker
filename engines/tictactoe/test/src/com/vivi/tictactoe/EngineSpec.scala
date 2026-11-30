@@ -75,6 +75,26 @@ class EngineSpec extends FunSuite with QuietTests {
         assertEquals(m.seats.map(_.cognitoId), List("sub-alice", "sub-bob"))
     }
 
+    // The bid only decides who plays X, which matchmaker has settled by the role it sends; the engine ignores it.
+    test("a create request carrying bids makes the match it would make without them") {
+        val request = createRequest(roles = List(Some("O"), Some("X")))
+        val bid = request.copy(players = request.players.zip(List(Some(4), Some(0))).map((p, b) => p.copy(bid = b)))
+        val plainStore = InMemoryMatchStore[TicTacToeMatch]()
+        val bidStore = InMemoryMatchStore[TicTacToeMatch]()
+        def engineOn(store: InMemoryMatchStore[TicTacToeMatch]) = Engine(
+          store = store,
+          matchmaker = RecordingMatchmaker(),
+          baseUrl = "http://engine.test",
+          now = () => Instant.parse("2026-01-01T00:00:00Z")
+        )
+        assertEquals(engineOn(bidStore).createGame(bid), engineOn(plainStore).createGame(request))
+        assertEquals(bidStore.get("m-1"), plainStore.get("m-1"))
+        assertEquals(
+          bidStore.get("m-1").get.seats.map(s => (s.participantId, s.mark)),
+          List(11L -> Mark.O, 22L -> Mark.X)
+        )
+    }
+
     test("a private game has no public url") {
         val (_, _, _, created, _) = fixture(isPublic = false)
         assertEquals(created.publicUrl, None)

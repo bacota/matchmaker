@@ -86,7 +86,10 @@ object Protocol {
         participantId: Long,
         moves: Int,
         captured: Int,
-        nickname: Option[String] = None
+        nickname: Option[String] = None,
+        // The most piece moves the side may make, which it bid for its side: a term of the match both
+        // players are shown. Absent for no limit.
+        moveLimit: Option[Int] = None
     )
 
     given ReadWriter[MoveRequest] = macroRW

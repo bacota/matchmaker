@@ -10,8 +10,18 @@ import com.vivi.engine.{Game, MatchLike, Outcome, ResultText, SeatLike, TurnCloc
   * how the engine recognises them. `participantId` is matchmaker's key for the seat and is what every callback quotes
   * back. `nickname` is what the player is shown as, as matchmaker named them when the match was created; a match stored
   * before it was sent has none, and shows the subject instead.
+  *
+  * `bid` is the price the player holds their side at, in a match whose roles were bid for: the number of their own
+  * piece moves within which they must take the flag, or lose ([[StrategoMatch.moveLimit]]). 0 or absent is no limit; a
+  * match stored before bids has none.
   */
-case class Seat(side: Side, cognitoId: String, participantId: Long, nickname: Option[String] = None) extends SeatLike
+case class Seat(
+    side: Side,
+    cognitoId: String,
+    participantId: Long,
+    nickname: Option[String] = None,
+    bid: Option[Int] = None
+) extends SeatLike
 
 /** One turn that was taken: a side's deployment when `step` is empty, a move of one piece otherwise — with the battle
   * it caused, if it attacked — or, with `isConcession`, a side giving the match up.
@@ -42,6 +52,7 @@ case class MoveRecord(
 enum Ending(val label: String) {
     case FlagTaken extends Ending("flag")
     case NoMoves extends Ending("no-moves")
+    case MoveLimit extends Ending("limit")
     case MoveCap extends Ending("cap")
     case Forfeit extends Ending("forfeit")
     case Conceded extends Ending("conceded")
@@ -106,13 +117,22 @@ case class StrategoMatch(
 
     private def isStuck(side: Side): Boolean = legalMoves(side).isEmpty
 
+    /** The most piece moves `side` may make, its bid, when it bid for its side and won it at a price: `None`, no limit,
+      * for a bid of 0 or none.
+      */
+    def moveLimit(side: Side): Option[Int] = seatOf(side).flatMap(_.bid).filter(_ > 0)
+
+    /** Whether the side to move has made every move its limit allows without winning. */
+    private def isOutOfMoves: Boolean = moveLimit(toMove).exists(limit => moves.count(_.side == toMove) >= limit)
+
     /** Whether a live match's clock ended this one. */
     def hasRunOut: Boolean = clock.exists(_.hasRunOut)
 
     /** Why the match is over, or `None` while it is not.
       *
       * In order: the clock, which overrides the position; a concession, which may come at any point, setup included; a
-      * flag taken; the side to move having nothing it may move; and the move cap.
+      * flag taken, so that one taken on the last move a limit allows wins; the side to move having nothing it may move;
+      * the side to move having made every move its bid allowed; and the move cap.
       */
     def ending: Option[Ending] =
         if (hasRunOut) Some(Ending.Forfeit)
@@ -120,6 +140,7 @@ case class StrategoMatch(
         else if (!isInPlay) None
         else if (Side.values.exists(s => !board.hasFlag(s))) Some(Ending.FlagTaken)
         else if (isStuck(toMove)) Some(Ending.NoMoves)
+        else if (isOutOfMoves) Some(Ending.MoveLimit)
         else if (moves.sizeIs >= maxMoves) Some(Ending.MoveCap)
         else None
 
@@ -135,8 +156,10 @@ case class StrategoMatch(
             case Some(Ending.Conceded)                          => conceded.map(_.other)
             case Some(Ending.FlagTaken)                         => Side.values.find(board.hasFlag)
             case Some(Ending.NoMoves) if !isStuck(toMove.other) => Some(toMove.other)
-            case Some(_) if !canTie                             => onPoints
-            case _                                              => None
+            // A loss, not a draw, whatever canTie says: the side had all its moves and did not win.
+            case Some(Ending.MoveLimit) => Some(toMove.other)
+            case Some(_) if !canTie     => onPoints
+            case _                      => None
         }
 
     /** The side ahead on [[capturePoints]], or `None` if they are level: what decides a match that would otherwise be
@@ -274,7 +297,13 @@ object StrategoMatch extends Game[StrategoMatch, Seat, MoveRecord] {
               players
                   .zip(sides)
                   .map((p, side) =>
-                      Seat(side = side, cognitoId = p.cognitoId, participantId = p.participantId, nickname = p.nickname)
+                      Seat(
+                        side = side,
+                        cognitoId = p.cognitoId,
+                        participantId = p.participantId,
+                        nickname = p.nickname,
+                        bid = p.bid
+                      )
                   )
             )
         }
@@ -331,6 +360,9 @@ object StrategoMatch extends Game[StrategoMatch, Seat, MoveRecord] {
                 case (Ending.NoMoves, Some(w)) if m.isDecidedOnPoints =>
                     s"Neither side could move. ${who(w)} wins on captures, ${m.capturePoints(w)}–${m.capturePoints(w.other)}."
                 case (Ending.NoMoves, Some(w)) => s"${who(w.other)} had no piece left to move. ${who(w)} wins."
+                case (Ending.MoveLimit, Some(w)) =>
+                    s"${who(w)} won: ${who(w.other)} did not take the flag within the " +
+                        s"${moves(m.moveLimit(w.other).getOrElse(0))} bid."
                 case (Ending.MoveCap, Some(w)) =>
                     s"The limit of ${moves(m.maxMoves)} was reached. ${who(w)} wins on captures, " +
                         s"${m.capturePoints(w)}–${m.capturePoints(w.other)}."

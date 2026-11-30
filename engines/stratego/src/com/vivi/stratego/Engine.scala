@@ -202,7 +202,8 @@ class Engine(
                 participantId = s.participantId,
                 moves = m.moves.count(_.side == s.side),
                 captured = m.captured(s.side),
-                nickname = s.nickname
+                nickname = s.nickname,
+                moveLimit = m.moveLimit(s.side)
               )
           ),
           clock = core.clockView(m),

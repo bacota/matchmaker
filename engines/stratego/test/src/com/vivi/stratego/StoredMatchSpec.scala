@@ -100,4 +100,13 @@ class StoredMatchSpec extends FunSuite {
     test("a match already stored reads back as the same match") {
         assertEquals(read[StrategoMatch](stored), stratego)
     }
+
+    test("a seat's bid is stored with it and reads back; a match stored without bids reads as having none") {
+        val bid = stratego.copy(seats = stratego.seats.map(s => if (s.side == Side.Red) s.copy(bid = Some(40)) else s))
+        val written = write(bid)
+        assertEquals(read[StrategoMatch](written), bid)
+        assertEquals("\"bid\":40".r.findAllIn(written).size, 1)
+        assert(!write(stratego).contains("\"bid\""))
+        assert(read[StrategoMatch](stored).seats.forall(_.bid.isEmpty))
+    }
 }

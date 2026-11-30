@@ -34,6 +34,12 @@ mover's own clock started — the move before it, in this game. Matchmaker used 
 one, and no longer does: only an engine knows whether the inference holds, and in `engines/rps`,
 where both players move at once, it does not.
 
+### Bids
+
+Matchmaker can have the players bid for X and O as a match begins (`design/role-bids-plan.md`). The
+bid only decides who plays X: matchmaker settles that, and sends the role. Each seat's price arrives
+as `EnginePlayer.bid`, which this engine ignores.
+
 ## Playing locally
 
 Two processes and one insert. Matchmaker in header-auth mode, the engine pointed at it:

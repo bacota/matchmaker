@@ -58,7 +58,19 @@ insignia it draws them with. Only the page does: the API and stored matches use 
   - Capturing the flag wins.
   - A player with nothing they may move, on their turn, loses. If neither side can move, it is a
     draw.
+  - A side that bid for its role (below) and has made as many of its own piece moves as it bid, without
+    taking the flag, loses when it is next to move. A flag taken on its last allowed move still wins.
+    This is a loss whether or not the match may be drawn.
   - After `maxMoves` piece moves by both sides together, the match is a draw.
+
+### Bidding for a side
+
+Matchmaker can have the players bid for their sides as a match begins (`design/role-bids-plan.md`).
+The low bid wins: a bid is the fewest moves a player will agree to win within. The engine is sent
+each seat's price as `EnginePlayer.bid`, and keeps it on the seat. A positive bid is that side's
+limit of its own piece moves; setup is not counted. A bid of 0, or none, is no limit. The page
+shows each limited side's moves left beside the move count, and the results say
+`"ending": "limit"`.
 
 Not enforced: the **more-squares rule**, that a player may not chase one piece endlessly with
 another. The ISF states it only by example. The move cap is what ends a match that would otherwise
@@ -149,3 +161,5 @@ What the security reviewer checks this engine against, beside what every engine 
   readable in the developer tools even if the page doesn't draw it, so hiding happens in `Engine.stateOf`.
 - **Text players write:** the match's title and nicknames. The page escapes them with `escapeHtml`.
 - **Routes of its own:** none. A setup, a move and a concession all go through the common moves route.
+- **Shown to both:** each side's limit of moves, from the bid it won its side at, is shown to both players and on
+  the public board. It is a term of the match, not something hidden.

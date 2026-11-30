@@ -32,7 +32,12 @@ object Protocol {
         nickname: Option[String] = None,
         // The character's name, as it stood when the match was created, for showing it by. Absent for a
         // seat with no character, and from a matchmaker that predates it.
-        characterName: Option[String] = None
+        characterName: Option[String] = None,
+        // Present for every seat of a game whose roles are bid for: the price the seat holds its role at,
+        // never the bid it offered -- 0 where the role cost it nothing (uncontested, won without a bid,
+        // drawn at random, or given by rotation). Absent for a game without bids, and from a matchmaker
+        // that predates it. What it means is the game's own: a turn limit, points given away, or nothing.
+        bid: Option[Int] = None
     )
 
     /** `live` makes the match a live one: see [[LiveTerms]]. Absent from a matchmaker that predates live matches, and

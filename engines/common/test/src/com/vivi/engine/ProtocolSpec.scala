@@ -42,7 +42,8 @@ class ProtocolSpec extends FunSuite {
           role = Some("Red"),
           characterId = Some(101L),
           characterState = Some("""{"strength":5}"""),
-          nickname = Some("alice")
+          nickname = Some("alice"),
+          bid = Some(39)
         ),
         // A seat with no character, as in a game that has none, and no nickname, as from a matchmaker that predates them.
         Protocol.EnginePlayer(
@@ -73,7 +74,8 @@ class ProtocolSpec extends FunSuite {
                     role = p.role,
                     characterId = p.characterId,
                     characterState = p.characterState,
-                    nickname = p.nickname
+                    nickname = p.nickname,
+                    bid = p.bid
                   )
           ),
           moveCallbackUrl = create.moveCallbackUrl,

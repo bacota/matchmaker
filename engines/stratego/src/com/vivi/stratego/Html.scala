@@ -292,6 +292,8 @@ $script
       <li>Take the enemy's Flag and you win.</li>
       <li>A player with no move they may make when it is their turn loses — or the match is drawn, if neither side can
         move.</li>
+      <li>A player who bid for their side must take the enemy's Flag within the moves they bid, counting only their
+        own, or they lose.</li>
       <li>After <span id="rules-cap">a set number of</span> moves, counting both sides', the match is drawn.</li>
       <li>A player may concede at any time, and the other side wins.</li>
       <li>In a timed match, a player whose time runs out loses.</li>

@@ -636,6 +636,8 @@
     if (state.ending === "flag") return state.winner + " captured the flag";
     if (state.ending === "no-moves")
       return state.isDrawn ? "neither side can move — drawn" : other(state.winner) + " cannot move — " + state.winner + " wins";
+    if (state.ending === "limit")
+      return other(state.winner) + " used every move it bid without taking the flag — " + state.winner + " wins";
     if (state.ending === "cap") return "move limit reached — drawn";
     return state.isDrawn ? "drawn" : state.winner + " wins";
   }
@@ -675,7 +677,17 @@
       l.ranks.forEach(r => { counts[rankName(r)] = (counts[rankName(r)] || 0) + 1; });
       const text = Object.keys(counts).map(r => r + (counts[r] > 1 ? " ×" + counts[r] : "")).join(", ") || "nothing";
       return "<p>" + l.side + " has lost: " + escapeHtml(text) + "</p>";
-    }).join("") + "<p>" + (replaying() ? view : state.moveCount) + " of " + state.maxMoves + " moves</p>";
+    }).join("") + "<p>" + (replaying() ? view : state.moveCount) + " of " + state.maxMoves + " moves</p>" +
+      moveLimits();
+  }
+
+  /* Each side's limit of moves, which it bid for its side, and how many it has left: a term of the
+   * match, shown to both players. Nothing for a side without one. */
+  function moveLimits() {
+    return state.players.filter(p => p.moveLimit).map(p => {
+      const left = Math.max(0, p.moveLimit - p.moves);
+      return "<p>" + p.side + ": " + left + " of " + p.moveLimit + " moves left</p>";
+    }).join("");
   }
 
   /* The sides whose clock ran out in a live match, which is how it ended if there are any. */
