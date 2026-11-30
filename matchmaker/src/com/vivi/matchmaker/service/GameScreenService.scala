@@ -6,14 +6,13 @@ import com.vivi.matchmaker.model._
 
 /** Everything a game's screen shows when it is opened, for [[GameScreenService.screen]].
   *
-  * `results` are the result rows of the matches in `completed`, measured from its `asOf`. `allTournamentModels` is
-  * there only for a caller who administers the game, the one reader of the formats panel it feeds. `standing` is the
+  * `history` is the caller's completed list in the game, a window with its matches' result rows. `allTournamentModels`
+  * is there only for a caller who administers the game, the one reader of the formats panel it feeds. `standing` is the
   * caller's own overall rating, `None` when they have none in the game, and `leaderboard` the overall board's first
   * page.
   */
 case class GameScreenSections[T](
-    completed: CompletedPage,
-    results: List[ParticipantResult],
+    history: CompletedWithResults,
     tournaments: List[TournamentSummary],
     tournamentModels: List[TournamentModel],
     allTournamentModels: Option[List[TournamentModel]],
@@ -73,8 +72,7 @@ class GameScreenService[T](
                 // No rating yet is something the screen says, not a failure; every other error still is one.
                 .recover { case NotFoundError(message) if message == ErrorText.rating.none => None }
         } yield GameScreenSections(
-          completed = history.page,
-          results = history.results,
+          history = history,
           tournaments = open,
           tournamentModels = offered,
           allTournamentModels = all,

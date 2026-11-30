@@ -231,25 +231,27 @@ class JsonSpec extends FunSuite {
         val ann = PublicPlayer(PlayerId(2), "ann")
         val rating = EloRating(player = ann, rating = 1516, matches = 1, rank = Some(1), record = MatchRecord(wins = 1))
         val full = TournamentJson.GameScreen(
-          completed = CompletedPage(
-            matches = Seq.empty,
-            frame = CompletedFrame.Week,
-            page = 0,
-            asOf = Instant.parse("2030-01-08T00:00:00Z"),
-            from = Instant.parse("2030-01-01T00:00:00Z"),
-            until = Instant.parse("2030-01-08T00:00:00Z"),
-            hasOlder = false
-          ),
-          results = Seq(
-            Json.ParticipantResultView(
-              gameId = GameId(1),
-              matchId = MatchId(3),
-              participantId = ParticipantId(4),
-              nickname = "ann",
-              roleName = None,
-              rank = Some(1),
-              scores = Map("points" -> ujson.Num(3)),
-              isWinner = true
+          completed = Json.MyCompletedPage(
+            page = CompletedPage(
+              matches = Seq.empty,
+              frame = CompletedFrame.Week,
+              page = 0,
+              asOf = Instant.parse("2030-01-08T00:00:00Z"),
+              from = Instant.parse("2030-01-01T00:00:00Z"),
+              until = Instant.parse("2030-01-08T00:00:00Z"),
+              hasOlder = false
+            ),
+            results = Seq(
+              Json.ParticipantResultView(
+                gameId = GameId(1),
+                matchId = MatchId(3),
+                participantId = ParticipantId(4),
+                nickname = "ann",
+                roleName = None,
+                rank = Some(1),
+                scores = Map("points" -> ujson.Num(3)),
+                isWinner = true
+              )
             )
           ),
           tournaments = Seq.empty,

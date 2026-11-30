@@ -300,14 +300,14 @@ class GameScopeSpec extends FunSuite {
               query = CompletedQuery()
             )
         val (shown, hidden) = run((screen(f.first), screen(f.second)).tupled)
-        assert(shown.completed.matches.nonEmpty)
-        assertEquals(shown.completed.matches.map(_.gameId).toSet, Set(f.first.gameId))
-        assert(shown.results.nonEmpty)
-        assertEquals(shown.results.map(_.gameId).toSet, Set(f.first.gameId))
+        assert(shown.history.page.matches.nonEmpty)
+        assertEquals(shown.history.page.matches.map(_.gameId).toSet, Set(f.first.gameId))
+        assert(shown.history.results.nonEmpty)
+        assertEquals(shown.history.results.map(_.gameId).toSet, Set(f.first.gameId))
         assertEquals(shown.barredGames, List(f.first.gameId))
         // A game the site does not show: none of its matches, and still only the site's barred games.
-        assertEquals(hidden.completed.matches.toList, Nil)
-        assertEquals(hidden.results, Nil)
+        assertEquals(hidden.history.page.matches.toList, Nil)
+        assertEquals(hidden.history.results, Nil)
         assertEquals(hidden.barredGames, List(f.first.gameId))
     }
 

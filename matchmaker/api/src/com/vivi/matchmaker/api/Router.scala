@@ -178,9 +178,7 @@ object Router {
                         ok(
                           services.matches
                               .completedWithResults(callerExternalId = caller, games = games, query = query)
-                              .map(answer =>
-                                  Json.MyCompletedPage(page = answer.page, results = answer.results.map(resultView))
-                              )
+                              .map(myCompletedPage)
                         )
                     )
                 )
@@ -258,8 +256,7 @@ object Router {
                                   .screen(gameId = gid, callerExternalId = caller, games = games, query = query)
                                   .map(screen =>
                                       TournamentJson.GameScreen(
-                                        completed = screen.completed,
-                                        results = screen.results.map(resultView),
+                                        completed = myCompletedPage(screen.history),
                                         tournaments = screen.tournaments,
                                         tournamentModels = screen.tournamentModels,
                                         allTournamentModels = screen.allTournamentModels,
@@ -1096,6 +1093,11 @@ object Router {
     }
 
     private val MaxCompletedPage = 10000
+
+    /* The caller's completed window and its result rows on their way out: `/me/matches/completed`'s answer, and the
+     * game screen's `completed`. */
+    private def myCompletedPage(answer: CompletedWithResults): Json.MyCompletedPage =
+        Json.MyCompletedPage(page = answer.page, results = answer.results.map(resultView))
 
     /* One line of a finished match's result table on its way out, for the caller's completed list and the game screen alike. */
     private def resultView(r: ParticipantResult): Json.ParticipantResultView =

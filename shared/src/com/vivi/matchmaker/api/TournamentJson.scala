@@ -65,13 +65,13 @@ object TournamentJson {
     /** A game's screen as it is opened, in one answer: `GET /games/{gameId}/screen`. Here rather than in [[Json]]
       * because it holds competitions and their formats, whose codecs are these.
       *
-      * `results` are the rows of `completed`'s matches, measured from its `asOf`. `allTournamentModels` is absent but
-      * for a caller who administers the game, and `standing` -- the caller's overall rating -- when they have none in
-      * it. `leaderboard` is the overall board's first page; a role's is asked for when the role is chosen.
+      * `completed` is the caller's completed list in the game, its window with the result rows of its matches, as
+      * `/me/matches/completed` answers it. `allTournamentModels` is absent but for a caller who administers the game,
+      * and `standing` -- the caller's overall rating -- when they have none in it. `leaderboard` is the overall board's
+      * first page; a role's is asked for when the role is chosen.
       */
     case class GameScreen(
-        completed: CompletedPage,
-        results: Seq[Json.ParticipantResultView],
+        completed: Json.MyCompletedPage,
         tournaments: Seq[TournamentSummary],
         tournamentModels: Seq[TournamentModel],
         allTournamentModels: Option[Seq[TournamentModel]] = None,

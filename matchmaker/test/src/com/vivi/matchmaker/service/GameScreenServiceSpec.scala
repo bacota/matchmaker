@@ -121,10 +121,8 @@ class GameScreenServiceSpec extends FunSuite {
         val caller = f.player.externalId
         val inGame = week.copy(gameId = Some(f.game.gameId))
         val screen = run(screenFor(f.player))
-        val completed =
-            run(services.matches.completed(callerExternalId = caller, games = GameScope.All, query = inGame))
         // Measured from the screen's own moment, so that the two windows are the same window.
-        val sameWindow = inGame.copy(asOf = Some(screen.completed.asOf))
+        val sameWindow = inGame.copy(asOf = Some(screen.history.page.asOf))
         val expected = run(
           for {
               history <- services.matches
@@ -138,8 +136,7 @@ class GameScreenServiceSpec extends FunSuite {
               standing <- services.ratings
                   .standing(gameId = f.game.gameId, playerId = f.player.playerId, callerExternalId = caller)
           } yield GameScreenSections(
-            completed = history.page,
-            results = history.results,
+            history = history,
             tournaments = tournaments,
             tournamentModels = models,
             allTournamentModels = None,
@@ -152,7 +149,7 @@ class GameScreenServiceSpec extends FunSuite {
         )
         assertEquals(screen, expected)
         // And the fixture is what it says, so that the comparison above is of something.
-        assertEquals(completed.matches.size, 2)
+        assertEquals(screen.history.page.matches.size, 2)
         assert(screen.tournaments.nonEmpty)
         assert(screen.tournamentModels.nonEmpty)
         assert(screen.characters.nonEmpty)
@@ -186,10 +183,13 @@ class GameScreenServiceSpec extends FunSuite {
             } yield game
         })
         val screen = run(screenFor(f.player, week.copy(gameId = Some(elsewhere.gameId))))
-        assertEquals(screen.completed.matches.map(_.gameId).toSet, Set(f.game.gameId))
+        assertEquals(screen.history.page.matches.map(_.gameId).toSet, Set(f.game.gameId))
         // Exactly the matches in the list: every one of their seats, and no other match's.
-        assertEquals(screen.results.map(_.matchId).toSet, screen.completed.matches.map(_.matchId).toSet)
-        assertEquals(screen.results.map(_.gameId).toSet, Set(f.game.gameId))
+        assertEquals(
+          screen.history.results.map(_.matchId).toSet,
+          screen.history.page.matches.map(_.matchId).toSet
+        )
+        assertEquals(screen.history.results.map(_.gameId).toSet, Set(f.game.gameId))
     }
 
     test("an unknown game fails as its own routes fail") {

@@ -1347,11 +1347,7 @@ object Store {
         val sections = Seq[Section[TournamentJson.GameScreen]](
           Section(
             fetch = completed,
-            commit = screen =>
-                showWindow(
-                  list = list,
-                  answer = Json.MyCompletedPage(page = screen.completed, results = screen.results)
-                )
+            commit = screen => showWindow(list = list, answer = screen.completed)
           ),
           Section(
             fetch = Fetch.Tournaments(gameId),
