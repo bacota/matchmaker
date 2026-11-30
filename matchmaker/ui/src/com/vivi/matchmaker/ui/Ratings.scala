@@ -52,17 +52,21 @@ object Ratings {
         // answer, so that a list that loads on a retry is not shown beside the failure before it.
         val loadError = Var(Option.empty[String])
         val refreshing = Var(false)
-        // Mounts of this section, so that an answer to an earlier one is not written into a later one.
-        var mount = 0
+        // Requests this section has made, counted at the ask, so that only the newest one's answer is written: not
+        // the mount's, still out, over a refresh's that has answered, and nothing once the section is unmounted.
+        var latestAsk = 0
 
         /* Written only into this section, never the store: the page this sits in is rebuilt when the
          * store changes, and an answer that changed the store would rebuild it, remount this, and ask
-         * again. Dropped if it belongs to another mount or another sign-in -- its failure as well as its
-         * answer. Settles either way, so that the refresh stops showing itself busy. */
-        def fetch(asked: Int): Future[Unit] = {
+         * again. Dropped if another request has been made since, or the section unmounted, or it belongs to
+         * another sign-in -- its failure as well as its answer. Settles either way, so that the refresh stops
+         * showing itself busy. */
+        def fetch(): Future[Unit] = {
+            latestAsk += 1
+            val asked = latestAsk
             val signIn = Store.currentSignIn
             ApiClient.gameMatches(game.gameId, Some(player.playerId)).transform { outcome =>
-                if (asked == mount && Store.isStillSignedInAs(signIn)) outcome match {
+                if (asked == latestAsk && Store.isStillSignedInAs(signIn)) outcome match {
                     case Success(found) =>
                         loadError.set(None)
                         matches.set(Some(Success(found)))
@@ -80,15 +84,12 @@ object Ratings {
         }
 
         div(
-          onMountCallback { _ =>
-              mount += 1
-              fetch(mount)
-          },
-          onUnmountCallback(_ => mount += 1),
+          onMountCallback(_ => fetch()),
+          onUnmountCallback(_ => latestAsk += 1),
           refreshableSection(
             heading = Headings.ratings.friendlyOrRated,
             refreshing = refreshing,
-            reload = () => fetch(mount),
+            reload = () => fetch(),
             subsection = true,
             tip = Some(
               s"friendly-admin-tip-${game.gameId.value}" ->
