@@ -143,10 +143,14 @@ object MatchSections {
         // This list's window, and nothing while another list's is held or this one's is on its way.
         val view: Signal[Option[CompletedPage]] =
             Store.completedView.signal.map(_.filter(_.list == list).map(_.page)).distinct
-        // This list's own request and its own failure -- not `Fetch.Completed`'s, which is the last
-        // request's for whichever list asked.
+        // Busy is kept apart from `Store.loading`, which means "never answered" rather than "a request is out".
         val busy = Store.completedLoading.signal.map(_.contains(list)).distinct
-        val failed = Store.completedFailed.signal.map(_.contains(list)).distinct
+        // A failure counts only while no new request is out, so a retry shows "Loading…" rather than the error.
+        val failed = Store
+            .failed(Store.Fetch.Completed(list))
+            .combineWith(busy)
+            .map((failedNow, busyNow) => failedNow && !busyNow)
+            .distinct
 
         /* Try again, for a list whose first window failed to load. It stays where it is while the
          * retry is out -- so the focus on it is not dropped -- and refuses a second press rather than
