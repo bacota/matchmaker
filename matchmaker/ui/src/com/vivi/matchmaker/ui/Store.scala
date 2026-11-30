@@ -1162,11 +1162,12 @@ object Store {
       * the list the screen shows, if it shows one of the caller's (`completedFor`): every game's on the main page, a
       * game's on its screen.
       *
-      * On a screen that shows none of those, the window is left out of the request. The ended competitions are asked
-      * for the frame chosen now; a change of frame asked meanwhile is that list's newer question, so this answer's part
-      * for it is dropped.
+      * On a screen that shows none of those, the window is left out of the request, and without `withGames` the games
+      * are, for a reload because a match has ended, which cannot change them. The ended competitions are asked for the
+      * frame chosen now; a change of frame asked meanwhile is that list's newer question, so this answer's part for it
+      * is dropped.
       */
-    def loadHome(page: Int, asOf: Option[java.time.Instant]): Future[Unit] = {
+    def loadHome(page: Int, asOf: Option[java.time.Instant], withGames: Boolean = true): Future[Unit] = {
         val list = completedFor(Store.page.now())
         val query = list.map(shown =>
             CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = shown.gameId)
@@ -1186,10 +1187,15 @@ object Store {
           Section(
             fetch = Fetch.TournamentStandings,
             commit = home => tournamentStandings.set(home.tournamentStandings)
-          ),
-          Section(fetch = Fetch.Games, commit = home => games.set(home.games))
+          )
+        ) ++ Option.when(withGames)(
+          Section[TournamentJson.HomeScreen](fetch = Fetch.Games, commit = home => home.games.foreach(games.set))
         )
-        loadScreen(action = ApiClient.home(query = query, endedFrame = frame), sections = sections, completed = list)
+        loadScreen(
+          action = ApiClient.home(query = query, endedFrame = frame, withGames = withGames),
+          sections = sections,
+          completed = list
+        )
     }
 
     def reloadTournamentStandings(): Future[Unit] =
@@ -1468,7 +1474,7 @@ object Store {
         active.set(found)
         if (!shown.subsetOf(running)) {
             val (page, asOf) = shownWindow()
-            loadHome(page = page, asOf = asOf)
+            loadHome(page = page, asOf = asOf, withGames = false)
         }
     }
 

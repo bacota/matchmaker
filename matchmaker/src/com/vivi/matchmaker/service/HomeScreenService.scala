@@ -18,7 +18,7 @@ case class HomeSections(
     myEndedTournaments: List[TournamentSummary],
     tournamentChoices: List[TournamentChoice],
     tournamentStandings: List[TournamentStanding],
-    games: List[Game]
+    games: Option[List[Game]]
 )
 
 /** The main page's lists in one call: what signing in used to ask for in eight requests, each a gateway and Lambda
@@ -44,7 +44,8 @@ class HomeScreenService[T](
       * `gameId` narrowing it to one game, for a game's screen), and the ended competitions of the last `endedFrame`.
       *
       * No `query`, no history: a screen that shows none of the caller's completed lists reloads the rest without paying
-      * for the heaviest read here, a window of matches with every result row of each.
+      * for the heaviest read here, a window of matches with every result row of each. Without `withGames`, no games: a
+      * reload because a match has ended asks again only for what an ending can change.
       *
       * A caller with no player fails as `/me` does, which is the first thing asked.
       */
@@ -52,7 +53,8 @@ class HomeScreenService[T](
         callerExternalId: String,
         scope: GameScope,
         query: Option[CompletedQuery],
-        endedFrame: CompletedFrame
+        endedFrame: CompletedFrame,
+        withGames: Boolean = true
     ): IO[HomeSections] =
         for {
             _ <- players.me(callerExternalId)
@@ -64,7 +66,9 @@ class HomeScreenService[T](
             ended <- tournaments.endedOwned(callerExternalId = callerExternalId, frame = endedFrame, games = scope)
             choices <- rounds.choicesFor(callerExternalId, scope)
             standings <- tournaments.standings(callerExternalId, scope)
-            active <- games.list(callerExternalId = callerExternalId, games = scope, activeOnly = true)
+            active <- Option
+                .when(withGames)(games.list(callerExternalId = callerExternalId, games = scope, activeOnly = true))
+                .sequence
         } yield HomeSections(
           due = due,
           history = history,

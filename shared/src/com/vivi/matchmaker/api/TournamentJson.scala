@@ -98,7 +98,7 @@ object TournamentJson {
         myEndedTournaments: Seq[TournamentSummary],
         tournamentChoices: Seq[TournamentChoice],
         tournamentStandings: Seq[TournamentStanding],
-        games: Seq[Game]
+        games: Option[Seq[Game]] = None
     )
     given ReadWriter[HomeScreen] = macroRW
 

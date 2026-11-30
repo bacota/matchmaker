@@ -306,7 +306,7 @@ class JsonSpec extends FunSuite {
           myEndedTournaments = Seq.empty,
           tournamentChoices = Seq.empty,
           tournamentStandings = Seq.empty,
-          games = Seq.empty
+          games = None
         )
         assertEquals(read[TournamentJson.HomeScreen](write(empty)), empty)
 
@@ -352,12 +352,12 @@ class JsonSpec extends FunSuite {
               finalRank = None
             )
           ),
-          games = Seq(game)
+          games = Some(Seq(game))
         )
         val decoded = read[TournamentJson.HomeScreen](write(full))
         // A game is compared by what it says rather than whole: its engine identity is not sent.
-        assertEquals(decoded.copy(games = Seq.empty), full.copy(games = Seq.empty))
-        assertEquals(decoded.games.map(g => (g.gameId, g.name)), Seq(game.gameId -> game.name))
+        assertEquals(decoded.copy(games = None), full.copy(games = None))
+        assertEquals(decoded.games.map(_.map(g => (g.gameId, g.name))), Some(Seq(game.gameId -> game.name)))
     }
 
     test("a competition's page round-trips") {

@@ -329,8 +329,8 @@ class GameScopeSpec extends FunSuite {
         check("home tournamentStandings")(home(_).map(_.tournamentStandings.map(_.gameId)))
         // The fixture's games are active or not at random, so only that nothing outside the scope is listed.
         val (onlyFirst, none) = run((home(f.onlyFirst), home(f.noGames)).tupled)
-        assert(onlyFirst.games.forall(_.gameId == f.first.gameId))
-        assertEquals(none.games, Nil)
+        assert(onlyFirst.games.exists(_.forall(_.gameId == f.first.gameId)))
+        assertEquals(none.games, Some(Nil))
     }
 
     test("PublicScreenService.player") {

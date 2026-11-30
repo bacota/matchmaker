@@ -187,31 +187,35 @@ object Router {
              * apart (`HomeScreenService`). The query is `/me/matches/completed`'s, for the completed
              * list, a `gameId` in it narrowing that list to one game; `endedFrame` is
              * `/me/tournaments/ended`'s `frame`, a day if not given. `completed=none` leaves the completed
-             * list out, for a screen that shows none of the caller's. The per-list routes stay, for each
+             * list out, for a screen that shows none of the caller's, and `games=none` the games, for a
+             * reload because a match has ended. The per-list routes stay, for each
              * section's refresh, its paging, and the reloads after an action. */
             case ("GET", "me" :: "home" :: Nil) =>
                 def home(query: Option[CompletedQuery]): IO[Response] =
-                    withEndedFrame(request.query.get("endedFrame"))(endedFrame =>
-                        gameScope(services, request).flatMap(games =>
-                            ok(
-                              services.homeScreen
-                                  .home(
-                                    callerExternalId = caller,
-                                    scope = games,
-                                    query = query,
-                                    endedFrame = endedFrame
-                                  )
-                                  .map(home =>
-                                      TournamentJson.HomeScreen(
-                                        due = home.due,
-                                        completed = home.history.map(myCompletedPage),
-                                        myTournaments = home.myTournaments,
-                                        myEndedTournaments = home.myEndedTournaments,
-                                        tournamentChoices = home.tournamentChoices,
-                                        tournamentStandings = home.tournamentStandings,
-                                        games = home.games
+                    withSection(request, "games")(withGames =>
+                        withEndedFrame(request.query.get("endedFrame"))(endedFrame =>
+                            gameScope(services, request).flatMap(games =>
+                                ok(
+                                  services.homeScreen
+                                      .home(
+                                        callerExternalId = caller,
+                                        scope = games,
+                                        query = query,
+                                        endedFrame = endedFrame,
+                                        withGames = withGames
                                       )
-                                  )
+                                      .map(home =>
+                                          TournamentJson.HomeScreen(
+                                            due = home.due,
+                                            completed = home.history.map(myCompletedPage),
+                                            myTournaments = home.myTournaments,
+                                            myEndedTournaments = home.myEndedTournaments,
+                                            tournamentChoices = home.tournamentChoices,
+                                            tournamentStandings = home.tournamentStandings,
+                                            games = home.games
+                                          )
+                                      )
+                                )
                             )
                         )
                     )

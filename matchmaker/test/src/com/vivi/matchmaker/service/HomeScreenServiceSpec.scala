@@ -122,13 +122,15 @@ class HomeScreenServiceSpec extends FunSuite {
         caller: Player,
         query: Option[CompletedQuery] = Some(CompletedQuery()),
         endedFrame: CompletedFrame = CompletedFrame.Day,
-        scope: GameScope = GameScope.All
+        scope: GameScope = GameScope.All,
+        withGames: Boolean = true
     ): IO[HomeSections] =
         services.homeScreen.home(
           callerExternalId = caller.externalId,
           scope = scope,
           query = query,
-          endedFrame = endedFrame
+          endedFrame = endedFrame,
+          withGames = withGames
         )
 
     /* Every section as its own service call answers it, the history measured from `asOf`. */
@@ -156,7 +158,7 @@ class HomeScreenServiceSpec extends FunSuite {
           myEndedTournaments = ended,
           tournamentChoices = choices,
           tournamentStandings = standings,
-          games = games
+          games = Some(games)
         )
     }
 
@@ -179,7 +181,7 @@ class HomeScreenServiceSpec extends FunSuite {
         assertEquals(home.history.map(_.page.matches.map(_.gameId).toSet), Some(Set(f.first.gameId, f.second.gameId)))
         assert(home.myTournaments.nonEmpty)
         assertEquals(home.myEndedTournaments.size, 1)
-        assertEquals(home.games.map(_.gameId).toSet, Set(f.first.gameId, f.second.gameId))
+        assertEquals(home.games.map(_.map(_.gameId).toSet), Some(Set(f.first.gameId, f.second.gameId)))
     }
 
     test("the query's game narrows the history to that game, and only the history") {
@@ -200,6 +202,15 @@ class HomeScreenServiceSpec extends FunSuite {
         val expected = run(separately(caller = f.player, query = None, endedFrame = CompletedFrame.Day, scope = scope))
         assertEquals(home, expected)
         assert(home.due.nonEmpty)
+    }
+
+    test("without games leaves the games out, and only the games") {
+        val f = fixture
+        val scope = GameScope.Only(Set(f.first.gameId, f.second.gameId))
+        val home = run(homeFor(caller = f.player, query = None, scope = scope, withGames = false))
+        assertEquals(home.games, None)
+        val expected = run(separately(caller = f.player, query = None, endedFrame = CompletedFrame.Day, scope = scope))
+        assertEquals(home, expected.copy(games = None))
     }
 
     test("the ended frame decides which ended competitions are included") {
