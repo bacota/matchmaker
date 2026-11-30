@@ -621,7 +621,9 @@ object Store {
         val completed = showCompleted(list = CompletedList.Public(playerId, None))
         val running = gated(lists) { () =>
             val running =
-                reloadAs(action = ApiClient.publicMatches(playerId), stamp = stamp, fetches = lists)(publicActive.set)
+                reloadAs(action = ApiClient.publicMatches(playerId), stamp = stamp, fetch = Fetch.PublicMatches)(
+                  publicActive.set
+                )
 
             // However it settled: `reloadAs` reports a failure and succeeds, so this runs on either
             // outcome, which is what stops a failed fetch from leaving the page loading for ever. Guarded
@@ -649,12 +651,13 @@ object Store {
         val completed = showCompleted(list = CompletedList.OfCharacter(character))
         val loaded = gated(lists) { () =>
             val profile =
-                reloadAs(action = ApiClient.characterProfile(character), stamp = stamp, fetches = lists)(p =>
-                    characterProfile.set(Some(p))
+                reloadAs(action = ApiClient.characterProfile(character), stamp = stamp, fetch = Fetch.PublicMatches)(
+                  p => characterProfile.set(Some(p))
                 )
-            val running = reloadAs(action = ApiClient.characterMatches(character), stamp = stamp, fetches = lists)(
-              publicActive.set
-            )
+            val running =
+                reloadAs(action = ApiClient.characterMatches(character), stamp = stamp, fetch = Fetch.PublicMatches)(
+                  publicActive.set
+                )
             profile.zip(running).map(_ => if (isNewest(stamp, lists)) publicMatchesLoading.set(false))
         }
         loaded.zip(completed).map(_ => ())
@@ -978,7 +981,8 @@ object Store {
       * it: a 401 for a request the previous session made is not news, and `ApiClient` has already ended that session
       * over it.
       */
-    private def load[A](action: => Future[A], fetches: Fetch*)(commit: A => Unit): Unit = {
+    private def load[A](action: => Future[A], fetch: Fetch)(commit: A => Unit): Unit = {
+        val fetches = Seq(fetch)
         val signIn = currentSignIn
         val stamp = ask(fetches)
         gated(fetches) { () =>
@@ -990,7 +994,7 @@ object Store {
                         settle(outcome, Banner.Background(fetches.toSet))(commit)
                         // However it ended: what the section shows next is decided by which of the two it was.
                         // See `outcomes`.
-                        outcomes.update(_ ++ fetches.map(_ -> outcome.isSuccess))
+                        outcomes.update(_.updated(fetch, outcome.isSuccess))
                     }
                 catch { case t: Throwable => report(t) }
                 Success(())
@@ -1236,10 +1240,11 @@ object Store {
       * on (`Tournaments.thenShown`). An answer dropped as superseded is not that: the list still shows what it did
       * before, and the button would be offered again for the second or so until the newer answer lands.
       */
-    private def reload[A](action: => Future[A], fetches: Fetch*)(onSuccess: A => Unit): Future[Unit] = {
+    private def reload[A](action: => Future[A], fetch: Fetch)(onSuccess: A => Unit): Future[Unit] = {
+        val fetches = Seq(fetch)
         val stamp = ask(fetches)
-        val settled = gated(fetches)(() => reloadAs(action = action, stamp = stamp, fetches = fetches)(onSuccess))
-        fetches.foreach(newestReload.update(_, settled))
+        val settled = gated(fetches)(() => reloadAs(action = action, stamp = stamp, fetch = fetch)(onSuccess))
+        newestReload.update(fetch, settled)
         settled.flatMap(_ => answered(fetches))
     }
 
@@ -1257,10 +1262,12 @@ object Store {
       *
       * For a caller that must stamp at the moment of asking rather than when the request is let go —
       * `reloadPublicMatches`, whose answer for the player shown before must stop being the newest the moment another
-      * player is asked for. And for one whose question takes two requests: stamping each separately would have the
-      * second supersede the first, and one stamp shared between them makes the pair the single question it is.
+      * player is asked for. And for one whose question takes two requests, as `reloadCharacterMatches`' profile and
+      * running list do: stamping each separately would have the second supersede the first, and one stamp shared
+      * between them makes the pair the single question it is.
       */
-    private def reloadAs[A](action: Future[A], stamp: Int, fetches: Seq[Fetch])(onSuccess: A => Unit): Future[Unit] = {
+    private def reloadAs[A](action: Future[A], stamp: Int, fetch: Fetch)(onSuccess: A => Unit): Future[Unit] = {
+        val fetches = Seq(fetch)
         val signIn = currentSignIn
 
         action.transform { outcome =>
@@ -1272,18 +1279,18 @@ object Store {
             try
                 if (isStillSignedInAs(signIn) && isNewest(stamp, fetches)) {
                     settle(outcome, Banner.Background(fetches.toSet))(onSuccess)
-                    outcomes.update(_ ++ fetches.map(_ -> outcome.isSuccess))
+                    outcomes.update(_.updated(fetch, outcome.isSuccess))
                 }
             catch { case t: Throwable => report(t) }
             Success(())
         }
     }
 
-    /** One part of an answer that speaks for several lists: the lists it is the answer for, and how it is written into
-      * this store. `hasAnswer` says whether a given answer has anything to say about them at all; one that has not
-      * leaves them, and what is known about them, as they were.
+    /** One part of an answer that speaks for several lists: the list it is the answer for, and how it is written into
+      * this store. `hasAnswer` says whether a given answer has anything to say about it at all; one that has not leaves
+      * it, and what is known about it, as it was.
       */
-    private case class Section[A](fetches: Seq[Fetch], commit: A => Unit, hasAnswer: A => Boolean = (_: A) => true)
+    private case class Section[A](fetch: Fetch, commit: A => Unit, hasAnswer: A => Boolean = (_: A) => true)
 
     /** `reloadAs` for one request that answers several lists, committed a part at a time rather than all or none.
       *
@@ -1299,19 +1306,19 @@ object Store {
             try
                 if (isStillSignedInAs(signIn)) outcome match {
                     case Success(answer) =>
-                        val live = Stamps.committable(
+                        val live = Stamps.stillNewest(
                           stamp = stamp,
-                          groups = sections.filter(_.hasAnswer(answer)).map(_.fetches),
+                          fetches = sections.filter(_.hasAnswer(answer)).map(_.fetch),
                           latest = latest
                         )
-                        if (live.nonEmpty) settle(outcome, Banner.Background(live.flatten.toSet))(_ => ())
-                        sections.filter(section => live.contains(section.fetches)).foreach { section =>
+                        if (live.nonEmpty) settle(outcome, Banner.Background(live.toSet))(_ => ())
+                        sections.filter(section => live.contains(section.fetch)).foreach { section =>
                             section.commit(answer)
-                            outcomes.update(_ ++ section.fetches.map(_ -> true))
+                            outcomes.update(_.updated(section.fetch, true))
                         }
                     case Failure(_) =>
                         val live =
-                            Stamps.stillNewest(stamp = stamp, fetches = sections.flatMap(_.fetches), latest = latest)
+                            Stamps.stillNewest(stamp = stamp, fetches = sections.map(_.fetch), latest = latest)
                         if (live.nonEmpty) {
                             settle(outcome, Banner.Background(live.toSet))(_ => ())
                             outcomes.update(_ ++ live.map(_ -> false))
@@ -1339,7 +1346,7 @@ object Store {
         val frame = completedFrame.now()
         val sections = Seq[Section[TournamentJson.GameScreen]](
           Section(
-            fetches = Seq(completed),
+            fetch = completed,
             commit = screen =>
                 showWindow(
                   list = list,
@@ -1347,34 +1354,37 @@ object Store {
                 )
           ),
           Section(
-            Seq(Fetch.Tournaments(gameId)),
-            screen => tournamentsByGame.update(_.updated(gameId, screen.tournaments))
+            fetch = Fetch.Tournaments(gameId),
+            commit = screen => tournamentsByGame.update(_.updated(gameId, screen.tournaments))
           ),
           Section(
-            Seq(Fetch.TournamentModels(gameId)),
-            screen => tournamentModelsByGame.update(_.updated(gameId, screen.tournamentModels))
+            fetch = Fetch.TournamentModels(gameId),
+            commit = screen => tournamentModelsByGame.update(_.updated(gameId, screen.tournamentModels))
           ),
           // Only an admin of the game is sent every format, and only an admin is shown the panel that reads them.
           Section(
-            fetches = Seq(Fetch.AllTournamentModels),
+            fetch = Fetch.AllTournamentModels,
             commit = screen => screen.allTournamentModels.foreach(allTournamentModels.set),
             hasAnswer = _.allTournamentModels.isDefined
           ),
           Section(
-            Seq(Fetch.Characters(gameId)),
-            screen => charactersByGame.update(_.updated(gameId, screen.characters))
+            fetch = Fetch.Characters(gameId),
+            commit = screen => charactersByGame.update(_.updated(gameId, screen.characters))
           ),
-          Section(Seq(Fetch.GameAdmins(gameId)), screen => gameAdminsByGame.update(_.updated(gameId, screen.admins))),
-          Section(Seq(Fetch.BarredGames), screen => barredGames.set(screen.barredGames.toSet)),
           Section(
-            Seq(Fetch.Rankings(gameId)),
-            screen =>
+            fetch = Fetch.GameAdmins(gameId),
+            commit = screen => gameAdminsByGame.update(_.updated(gameId, screen.admins))
+          ),
+          Section(fetch = Fetch.BarredGames, commit = screen => barredGames.set(screen.barredGames.toSet)),
+          Section(
+            fetch = Fetch.Rankings(gameId),
+            commit = screen =>
                 rankingsByGame.update(
                   _.updated(gameId, Rankings(board = screen.leaderboard, standing = screen.standing))
                 )
           )
         )
-        val fetches = sections.flatMap(_.fetches)
+        val fetches = sections.map(_.fetch)
         val stamp = ask(fetches)
         val settled = gated(fetches)(() =>
             reloadEachAs(action = ApiClient.gameScreen(gameId, frame), stamp = stamp, sections = sections)
@@ -1616,18 +1626,15 @@ private[ui] object Outcomes {
         all.map(outcomes => read(outcomes.get(what))).distinct
 }
 
-/** Which parts of a request's answer may still be committed, given the stamp it was asked under and the newest stamp
-  * asked for each list since (`latest`) -- see `Store.reloadEachAs`.
+/** Which lists a request's answer still speaks for, given the stamp it was asked under and the newest stamp asked for
+  * each list since (`latest`) -- see `Store.reloadEachAs`. One question for both outcomes: a success commits the
+  * sections whose list is still waiting on it, and a failure marks those same lists failed.
   *
   * Apart from `Store` so that it can be tested without one, as [[Outcomes]] is.
   */
 private[ui] object Stamps {
 
-    /** The groups of lists, each committed together, whose every list is still waiting on this answer. */
-    def committable[K](stamp: Int, groups: Seq[Seq[K]], latest: K => Option[Int]): Seq[Seq[K]] =
-        groups.filter(_.forall(latest(_).contains(stamp)))
-
-    /** The lists still waiting on this answer: those a failure of it leaves failed. */
+    /** The lists still waiting on this answer: those it may commit, or a failure of it leaves failed. */
     def stillNewest[K](stamp: Int, fetches: Seq[K], latest: K => Option[Int]): Seq[K] =
         fetches.filter(latest(_).contains(stamp))
 }
