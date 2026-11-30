@@ -32,7 +32,8 @@ case class Services[T](
     handOffs: HandOffService,
     gameScreen: GameScreenService[T],
     homeScreen: HomeScreenService[T],
-    tournamentScreen: TournamentScreenService[T]
+    tournamentScreen: TournamentScreenService[T],
+    publicScreens: PublicScreenService[T]
 )
 
 object Services {
@@ -203,7 +204,8 @@ object Services {
             characters = characters,
             gameAdmins = gameAdmins,
             engineAccess = engineAccess
-          )
+          ),
+          publicScreens = new PublicScreenService[T](matches = matches, characters = characters)
         )
     }
 }

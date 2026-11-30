@@ -473,4 +473,16 @@ object Json {
     given ReadWriter[MatchResults] = macroRW
     given ReadWriter[ParticipantResultView] = macroRW
     given ReadWriter[MyCompletedPage] = macroRW
+
+    /** Another player's page as it is opened, in one answer: `GET /players/{playerId}/screen`. Their public matches
+      * still running, and a window of those they have finished, as `/players/{playerId}/matches/completed` answers it.
+      */
+    case class PlayerScreen(running: Seq[MatchSummary], completed: CompletedPage)
+    given ReadWriter[PlayerScreen] = macroRW
+
+    /** A character's page as it is opened, in one answer: `GET /games/{gameId}/characters/{characterId}/screen`. The
+      * character as anybody may see it, its public matches still running, and a window of those it has finished.
+      */
+    case class CharacterScreen(profile: CharacterProfile, running: Seq[MatchSummary], completed: CompletedPage)
+    given ReadWriter[CharacterScreen] = macroRW
 }

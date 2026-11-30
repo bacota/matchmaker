@@ -77,25 +77,18 @@ object ApiClient {
     def searchPlayers(prefix: String): Future[PlayerSearchResult] =
         get[PlayerSearchResult](s"/players?prefix=${js.URIUtils.encodeURIComponent(prefix)}")
 
-    /** Another player's matches: the ones they marked public, still being played and finished.
-      *
-      * Two calls rather than one for the same reason the caller's own lists are two: they are two lists on the screen,
-      * ordered differently -- what is being played now, and what finished most recently first.
+    /** Another player's page in one request: their public running matches and a window of those they have finished. */
+    def playerScreen(playerId: PlayerId, query: CompletedQuery): Future[Json.PlayerScreen] =
+        get[Json.PlayerScreen](s"/players/${playerId.value}/screen" + completedQueryString(query))
+
+    /** A character's page in one request: the character, its public running matches and a window of its finished ones.
       */
-    def publicMatches(playerId: PlayerId): Future[Seq[MatchSummary]] =
-        get[Seq[MatchSummary]](s"/players/${playerId.value}/matches")
+    def characterScreen(character: CharacterName, query: CompletedQuery): Future[Json.CharacterScreen] =
+        get[Json.CharacterScreen](characterPath(character) + "/screen" + completedQueryString(query))
 
     /** One window of the public matches another player has finished. */
     def publicCompletedMatches(playerId: PlayerId, query: CompletedQuery): Future[CompletedPage] =
         get[CompletedPage](s"/players/${playerId.value}/matches/completed" + completedQueryString(query))
-
-    /** A character as its page shows it: name, game, description and present owner. */
-    def characterProfile(character: CharacterName): Future[CharacterProfile] =
-        get[CharacterProfile](characterPath(character))
-
-    /** A character's public matches still being played, whoever owned it for each. */
-    def characterMatches(character: CharacterName): Future[Seq[MatchSummary]] =
-        get[Seq[MatchSummary]](characterPath(character) + "/matches")
 
     /** One window of the public matches a character has finished. */
     def characterCompletedMatches(character: CharacterName, query: CompletedQuery): Future[CompletedPage] =

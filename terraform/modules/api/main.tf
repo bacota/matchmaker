@@ -331,11 +331,11 @@ locals {
     "GET /me/matches/completed",
     "GET /me/home",
 
-    # Finding another player by a prefix of their nickname, and the two lists their page shows:
-    # the matches they marked public, running and finished. The prefix is a query parameter, so it
-    # needs no route of its own beyond "GET /players".
+    # Finding another player by a prefix of their nickname, and their page: the matches they marked
+    # public, running and finished, in one request, and the finished ones a window at a time. The
+    # prefix is a query parameter, so it needs no route of its own beyond "GET /players".
     "GET /players",
-    "GET /players/{playerId}/matches",
+    "GET /players/{playerId}/screen",
     "GET /players/{playerId}/matches/completed",
 
     "GET /games",
@@ -363,9 +363,9 @@ locals {
     "GET /games/{gameId}/characters",
     # Another player's characters by name, for inviting one. No state.
     "GET /games/{gameId}/players/{playerId}/characters",
-    # A character's page: the character, and its public matches running and finished.
-    "GET /games/{gameId}/characters/{characterId}",
-    "GET /games/{gameId}/characters/{characterId}/matches",
+    # A character's page in one request: the character, and its public matches running and finished;
+    # and the finished ones a window at a time.
+    "GET /games/{gameId}/characters/{characterId}/screen",
     "GET /games/{gameId}/characters/{characterId}/matches/completed",
     # No route that creates a character: a character is made in its game engine, which tells
     # matchmaker about it with "POST /characters", among the engine's routes below.

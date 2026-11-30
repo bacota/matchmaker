@@ -180,6 +180,11 @@ object Store {
         case EngineAccess(gameId: GameId)
         // A further page of one game's engine's live codes.
         case EngineAccessCodes(gameId: GameId)
+        /* Somebody else's page, a player's or a character's: its running matches and, for a character, its profile.
+         * One slot for both pages, since one of them is on screen at a time. Stamped at the ask, not when the request
+         * is let go, which guards two races: an answer for the page shown before must stop being the newest the moment
+         * another is asked for, or it lands under the new page's heading; and the page's one request (`loadScreen`)
+         * carries all of it under that one stamp, so no part of it can supersede another. */
         case PublicMatches
         case PlayerSearch
         case NotificationSettings
@@ -232,14 +237,8 @@ object Store {
     private var requests: Int = 0
     private val latestAsk = scala.collection.mutable.Map.empty[Fetch, Int]
 
-    /** Stamps a request as the newest for every list it will answer for, and says what its stamp is. */
-    private def ask(fetches: Seq[Fetch]): Int = {
-        requests += 1
-        fetches.foreach(what => latestAsk.update(what, requests))
-        requests
-    }
-
-    /** Whether `stamp`'s answer is still the current answer for every list it speaks for.
+    /** Stamps a request as the newest for every list it will answer for, and says what its stamp is. An answer is
+      * committed for a list only while its stamp is still that list's newest (`Stamps.stillNewest`).
       *
       * Every fetch that writes into this store names one, which is what makes this worth asking. A request about a
       * single game or a single search is not made safe by being keyed: the key keeps it from overwriting an answer
@@ -247,12 +246,12 @@ object Store {
       * are re-read by a refresh button and by every callback that changes them, so two answers about one game overlap
       * readily, and the older landing last puts back the one that was just withdrawn. Hence [[Fetch.Tournaments]] and
       * its neighbours carrying their key.
-      *
-      * Every fetch in this store goes through it, so there is nothing left for which this is vacuously true. Two
-      * requests that answer one question share a stamp rather than taking one each — see `reloadAs`.
       */
-    private def isNewest(stamp: Int, fetches: Seq[Fetch]): Boolean =
-        fetches.forall(what => latestAsk.get(what).contains(stamp))
+    private def ask(fetches: Seq[Fetch]): Int = {
+        requests += 1
+        fetches.foreach(what => latestAsk.update(what, requests))
+        requests
+    }
 
     /** Whether a list is still on its way, which is to say nothing has answered for it yet this session. */
     def loading(what: Fetch): Signal[Boolean] = Outcomes.of(outcomes.signal, what)(_.isEmpty)
@@ -604,66 +603,67 @@ object Store {
             }
     }
 
-    /** A player's public running matches, and a window of their finished public ones in every game. Used when their
-      * page is opened and by that page's refresh button.
-      *
-      * The running list commits only if its stamp is still the one the page is waiting for — see the note above
-      * [[Fetch.PublicMatches]] for the two races that guards.
+    /** A player's public running matches, and a window of their finished public ones in every game, in one request.
+      * Used when their page is opened and by that page's refresh button. See the note above [[Fetch.PublicMatches]].
       */
     def reloadPublicMatches(playerId: PlayerId): Future[Unit] = {
-        val lists = Seq(Fetch.PublicMatches)
-        // Shown as loading from the ask, not from the start: the page has just been emptied for this player.
-        publicMatchesLoading.set(true)
-        // Stamped now, at the ask, and not when the request is let go: a request for the player shown
-        // before this one may still be out, and it must stop being the newest the moment this player
-        // is asked for, or its answer lands under this player's name. See `gated`.
-        val stamp = ask(lists)
-        // And their finished public matches in every game, a window of them: a list of its own. Asked for now, like
-        // the running list's stamp, and not when that request is let go -- which can be a second later, after the
-        // player has gone Home, and would then take Home's completed list over with this player's.
-        val completed = showCompleted(list = CompletedList.Public(playerId, None))
-        val running = gated(lists) { () =>
-            val running =
-                reloadAs(action = ApiClient.publicMatches(playerId), stamp = stamp, fetch = Fetch.PublicMatches)(
-                  publicActive.set
-                )
-
-            // However it settled: `reloadAs` reports a failure and succeeds, so this runs on either
-            // outcome, which is what stops a failed fetch from leaving the page loading for ever. Guarded
-            // like the commit is, and by the same stamp: a newer fetch has already set the flag for
-            // itself, and this one clearing it would say that fetch had finished.
-            running.map(_ => if (isNewest(stamp, lists)) publicMatchesLoading.set(false))
-        }
-        running.zip(completed).map(_ => ())
+        val list = CompletedList.Public(playerId, None)
+        loadPublicScreen[Json.PlayerScreen](
+          action = query => ApiClient.playerScreen(playerId, query),
+          list = list,
+          commit = screen => publicActive.set(screen.running),
+          window = _.completed
+        )
     }
 
     /** The character whose page is open, as anybody may see it: `None` until it has arrived. */
     val characterProfile: Var[Option[CharacterProfile]] = Var(None)
 
-    /** A character's page: the character, its public running matches, and a window of its finished ones.
+    /** A character's page: the character, its public running matches, and a window of its finished ones, in one
+      * request.
       *
-      * Into the same slots as a player's page and under the same stamp, [[Fetch.PublicMatches]], since one of the two
-      * pages is on screen at a time and the answer wanted is the one to the question that page is asking now -- see the
-      * note above it.
+      * Into the same slots as a player's page and under the same fetch, [[Fetch.PublicMatches]], since one of the two
+      * pages is on screen at a time and the answer wanted is the one to the question that page is asking now.
       */
-    def reloadCharacterMatches(character: CharacterName): Future[Unit] = {
-        val lists = Seq(Fetch.PublicMatches)
+    def reloadCharacterMatches(character: CharacterName): Future[Unit] =
+        loadPublicScreen[Json.CharacterScreen](
+          action = query => ApiClient.characterScreen(character, query),
+          list = CompletedList.OfCharacter(character),
+          commit = screen => {
+              characterProfile.set(Some(screen.profile))
+              publicActive.set(screen.running)
+          },
+          window = _.completed
+        )
+
+    /* Somebody else's page in its one request (`loadScreen`): `commit` writes what `Fetch.PublicMatches` holds, and
+     * the finished window is shown through `showWindow`, the first window in the frame chosen. Shown as loading from
+     * the ask -- the page has just been emptied for whoever it is about -- until no request for the page is out any
+     * more, and cleared only in the session that asked: the next player's page is theirs. Previous, Next and a change
+     * of frame ask the finished list's own route, through `showCompleted`. */
+    private def loadPublicScreen[A](
+        action: CompletedQuery => Future[A],
+        list: CompletedList,
+        commit: A => Unit,
+        window: A => CompletedPage
+    ): Future[Unit] = {
+        val signIn = currentSignIn
         publicMatchesLoading.set(true)
-        val stamp = ask(lists)
-        // At the ask, as in `reloadPublicMatches`.
-        val completed = showCompleted(list = CompletedList.OfCharacter(character))
-        val loaded = gated(lists) { () =>
-            val profile =
-                reloadAs(action = ApiClient.characterProfile(character), stamp = stamp, fetch = Fetch.PublicMatches)(
-                  p => characterProfile.set(Some(p))
-                )
-            val running =
-                reloadAs(action = ApiClient.characterMatches(character), stamp = stamp, fetch = Fetch.PublicMatches)(
-                  publicActive.set
-                )
-            profile.zip(running).map(_ => if (isNewest(stamp, lists)) publicMatchesLoading.set(false))
-        }
-        loaded.zip(completed).map(_ => ())
+        val query = CompletedQuery(frame = completedFrame.now(), gameId = list.gameId)
+        val sections = Seq(
+          Section[A](fetch = Fetch.PublicMatches, commit = commit),
+          Section[A](
+            fetch = Fetch.Completed(list),
+            commit = answer =>
+                showWindow(list = list, answer = Json.MyCompletedPage(page = window(answer), results = Seq.empty))
+          )
+        )
+        val loaded = loadScreen(action = action(query), sections = sections, completed = Some(list))
+        // After `loadScreen`, which has recorded this request as the page's newest: waits for it, and for any asked
+        // after it, so that an older page's answer does not say this one has finished.
+        val running =
+            answered(Seq(Fetch.PublicMatches)).map(_ => if (isStillSignedInAs(signIn)) publicMatchesLoading.set(false))
+        loaded.zip(running).map(_ => ())
     }
 
     /** What the caller wants to be told about, once something has asked.
@@ -1299,7 +1299,9 @@ object Store {
     private def reload[A](action: => Future[A], fetch: Fetch)(onSuccess: A => Unit): Future[Unit] = {
         val fetches = Seq(fetch)
         val stamp = ask(fetches)
-        val settled = gated(fetches)(() => reloadAs(action = action, stamp = stamp, fetch = fetch)(onSuccess))
+        val settled = gated(fetches)(() =>
+            reloadEachAs(action = action, stamp = stamp, sections = Seq(Section(fetch = fetch, commit = onSuccess)))
+        )
         newestReload.update(fetch, settled)
         settled.flatMap(_ => answered(fetches))
     }
@@ -1314,17 +1316,6 @@ object Store {
             case pending => Future.sequence(pending).flatMap(_ => answered(fetches))
         }
 
-    /** `reload`, against a stamp already taken rather than one of its own.
-      *
-      * For a caller that must stamp at the moment of asking rather than when the request is let go —
-      * `reloadPublicMatches`, whose answer for the player shown before must stop being the newest the moment another
-      * player is asked for. And for one whose question takes two requests, as `reloadCharacterMatches`' profile and
-      * running list do: stamping each separately would have the second supersede the first, and one stamp shared
-      * between them makes the pair the single question it is.
-      */
-    private def reloadAs[A](action: Future[A], stamp: Int, fetch: Fetch)(onSuccess: A => Unit): Future[Unit] =
-        reloadEachAs(action = action, stamp = stamp, sections = Seq(Section(fetch = fetch, commit = onSuccess)))
-
     /** One part of an answer that speaks for several lists: the list it is the answer for, and how it is written into
       * this store. `hasAnswer` says whether a given answer has anything to say about it at all; one that has not leaves
       * it, and what is known about it, as it was.
@@ -1333,7 +1324,8 @@ object Store {
       */
     private case class Section[A](fetch: Fetch, commit: A => Unit, hasAnswer: A => Boolean = (_: A) => true)
 
-    /** `reloadAs` for one request that answers several lists, committed a part at a time rather than all or none.
+    /** The commit of one request's answer, which may speak for several lists, committed a part at a time rather than
+      * all or none: `reload`'s for one list, and `loadScreen`'s for a screen's.
       *
       * A part is committed only while its own lists are still the newest asked for under `stamp`: a refresh of one
       * section asked while this is out is that section's newer answer, so that part is skipped and the rest are still

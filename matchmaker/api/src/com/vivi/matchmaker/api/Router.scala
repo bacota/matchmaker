@@ -217,9 +217,10 @@ object Router {
                 )
 
             /* Finding somebody, and then looking at them. Three routes and no body between them:
-             * the prefix is a query parameter because this is a GET that reads, and the player's
-             * page is two lists rather than one because the caller's own matches are two lists --
-             * the same split, so the same rows mean the same thing on either screen.
+             * the prefix is a query parameter because this is a GET that reads; the player's page
+             * opens in one request, and its finished list pages through a route of its own. Its two
+             * lists are the caller's own two -- the same split, so the same rows mean the same
+             * thing on either screen.
              *
              * What comes back is `PublicPlayer` and public matches only. There is no route here
              * that answers with a `Player`: an address and a Cognito id are not things a stranger
@@ -227,10 +228,19 @@ object Router {
             case ("GET", "players" :: Nil) =>
                 ok(services.players.search(caller, request.query.getOrElse("prefix", "")))
 
-            case ("GET", "players" :: playerId :: "matches" :: Nil) =>
+            // A player's page in one request: their public running matches and a window of their finished ones.
+            case ("GET", "players" :: playerId :: "screen" :: Nil) =>
                 withPlayerId(playerId)(id =>
-                    gameScope(services, request).flatMap(games =>
-                        ok(services.matches.publicActive(callerExternalId = caller, playerId = id, games = games))
+                    withCompletedQuery(request)(query =>
+                        gameScope(services, request).flatMap(games =>
+                            ok(
+                              services.publicScreens
+                                  .player(callerExternalId = caller, playerId = id, games = games, query = query)
+                                  .map(screen =>
+                                      Json.PlayerScreen(running = screen.running, completed = screen.completed)
+                                  )
+                            )
+                        )
                     )
                 )
 
@@ -481,21 +491,27 @@ object Router {
                     )
                 }
 
-            // A character's page: the character as anybody may see it, and its public matches -- the
-            // same two lists as a player's page, and the same rule for which matches are on them.
-            case ("GET", "games" :: gameId :: "characters" :: characterId :: Nil) =>
+            // A character's page in one request: the character as anybody may see it, its public running matches
+            // and a window of its finished ones -- the same lists as a player's page, and the same rule for which
+            // matches are on them. Previous, Next and a change of frame ask the finished list's own route.
+            case ("GET", "games" :: gameId :: "characters" :: characterId :: "screen" :: Nil) =>
                 withGameId(gameId)(gid =>
                     withCharacterId(characterId)(id =>
-                        ok(services.characters.profile(gameId = gid, characterId = id, callerExternalId = caller))
+                        withCompletedQuery(request)(query =>
+                            ok(
+                              services.publicScreens
+                                  .character(callerExternalId = caller, gameId = gid, characterId = id, query = query)
+                                  .map(screen =>
+                                      Json.CharacterScreen(
+                                        profile = screen.profile,
+                                        running = screen.running,
+                                        completed = screen.completed
+                                      )
+                                  )
+                            )
+                        )
                     )
                 )
-
-            case ("GET", "games" :: gameId :: "characters" :: characterId :: "matches" :: Nil) =>
-                withGameId(gameId) { gid =>
-                    withCharacterId(characterId)(id =>
-                        ok(services.matches.characterActive(callerExternalId = caller, gameId = gid, characterId = id))
-                    )
-                }
 
             case ("GET", "games" :: gameId :: "characters" :: characterId :: "matches" :: "completed" :: Nil) =>
                 withGameId(gameId) { gid =>

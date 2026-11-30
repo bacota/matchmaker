@@ -333,6 +333,19 @@ class GameScopeSpec extends FunSuite {
         assertEquals(none.games, Nil)
     }
 
+    test("PublicScreenService.player") {
+        val f = fixture
+        def screen(games: GameScope) =
+            services.publicScreens.player(
+              callerExternalId = f.watcher.externalId,
+              playerId = f.player.playerId,
+              games = games,
+              query = CompletedQuery()
+            )
+        check("player screen running")(screen(_).map(_.running.map(_.gameId)))
+        check("player screen completed")(screen(_).map(_.completed.matches.toList.map(_.gameId)))
+    }
+
     test("NotificationService.mine") {
         check("notifications")(games =>
             services.notifications.mine(fixture.player.externalId, games).map(_.games.map(_.gameId).toList)

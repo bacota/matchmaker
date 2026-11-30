@@ -441,4 +441,43 @@ class FormatSpec extends FunSuite {
         )
         assertEquals(read[TournamentJson.TournamentScreen](write(screen)), screen)
     }
+
+    test("a player's page and a character's page round-trip") {
+        val window = CompletedPage(
+          matches = Seq.empty,
+          frame = CompletedFrame.Day,
+          page = 0,
+          asOf = Instant.parse("2030-01-08T00:00:00Z"),
+          from = Instant.parse("2030-01-07T00:00:00Z"),
+          until = Instant.parse("2030-01-08T00:00:00Z"),
+          hasOlder = true
+        )
+        val summary = MatchSummary(
+          gameId = GameId(1),
+          matchId = MatchId(1),
+          gameName = "game",
+          description = "description",
+          completedAt = None,
+          isCancelled = false,
+          isOwner = false,
+          start = Instant.ofEpochSecond(1000),
+          due = None,
+          isPending = false,
+          participantId = ParticipantId(5),
+          characterId = Some(CharacterId(6))
+        )
+        val player = Json.PlayerScreen(running = Seq(summary), completed = window)
+        assertEquals(read[Json.PlayerScreen](write(player)), player)
+        val character = Json.CharacterScreen(
+          profile = CharacterProfile(
+            character = CharacterName(characterId = CharacterId(6), gameId = GameId(1), name = "Iron"),
+            gameName = "game",
+            description = "",
+            owner = Some(PublicPlayer(PlayerId(2), "ann"))
+          ),
+          running = Seq.empty,
+          completed = window
+        )
+        assertEquals(read[Json.CharacterScreen](write(character)), character)
+    }
 }

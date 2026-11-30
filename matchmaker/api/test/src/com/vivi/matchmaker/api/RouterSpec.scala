@@ -161,6 +161,12 @@ class RouterSpec extends FunSuite {
         assertEquals(dispatch(request(method = "GET", path = "/me/home?endedFrame=fortnight")).statusCode, 400)
     }
 
+    // A player's and a character's page read their finished list's window as its own route does, and refuse it alike.
+    test("a player's or a character's page with a window not well formed is a bad request") {
+        assertEquals(dispatch(request(method = "GET", path = "/players/2/screen?frame=fortnight")).statusCode, 400)
+        assertEquals(dispatch(request(method = "GET", path = "/games/1/characters/2/screen?page=-1")).statusCode, 400)
+    }
+
     // The game screen reads its completed list's window as `/me/matches/completed` does, and refuses it alike.
     test("a game screen's window with a part that is not well formed is a bad request") {
         assertEquals(dispatch(request(method = "GET", path = "/games/1/screen?frame=fortnight")).statusCode, 400)
@@ -288,7 +294,7 @@ class RouterSpec extends FunSuite {
       // With a prefix, because a blank one is a 400 from the service and these tests are about the
       // route reaching it at all. `request` splits the query string off the path.
       ("GET", "/players?prefix=a", "{}"),
-      ("GET", "/players/2/matches", "{}"),
+      ("GET", "/players/2/screen", "{}"),
       ("GET", "/players/2/matches/completed", "{}"),
       ("GET", "/games", "{}"),
       ("POST", "/games", gameBody),
@@ -310,8 +316,7 @@ class RouterSpec extends FunSuite {
       ("PUT", "/games/1/ratings/2", """{"rating":1600}"""),
       ("GET", "/games/1/characters", "{}"),
       ("GET", "/games/1/players/2/characters", "{}"),
-      ("GET", "/games/1/characters/2", "{}"),
-      ("GET", "/games/1/characters/2/matches", "{}"),
+      ("GET", "/games/1/characters/2/screen", "{}"),
       ("GET", "/games/1/characters/2/matches/completed", "{}"),
       ("POST", "/characters", """{"name":"n","description":"d","ownerExternalId":"sub-1","state":"{}"}"""),
       // The engine's edits of a character, on behalf of its owner.
@@ -408,7 +413,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 85)
+        assertEquals(routed.size, 84)
         assertEquals(routed.distinct.size, routed.size)
     }
 
