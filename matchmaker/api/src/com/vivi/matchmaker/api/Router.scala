@@ -929,6 +929,29 @@ object Router {
                     )
                 )
 
+            // An entry's standing ranking of the roles and its bids, in a game whose roles are bid for: each match of
+            // the entry starts from it.
+            case (
+                  "POST",
+                  "games" :: gameId :: "tournaments" :: tid :: "entries" :: entrantId :: "preferences" :: Nil
+                ) =>
+                withTournament(gameId, tid)((gid, t) =>
+                    entrantId.toLongOption.fold(IO.pure(Errors.badRequest(ErrorText.request.notAnEntryId(entrantId))))(
+                      e =>
+                          body[TournamentJson.PreferencesRequest](request).flatMap(r =>
+                              ok(
+                                services.tournaments.stateEntryPreferences(
+                                  gameId = gid,
+                                  tournamentId = t,
+                                  entrantId = EntrantId(e),
+                                  preferences = r.preferences,
+                                  callerExternalId = caller
+                                )
+                              )
+                          )
+                    )
+                )
+
             // Playing a tournament's rounds: the owner beginning the next, checking the one being played
             // for clocks run out, and stopping a stage that repeats until stopped; a seat choosing its
             // role; the owner deciding a match by hand; and the caller's seats waiting on a choice.

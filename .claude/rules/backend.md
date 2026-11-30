@@ -102,7 +102,9 @@ setting; an owner who started one by hand turns `isAutoStarted` on while it is u
 
 Roles are chosen after a challenge starts, in seed order, never at acceptance — `has_role_choice` on the tournament
 and its model — or ranked and bid for, in a game whose roles are bid for (`game.bid_wins`), unless the format rotates
-them.
+them. Bids are still settled only once the match is seated, but in a bidding game an entry may state its preferences
+from the moment it is made (`TournamentService.stateEntryPreferences`): each of its matches starts from them, and one
+whose seats have all answered that way is settled as it is seated.
 
 In tests, `Challenges.offeredIn(game)` offers the model, and `Challenges.startedMatch` plays the real flow, waiting for
 the asynchronous round and match. `TestMatches` writes a match or seat directly, and `TestServices.servicesInline`

@@ -126,6 +126,15 @@ class TournamentService[T](
                 }
                 // Who plays each entry, for the caller's own seats below: from the entries read above, not asked again.
                 players = entries.map(e => e.entrantId -> e.playerId).toMap
+                // The caller's own entries' standing preferences, and nobody else's: they are sealed.
+                entryPreferences <-
+                    if (!game.hasRoleBids) IO.pure(Map.empty[EntrantId, List[RolePreference]])
+                    else
+                        repos.entrants.preferencesOf(
+                          game = gameId,
+                          tournament = tournamentId,
+                          entrants = entries.filter(_.playerId.contains(caller.playerId)).map(_.entrantId)
+                        )
                 // Why a match is stuck is for whoever can do something about it.
                 canSeeFailures <-
                     if (summary.isOwner || caller.isAdmin || round.forall(_.createFailure.isEmpty)) IO.pure(true)
@@ -164,7 +173,9 @@ class TournamentService[T](
                               players.get(s.entrantId).flatten.contains(caller.playerId)
                       )
                       .map(s => SeatPreferences(matchId = m.matchId, preferences = s.preferences))
-              }
+              },
+              myEntryPreferences =
+                  entryPreferences.toList.map((e, p) => EntryPreferences(entrantId = e, preferences = p))
             )
         }
 
@@ -778,6 +789,64 @@ class TournamentService[T](
                 .flatMap { (t, entrant, caller) =>
                     entrant.traverse_(notifications.withdrawn(repos, t, _, caller))
                 }
+        }
+
+    /** An entry stating its standing preferences for the roles, in a game whose roles are bid for: its ranking of the
+      * game's roles, best first, and its bid on any it ranks, an empty list being no preference. It may send them
+      * again, as often as it likes, from the moment it enters until the tournament is over; each answer replaces the
+      * last whole. Every match of the entry seated from then on starts from them ([[TournamentRounds]]' `seat`), and
+      * counts the seat as having answered; a match already seated is left as it is, its own preferences changed on it.
+      *
+      * Under the tournament's lock, which seating takes too, and the entry's: only whoever plays the entry now may,
+      * while it is not withdrawn, in a tournament not over or stopped and some of whose matches do not rotate the
+      * roles. The roles and bids are checked as a seat's are, against every role the game seats. The answer is the
+      * entry's preferences as saved.
+      */
+    def stateEntryPreferences(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        entrantId: EntrantId,
+        preferences: List[RolePreference],
+        callerExternalId: String
+    ): IO[EntryPreferences] =
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            session.transaction.use { _ =>
+                for {
+                    caller <- requireCaller(repos, callerExternalId)
+                    t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
+                    found <- repos.entrants
+                        .readForUpdate(game = gameId, tournament = tournamentId, id = entrantId)
+                        .flatMap(IO.fromOption(_)(NotFoundError(ErrorText.tournament.noSuchEntry)))
+                    (player, withdrawnAt) = found
+                    _ <- IO.raiseUnless(player.contains(caller.playerId))(
+                      UnauthorizedError(ErrorText.tournament.preferencesNotAllowed)
+                    )
+                    _ <- IO.raiseWhen(withdrawnAt.isDefined)(ConflictError(ErrorText.tournament.preferencesWithdrawn))
+                    _ <- IO.raiseWhen(t.status == TournamentStatus.Finished || t.isStopped)(
+                      ConflictError(ErrorText.tournament.over)
+                    )
+                    game <- requireGame(repos, gameId)
+                    design <- requireDesign(repos, t)
+                    bids <- game.roleBids.filterNot(_ => design.isRotatingRolesThroughout) match {
+                        case Some(b) => IO.pure(b)
+                        case None    => IO.raiseError(ConflictError(ErrorText.tournament.noBids))
+                    }
+                    _ <- TournamentRounds.checkPreferences(
+                      game = game,
+                      bids = bids,
+                      allowed = TournamentGame.of(game).seatingRoles.map(r => GameRoleId(r.id)),
+                      preferences = preferences
+                    )
+                    _ <- repos.entrants.replacePreferences(
+                      game = gameId,
+                      tournament = tournamentId,
+                      id = entrantId,
+                      preferences = preferences,
+                      at = now()
+                    )
+                } yield EntryPreferences(entrantId = entrantId, preferences = preferences)
+            }
         }
 
     // ---- starting --------------------------------------------------------------------------

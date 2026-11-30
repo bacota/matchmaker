@@ -207,15 +207,112 @@ class EntrantRepo(session: Session[IO]) {
     def setWithdrawnAt(game: GameId, tournament: TournamentId, id: EntrantId, at: Option[Instant]): IO[Unit] =
         session.execute(setWithdrawn)((at, game, tournament, id)).void
 
-    private val deleteOne
-        : Command[(GameId, TournamentId, EntrantId, GameId, TournamentId, EntrantId, GameId, TournamentId, EntrantId)] =
+    private val deleteOne: Command[
+      (
+          GameId,
+          TournamentId,
+          EntrantId,
+          GameId,
+          TournamentId,
+          EntrantId,
+          GameId,
+          TournamentId,
+          EntrantId,
+          GameId,
+          TournamentId,
+          EntrantId
+      )
+    ] =
         sql"""WITH c AS (DELETE FROM character_entrant
                         WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId),
                p AS (DELETE FROM player_entrant
+                        WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId),
+               r AS (DELETE FROM entrant_role_preference
                         WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId)
           DELETE FROM entrant WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId""".command
 
-    /** Removes an entry outright, with its subtype: only before the tournament starts, when nothing refers to it. */
+    /** Removes an entry outright, with its subtype and its ranking of the roles: only before the tournament starts,
+      * when nothing refers to it.
+      */
     def delete(game: GameId, tournament: TournamentId, id: EntrantId): IO[Unit] =
-        session.execute(deleteOne)((game, tournament, id, game, tournament, id, game, tournament, id)).void
+        session
+            .execute(deleteOne)(
+              (game, tournament, id, game, tournament, id, game, tournament, id, game, tournament, id)
+            )
+            .void
+
+    // ---- an entry's ranking of the roles, in a game whose roles are bid for -------------------
+
+    // Each entry that has stated its ranking, with it as one text column, as TournamentMatchRepo reads a seat's:
+    // `role:bid` in rank order, comma-separated, the bid empty for none, and empty for no preference.
+    private val selectPreferences: Query[(GameId, TournamentId, Arr[Long], Boolean), (EntrantId, String)] =
+        sql"""SELECT e.entrant_id,
+                 COALESCE((SELECT string_agg(r.game_role_id || ':' || COALESCE(r.bid::text, ''), ',' ORDER BY r.rank)
+                           FROM entrant_role_preference r
+                           WHERE r.game_id = e.game_id AND r.tournament_id = e.tournament_id
+                             AND r.entrant_id = e.entrant_id), '')
+          FROM entrant e
+          WHERE e.game_id = $gameId AND e.tournament_id = $tournamentId AND e.preferences_stated_at IS NOT NULL
+            AND (e.entrant_id = ANY(${_int8}) OR $bool)""".query(entrantId *: text)
+
+    /** The ranking of the roles each entry of the tournament has stated, best first, by entry: an entry that has stated
+      * none is left out, and one that stated no preference is there with an empty list.
+      */
+    def preferences(game: GameId, tournament: TournamentId): IO[Map[EntrantId, List[RolePreference]]] =
+        session
+            .execute(selectPreferences)((game, tournament, Arr.empty[Long], true))
+            .map(_.map((e, text) => e -> TournamentMatchRepo.preferencesOf(text)).toMap)
+
+    /** As [[preferences]], for only the entries named: the caller's own, say. */
+    def preferencesOf(
+        game: GameId,
+        tournament: TournamentId,
+        entrants: List[EntrantId]
+    ): IO[Map[EntrantId, List[RolePreference]]] =
+        if (entrants.isEmpty) IO.pure(Map.empty)
+        else
+            session
+                .execute(selectPreferences)((game, tournament, Arr.fromFoldable(entrants.map(_.value)), false))
+                .map(_.map((e, text) => e -> TournamentMatchRepo.preferencesOf(text)).toMap)
+
+    private val deletePreferences: Command[(GameId, TournamentId, EntrantId)] =
+        sql"""DELETE FROM entrant_role_preference
+          WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId""".command
+
+    // The bids may be missing, so they are an array literal: see `TournamentStateRepo.nullable`.
+    private val insertPreferences: Command[(GameId, TournamentId, EntrantId, Arr[Int], Arr[Int], String)] =
+        sql"""INSERT INTO entrant_role_preference (game_id, tournament_id, entrant_id, game_role_id, rank, bid)
+          SELECT $gameId, $tournamentId, $entrantId, u.game_role_id, u.rank, u.bid
+          FROM unnest(${_int4}, ${_int4}, $text::int4[]) AS u (game_role_id, rank, bid)""".command
+
+    private val setStatedAt: Command[(Instant, GameId, TournamentId, EntrantId)] =
+        sql"""UPDATE entrant SET preferences_stated_at = $instant
+          WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId""".command
+
+    /** Replaces an entry's ranking of the roles whole, ranked 1 upward in the order given -- empty for no preference --
+      * stated `at`.
+      */
+    def replacePreferences(
+        game: GameId,
+        tournament: TournamentId,
+        id: EntrantId,
+        preferences: List[RolePreference],
+        at: Instant
+    ): IO[Unit] =
+        session.execute(deletePreferences)((game, tournament, id)) *>
+            IO.whenA(preferences.nonEmpty)(
+              session
+                  .execute(insertPreferences)(
+                    (
+                      game,
+                      tournament,
+                      id,
+                      Arr.fromFoldable(preferences.map(_.gameRoleId.value)),
+                      Arr.fromFoldable(preferences.indices.map(_ + 1).toList),
+                      TournamentMatchRepo.intArrayLiteral(preferences.map(_.bid))
+                    )
+                  )
+                  .void
+            ) *>
+            session.execute(setStatedAt)((at, game, tournament, id)).void
 }

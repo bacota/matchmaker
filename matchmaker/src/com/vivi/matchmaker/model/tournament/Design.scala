@@ -39,7 +39,18 @@ object SeedPolicy {
 /** A tournament's design: its stages, in the order they are played. A stage's pools may themselves play a design, which
   * is how a tournament nests.
   */
-case class TournamentDesign(stages: List[StageDesign])
+case class TournamentDesign(stages: List[StageDesign]) {
+
+    /** Whether every match it plays seats its roles by rotation: every atomic stage, at any depth, turns them. Such a
+      * tournament's seats never choose their roles or bid for them. False for a design with no stages.
+      */
+    def isRotatingRolesThroughout: Boolean = {
+        def atomic(d: TournamentDesign): List[StageDesign] =
+            d.stages.flatMap(s => s.design.fold(List(s))(atomic))
+        val stages = atomic(this)
+        stages.nonEmpty && stages.forall(_.isRotatingRoles)
+    }
+}
 
 /** One stage of a design, with the defaults `tournament-design.md` gives each property: a `stage` row, or a
   * `stage_model` row of a model.

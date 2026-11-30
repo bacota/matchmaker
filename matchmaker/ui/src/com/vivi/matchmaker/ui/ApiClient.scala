@@ -507,6 +507,21 @@ object ApiClient {
           body = Some(write(TournamentJson.PreferencesRequest(preferences)))
         )
 
+    /** An entry's standing ranking of the game's roles, best first, with its bids: empty for no preference. Each match
+      * of the entry starts from it. It replaces whatever the entry sent before, and the answer is what was saved.
+      */
+    def stateEntryPreferences(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        entrantId: EntrantId,
+        preferences: List[RolePreference]
+    ): Future[EntryPreferences] =
+        send[EntryPreferences](
+          method = HttpMethod.POST,
+          path = s"${tournamentPath(gameId, tournamentId)}/entries/${entrantId.value}/preferences",
+          body = Some(write(TournamentJson.PreferencesRequest(preferences)))
+        )
+
     def decideMatch(
         gameId: GameId,
         tournamentId: TournamentId,

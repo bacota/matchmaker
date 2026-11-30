@@ -599,7 +599,7 @@ object Tournaments {
           else emptyNode
         )
         val rest = div(
-          entriesSection(d, me),
+          entriesSection(d = d, game = game, me = me),
           if (d.summary.isOwner && t.settings.isInvitational) invitationsSection(d) else emptyNode,
           roundSection(d = d, game = game, me = me, names = names),
           d.state.fold(emptyNode)(s =>
@@ -760,11 +760,26 @@ object Tournaments {
         )
     }
 
-    private def entriesSection(d: TournamentDetail, me: Option[Player]): HtmlElement = {
+    private def entriesSection(d: TournamentDetail, game: Option[Game], me: Option[Player]): HtmlElement = {
         val t = d.summary.tournament
         val open =
             t.status == TournamentStatus.Open || (t.status == TournamentStatus.Running && t.settings.hasLateEntries)
         val mine = d.entries.filter(e => me.exists(m => e.playerId.contains(m.playerId)))
+        // The caller's entries that may state their preferences for roles bid for, from the moment they enter: in a
+        // tournament not over, some of whose matches do not rotate the roles, while the entry is not in a match of the
+        // round still to be played -- whose own form, in the round, is where that match's are changed.
+        val preferring = (for {
+            g <- game
+            b <- g.roleBids
+            if !d.design.isRotatingRolesThroughout && !t.isStopped &&
+                (t.status == TournamentStatus.Open || t.status == TournamentStatus.Running)
+        } yield mine
+            .filter(e =>
+                !e.isWithdrawn && !d.round.exists(m =>
+                    m.status != TournamentMatchStatus.Done && m.seats.exists(_.entrantId == e.entrantId)
+                )
+            )
+            .map(e => (g, b, e))).getOrElse(Nil)
         val characterGame = d.gameType == GameType.Character
         val chosen: Var[Option[CharacterId]] = Var(None)
         sectionTag(
@@ -805,6 +820,16 @@ object Tournaments {
                     )
                 }
               ),
+          preferring.map((g, b, e) =>
+              preferencesForm(
+                t = t,
+                target =
+                    Preferring.ForEntry(e = e, name = Option.when(preferring.sizeIs > 1)(nameOf(d)(e.entrantId.value))),
+                game = g,
+                bids = b,
+                saved = d.myEntryPreferences.find(_.entrantId == e.entrantId).map(_.preferences)
+              )
+          ),
           // Offered while the caller has an entry left to make, or one withdrawn to take back up.
           if (
             !open || me.isEmpty || (mine.count(!_.isWithdrawn) >= t.settings.entriesPerPlayer && !mine
@@ -1176,7 +1201,13 @@ object Tournaments {
                       myTurn.fold(emptyNode)(_ =>
                           (game, bids) match {
                               case (Some(g), Some(b)) =>
-                                  preferencesForm(t = t, m = m, game = g, bids = b, saved = d.myPreferences)
+                                  preferencesForm(
+                                    t = t,
+                                    target = Preferring.InMatch(m),
+                                    game = g,
+                                    bids = b,
+                                    saved = d.myPreferences.find(_.matchId == m.matchId).map(_.preferences)
+                                  )
                               case _ => chooser(t = t, m = m, game = game)
                           }
                       ),
@@ -1241,6 +1272,24 @@ object Tournaments {
 
     private val savedNote = "Saved. You can change these until the roles are settled."
 
+    private val entrySavedNote =
+        "Saved. Each of your matches starts from these, and you can change them in it until its roles are settled."
+
+    /** What a preferences form states preferences for: one match's seat, or an entry, whose matches each start from
+      * them.
+      */
+    private enum Preferring {
+        case InMatch(m: TournamentMatchView)
+        /* `name` tells the caller's entries apart, given when they have more than one with a form. */
+        case ForEntry(e: Entrant, name: Option[String])
+
+        /** What tells this form's draft, fields and busy flag from every other's on the page. */
+        def key: String = this match {
+            case InMatch(m)     => m.matchId.value.toString
+            case ForEntry(e, _) => s"entry-${e.entrantId.value}"
+        }
+    }
+
     /** What the caller has typed into a preferences form, by role: its rank, 0 for none, and its bid as typed. Held
       * here rather than in the form, which the page draws afresh with every answer, so that a poll or a reload never
       * undoes what is being typed. Filled from what the caller last sent as the form is first drawn, and again whenever
@@ -1296,8 +1345,9 @@ object Tournaments {
         var focusOnDrawUntil: Double = 0
     }
 
-    /* Each preferences form's draft, by session and match: the next player's forms do not start with this one's. */
-    private val preferenceDrafts = scala.collection.mutable.Map.empty[(Int, MatchId), PreferencesDraft]
+    /* Each preferences form's draft, by session and what it is for (`Preferring.key`): the next player's forms do not
+     * start with this one's. */
+    private val preferenceDrafts = scala.collection.mutable.Map.empty[(Int, String), PreferencesDraft]
 
     /* The matches whose row takes the focus as it is next drawn: one whose form was taken away by the roles settling
      * while its button had the focus. */
@@ -1312,31 +1362,37 @@ object Tournaments {
     /* Whether a focus asked for until `until` is still due. */
     private def isFocusDue(until: Option[Double]): Boolean = until.exists(_ >= scala.scalajs.js.Date.now())
 
-    /** The caller's preferences for the roles of a match whose roles are bid for: a rank for each role, and a bid on
-      * any role ranked. It stays on the page once sent, filled in with what was sent, so that it can be changed until
-      * the roles are settled.
+    /** The caller's preferences for the roles, in a game whose roles are bid for: a rank for each role, and a bid on
+      * any role ranked. For a match (`Preferring.InMatch`), its roles, changeable until they are settled; for an entry
+      * (`Preferring.ForEntry`), every role the game seats, which each match of the entry starts from. It stays on the
+      * page once sent, filled in with what was sent (`saved`), so that it can be changed.
       */
     private def preferencesForm(
         t: Tournament,
-        m: TournamentMatchView,
+        target: Preferring,
         game: Game,
         bids: RoleBids,
-        saved: List[SeatPreferences]
+        saved: Option[List[RolePreference]]
     ): HtmlElement = {
-        val roles = TournamentGame.of(game).seatingRoles.take(m.seats.size).map(r => GameRoleId(r.id))
+        val seating = TournamentGame.of(game).seatingRoles
+        val roles = (target match {
+            case Preferring.InMatch(m)     => seating.take(m.seats.size)
+            case Preferring.ForEntry(_, _) => seating
+        }).map(r => GameRoleId(r.id))
         val roleName = game.roles.map(r => r.gameRoleId -> r.displayName).toMap
-        val mine = saved.find(_.matchId == m.matchId)
-        val draft = preferenceDrafts.getOrElseUpdate(
-          (Store.currentSignIn, m.matchId),
-          new PreferencesDraft(roles, mine.map(_.preferences))
-        )
-        draft.takeSaved(mine.map(_.preferences))
-        val busy = heldBusy(s"state preferences in ${m.matchId}")
-        val legendId = s"preferences-${m.matchId.value}"
-        val tipId = s"preferences-tip-${m.matchId.value}"
+        val key = target.key
+        val note = target match {
+            case Preferring.InMatch(_)     => savedNote
+            case Preferring.ForEntry(_, _) => entrySavedNote
+        }
+        val draft = preferenceDrafts.getOrElseUpdate((Store.currentSignIn, key), new PreferencesDraft(roles, saved))
+        draft.takeSaved(saved)
+        val busy = heldBusy(s"state preferences in $key")
+        val legendId = s"preferences-$key"
+        val tipId = s"preferences-tip-$key"
         val rankChoices = 0 :: roles.indices.map(_ + 1).toList
         def fieldId(r: GameRoleId, isRank: Boolean): String =
-            s"preferences-${m.matchId.value}-${r.value}-${if (isRank) "rank" else "bid"}"
+            s"preferences-$key-${r.value}-${if (isRank) "rank" else "bid"}"
         def rankName(n: Int): String = n match {
             case 0 => "No preference"
             case 1 => "1st"
@@ -1403,29 +1459,52 @@ object Tournaments {
                     // nor moves the focus, there or on their next visit.
                     val from = Store.page.now()
                     def isStillHere = Store.page.now() == from
+                    val sending: Future[Unit] = target match {
+                        case Preferring.InMatch(m) =>
+                            ApiClient
+                                .statePreferences(
+                                  gameId = t.gameId,
+                                  tournamentId = t.tournamentId,
+                                  matchId = m.matchId,
+                                  preferences = preferences
+                                )
+                                .map(_ => ())
+                        case Preferring.ForEntry(e, _) =>
+                            ApiClient
+                                .stateEntryPreferences(
+                                  gameId = t.gameId,
+                                  tournamentId = t.tournamentId,
+                                  entrantId = e.entrantId,
+                                  preferences = preferences
+                                )
+                                .map(_ => ())
+                    }
+                    // The match whose row takes the focus when its form goes: none for an entry's, which stays.
+                    val matchOf = target match {
+                        case Preferring.InMatch(m)     => Some(m.matchId)
+                        case Preferring.ForEntry(_, _) => None
+                    }
                     Store.runSignedIn(
-                      ApiClient.statePreferences(
-                        gameId = t.gameId,
-                        tournamentId = t.tournamentId,
-                        matchId = m.matchId,
-                        preferences = preferences
-                      ),
+                      sending,
                       busy,
                       onFailure = {
                           // Settled while this was on its way: the page is shown as the roles came out.
-                          case ApiError(409, _) if isStillHere =>
+                          case ApiError(409, _) if isStillHere && matchOf.isDefined =>
+                              val matchId = matchOf.get
                               // In the banner, since the form goes as the page shows the roles.
                               Store.reportProblem(ErrorText.competitionForm.settledMeanwhile)
                               // To the match's row now, and to its new row as the reload draws it: the form is about to
                               // go, and if the reload fails the focus is still somewhere sensible rather than on a form
                               // for roles already settled.
-                              Option(dom.document.getElementById(matchRowId(m.matchId))).foreach {
+                              Option(dom.document.getElementById(matchRowId(matchId))).foreach {
                                   case el: dom.HTMLElement => el.focus()
                                   case _                   => ()
                               }
-                              focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
+                              focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline
                               Store.tournament.now().foreach(reload)
-                          case _ => ()
+                          // Withdrawn or over meanwhile: the page is shown as it now stands, without the form.
+                          case ApiError(409, _) if isStillHere => Store.tournament.now().foreach(reload)
+                          case _                               => ()
                       }
                     ) { _ =>
                         draft.sent(preferences)
@@ -1434,8 +1513,8 @@ object Tournaments {
                             draft.focusOnDrawUntil = focusDeadline
                             // Through the page's one announcer, which outlives the redraw this save brings, and says the
                             // same words again on each save.
-                            Views.announce(savedNote)
-                            focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
+                            Views.announce(note)
+                            matchOf.foreach(matchId => focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline)
                         }
                         Store.tournament.now().foreach(reload)
                     }
@@ -1451,7 +1530,10 @@ object Tournaments {
               subject = Headings.tournaments.preferences,
               text =
                   if (bids.wins == BidWins.High) Tips.competition.preferencesHigh else Tips.competition.preferencesLow
-            )(span(Headings.tournaments.preferences))
+            )(span(target match {
+                case Preferring.ForEntry(_, Some(name)) => Headings.tournaments.entryPreferences(entrant = name)
+                case _                                  => Headings.tournaments.preferences
+            }))
           ),
           roles.flatMap(r => roleName.get(r).map(r -> _)).map { (r, name) =>
               def isWrong(of: Var[Set[GameRoleId]]) = of.signal.map(w => if (w.contains(r)) "true" else "false")
@@ -1511,7 +1593,7 @@ object Tournaments {
           // Mounted before it has anything to say.
           div(role := "alert", child.text <-- draft.problem.signal.map(_.getOrElse(""))),
           // Seen here, and announced by `Views.announce` as it is saved.
-          p(cls := "detail", child.text <-- draft.isSaved.signal.map(if (_) savedNote else "")),
+          p(cls := "detail", child.text <-- draft.isSaved.signal.map(if (_) note else "")),
           busyButton(label = "", busy = busy)(send).amend(
             child.text <-- draft.isSent.signal.map(
               if (_) Buttons.tournaments.changePreferences else Buttons.tournaments.sendPreferences
@@ -1520,7 +1602,10 @@ object Tournaments {
                 val isDue = isFocusDue(Some(draft.focusOnDrawUntil))
                 draft.focusOnDrawUntil = 0
                 if (isDue) {
-                    focusRowOnDraw -= ((Store.currentSignIn, m.matchId))
+                    target match {
+                        case Preferring.InMatch(m)     => focusRowOnDraw -= ((Store.currentSignIn, m.matchId))
+                        case Preferring.ForEntry(_, _) => ()
+                    }
                     ctx.thisNode.ref.focus()
                 }
             }

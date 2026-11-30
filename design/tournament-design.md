@@ -263,6 +263,12 @@ bid size, the best bid first whatever rank it was made at, each winner paying on
 the others still without a role who ranked it better than last; the roles nobody claimed are drawn at random. A
 stage that rotates roles has no bidding: every seat holds its role at no cost.
 
+A player need not wait for a match to state them. From the moment they enter, until the competition is over, they may
+state their entry's preferences (`entrant_role_preference`, `POST .../entries/{e}/preferences`), ranking every role
+the game seats. Each match of the entry seated from then on starts from them, reduced to the roles that match hands
+out, and counts the seat as having answered; the player can still change them in that match until its roles are
+settled. A match all of whose seats have answered as it is seated has its roles settled at once and never waits.
+
 
 # Standard Tournament Designs
 

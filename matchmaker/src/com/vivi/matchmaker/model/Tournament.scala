@@ -282,6 +282,12 @@ case class TournamentSeatView(
   */
 case class SeatPreferences(matchId: MatchId, preferences: List[RolePreference])
 
+/** The caller's own standing preferences for the roles, stated for one of their entries, in a game whose roles are bid
+  * for: so that the page can show them what they sent, and they can change it. Each match of the entry starts from
+  * them.
+  */
+case class EntryPreferences(entrantId: EntrantId, preferences: List[RolePreference])
+
 /** A match of the round being played: its pool, the match itself, where it is, and its seats. `createFailure` is why
   * its engine has not made its game, given only to the tournament's owner and admins.
   */
@@ -314,7 +320,11 @@ case class TournamentDetail(
     /** The caller's own current preferences, for each of their seats in a match still choosing that has answered. None
       * in a detail built for anyone else.
       */
-    myPreferences: List[SeatPreferences] = Nil
+    myPreferences: List[SeatPreferences] = Nil,
+    /** The caller's own standing preferences, for each of their entries that has stated them. None in a detail built
+      * for anyone else.
+      */
+    myEntryPreferences: List[EntryPreferences] = Nil
 )
 
 /** A character invited to a tournament of a character game, with whoever owns it now: the invitation is the

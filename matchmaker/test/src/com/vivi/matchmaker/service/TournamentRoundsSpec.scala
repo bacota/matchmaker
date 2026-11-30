@@ -104,7 +104,8 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
 
     /** A plain two-role game — or with `roles` false a two-player game without roles, whose seats have nothing to
       * choose — `n` players entered in a tournament of `design` owned by a further player, started. With `isMailed` the
-      * players have addresses too, so that what they are mailed is recorded.
+      * players have addresses too, so that what they are mailed is recorded. `beforeStart` is run once they have
+      * entered, before it starts.
       */
     private def started(
         n: Int,
@@ -116,7 +117,8 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         poolSize: Option[Int] = None,
         isMailed: Boolean = false,
         draw: Draw = SecureDraw,
-        isRotating: Boolean = false
+        isRotating: Boolean = false,
+        beforeStart: Fixture => IO[Unit] = _ => IO.unit
     ): IO[Fixture] = {
         val w = world(draw)
         val s = w.services
@@ -168,6 +170,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
             // Each entry was mailed to the owner. What these specs read is what the rounds send, so the record
             // starts again here.
             _ <- IO(w.mail.clear())
+            _ <- beforeStart(Fixture(w = w, game = game, owner = owner, players = players, t = t))
             running <- s.tournaments.start(
               gameId = game.gameId,
               tournamentId = t.tournamentId,
@@ -1255,6 +1258,168 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
           tournamentId = b.f.t.tournamentId,
           callerExternalId = who.externalId
         )
+
+    // ---- preferences stated as an entry enters ----
+
+    /** As [[biddingMatch]], but before the tournament starts each player in `stated` states their entry's preferences,
+      * by the index of the game's roles as [[Bidders.roles]] orders them, and the bid on each.
+      */
+    private def biddingFromEntries(
+        stated: Map[Int, List[(Int, Option[Int])]],
+        bids: RoleBids = highBids
+    ): IO[Bidders] =
+        for {
+            f <- started(
+              n = 2,
+              game = Some(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(bids))),
+              draw = FirstDraw,
+              beforeStart = f => {
+                  val roles = f.game.roles.toList.map(_.gameRoleId).sortBy(_.value)
+                  stated.toList.traverse_ { (who, ranked) =>
+                      stateForEntry(f, f.players(who), ranked.map((i, bid) => roles(i) -> bid)*)
+                  }
+              }
+            )
+            _ <- f.w.services.rounds.startRound(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            m <- round(f).map(_.head)
+            entries <- TestSession.resource.use(
+              new com.vivi.matchmaker.persistence.EntrantRepo(_).list(f.game.gameId, f.t.tournamentId)
+            )
+        } yield Bidders(f = f, m = m, entries = entries, roles = f.game.roles.toList.map(_.gameRoleId).sortBy(_.value))
+
+    /** `who` stating the preferences of their own entry in the fixture's tournament. */
+    private def stateForEntry(
+        f: Fixture,
+        who: Player,
+        ranked: (GameRoleId, Option[Int])*
+    ): IO[EntryPreferences] = stateForEntryOf(f = f, who = who, owner = who, ranked = ranked.toList)
+
+    /** `who` stating the preferences of `owner`'s entry. */
+    private def stateForEntryOf(
+        f: Fixture,
+        who: Player,
+        owner: Player,
+        ranked: List[(GameRoleId, Option[Int])]
+    ): IO[EntryPreferences] =
+        for {
+            entries <- TestSession.resource.use(
+              new com.vivi.matchmaker.persistence.EntrantRepo(_).list(f.game.gameId, f.t.tournamentId)
+            )
+            entry = entries.find(_.playerId.contains(owner.playerId)).get
+            saved <- f.w.services.tournaments.stateEntryPreferences(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              entrantId = entry.entrantId,
+              preferences = ranked.map((r, bid) => RolePreference(gameRoleId = r, bid = bid)),
+              callerExternalId = who.externalId
+            )
+        } yield saved
+
+    test("entries that both stated preferences as they entered have their match's roles settled as it is seated") {
+        val (b, after) = run(for {
+            b <- biddingFromEntries(Map(0 -> List(0 -> Some(5)), 1 -> List(0 -> Some(2))))
+            after <- reread(b)
+        } yield (b, after))
+        // Never choosing: created as its round began.
+        assertEquals(after.status, TournamentMatchStatus.Started)
+        val first = b.seatOf(b.f.players.head, after.seats)
+        val second = b.seatOf(b.f.players(1), after.seats)
+        assertEquals((first.gameRoleId, first.bid), (Some(b.roles.head), Some(3)))
+        assertEquals((second.gameRoleId, second.bid), (Some(b.roles(1)), Some(0)))
+        assert(after.seats.forall(_.preferences.isEmpty), after.toString)
+    }
+
+    test(
+      "no preference stated as an entry entered counts as an answer, and the roles are drawn as the match is seated"
+    ) {
+        val after = run(biddingFromEntries(Map(0 -> Nil, 1 -> Nil)).flatMap(reread))
+        assertEquals(after.status, TournamentMatchStatus.Started)
+        assert(after.seats.forall(_.bid.contains(0)), after.toString)
+    }
+
+    test(
+      "a seat whose entry stated preferences starts answered with them, may change them in its match, and the match waits on the other seat"
+    ) {
+        val (b, choosing, mine, theirs, after) = run(for {
+            b <- biddingFromEntries(Map(0 -> List(0 -> Some(5))))
+            choosing <- reread(b)
+            p0 = b.f.players.head
+            p1 = b.f.players(1)
+            mine <- detailFor(b, p0)
+            theirs <- detailFor(b, p1)
+            // The first changes their mind in the match, after which the other answers.
+            _ <- state(b, p0, b.roles(1) -> Some(1))
+            _ <- state(b, p1, b.roles.head -> None)
+            after <- reread(b)
+        } yield (b, choosing, mine, theirs, after))
+        val p0 = b.f.players.head
+        assertEquals(choosing.status, TournamentMatchStatus.Choosing)
+        val seated = b.seatOf(p0, choosing.seats)
+        assert(seated.chosenAt.isDefined && seated.chooseStartedAt.isDefined, seated.toString)
+        assertEquals(seated.preferences, List(RolePreference(gameRoleId = b.roles.head, bid = Some(5))))
+        assert(b.seatOf(b.f.players(1), choosing.seats).chosenAt.isEmpty, choosing.toString)
+        assertEquals(
+          mine.myPreferences.map(_.preferences),
+          List(List(RolePreference(gameRoleId = b.roles.head, bid = Some(5))))
+        )
+        assertEquals(theirs.myPreferences, Nil)
+        // What the match settled on is the changed answer: each got the role they ranked first.
+        assertEquals(after.status, TournamentMatchStatus.Started)
+        assertEquals(b.seatOf(p0, after.seats).gameRoleId, Some(b.roles(1)))
+        assertEquals(b.seatOf(b.f.players(1), after.seats).gameRoleId, Some(b.roles.head))
+    }
+
+    test("myEntryPreferences holds the caller's own entry's preferences and nobody else's, and they can be changed") {
+        val (b, mine, theirs, owners) = run(for {
+            b <- biddingMatch()
+            p0 = b.f.players.head
+            _ <- stateForEntry(b.f, p0, b.roles.head -> Some(4))
+            _ <- stateForEntry(b.f, p0, b.roles(1) -> Some(7), b.roles.head -> None)
+            mine <- detailFor(b, p0)
+            theirs <- detailFor(b, b.f.players(1))
+            owners <- detailFor(b, b.f.owner)
+        } yield (b, mine, theirs, owners))
+        assertEquals(
+          mine.myEntryPreferences.map(_.preferences),
+          List(
+            List(
+              RolePreference(gameRoleId = b.roles(1), bid = Some(7)),
+              RolePreference(gameRoleId = b.roles.head, bid = None)
+            )
+          )
+        )
+        assertEquals(theirs.myEntryPreferences, Nil)
+        assertEquals(owners.myEntryPreferences, Nil)
+    }
+
+    test(
+      "an entry's preferences are refused for someone else's entry, in a game without bids, and out of order"
+          .tag(Quiet)
+    ) {
+        val refusals = run(for {
+            b <- biddingMatch()
+            p0 = b.f.players.head
+            p1 = b.f.players(1)
+            other <- stateForEntryOf(f = b.f, who = p1, owner = p0, ranked = List(b.roles.head -> Some(1))).attempt
+            outOfOrder <- stateForEntry(b.f, p0, b.roles.head -> Some(1), b.roles(1) -> Some(5)).attempt
+            plain <- started(n = 2)
+            noBids <- stateForEntry(plain, plain.players.head, plain.game.roles.head.gameRoleId -> None).attempt
+        } yield (b, List(other, outOfOrder, noBids).map(_.left.toOption.map(_.getMessage))))
+        val (b, messages) = refusals
+        val name = b.f.game.roles.map(r => r.gameRoleId -> r.displayName).toMap
+        assertEquals(
+          messages,
+          List(
+            Some(ErrorText.tournament.preferencesNotAllowed),
+            Some(ErrorText.round.bidsOutOfOrder(lower = name(b.roles(1)), higher = name(b.roles.head))),
+            Some(ErrorText.tournament.noBids)
+          )
+        )
+    }
 
     test(
       "two bids on one first choice: the best wins at one better, the other gets the other role at 0, and the engine is sent the prices"

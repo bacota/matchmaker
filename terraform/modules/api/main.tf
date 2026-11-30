@@ -405,6 +405,7 @@ locals {
     "DELETE /games/{gameId}/tournaments/{tournamentId}/character-invitations/{characterId}",
     "POST /games/{gameId}/tournaments/{tournamentId}/entries",
     "DELETE /games/{gameId}/tournaments/{tournamentId}/entries/{entrantId}",
+    "POST /games/{gameId}/tournaments/{tournamentId}/entries/{entrantId}/preferences",
     # The models a game's tournaments are made from: listed for anyone, and made, edited, removed and
     # filled in with the standard formats by the game's admins.
     "GET /tournament-models",

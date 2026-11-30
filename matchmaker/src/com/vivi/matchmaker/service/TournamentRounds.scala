@@ -165,6 +165,10 @@ class TournamentRounds[T](
                         )
                         players <- repos.entrants.players(t.gameId, t.tournamentId)
                         seeds <- seedsIn(repos, t)
+                        // What each entry stated as it entered, for its seats to start from: only in a bidding game.
+                        stated <-
+                            if (game.hasRoleBids) repos.entrants.preferences(t.gameId, t.tournamentId)
+                            else IO.pure(Map.empty[EntrantId, List[RolePreference]])
                         due <- matches.flatTraverse(m =>
                             seat(
                               repos = repos,
@@ -172,6 +176,7 @@ class TournamentRounds[T](
                               state = next,
                               players = players,
                               seeds = seeds,
+                              stated = stated,
                               m = m,
                               at = at
                             )
@@ -189,6 +194,10 @@ class TournamentRounds[T](
     /** Seats a match of the round as it begins: the seats that forfeit before play — an entrant who has withdrawn, a
       * second entry of a player already seated, or a character with nobody to play it — and the first seat's turn to
       * choose. The match, if it is due to be created now.
+      *
+      * In a match whose roles are bid for, a seat whose entry has stated its preferences (`stated`, by entry) starts
+      * with them, reduced to the roles this match hands out, and has answered; it may still change them until the roles
+      * are settled. A match all of whose seats still playing have answered is settled at once.
       */
     private def seat(
         repos: Repos,
@@ -196,6 +205,7 @@ class TournamentRounds[T](
         state: TournamentState,
         players: Map[EntrantId, Option[PlayerId]],
         seeds: Map[(Int, Long), Int],
+        stated: Map[EntrantId, List[RolePreference]],
         m: TournamentMatch,
         at: Instant
     ): IO[List[MatchId]] = {
@@ -206,18 +216,47 @@ class TournamentRounds[T](
         def forfeits(e: Long) = state.withdrawn(e) || doubled(e) || owners.exists((x, p) => x == e && p.isEmpty)
         val marked =
             m.seats.map(s => if (forfeits(s.entrantId.value)) s.copy(isForfeit = true, chooseOrder = None) else s)
+        val allowed = allowedRoles(game, m.seats.size)
+        val bids = game.roleBids.filter(_ => TournamentRounds.isBidding(game, marked))
         val settled =
-            // Every seat of a match whose roles are bid for states its preferences at once, from now.
-            if (TournamentRounds.isBidding(game, marked))
+            // Every seat of a match whose roles are bid for states its preferences at once, from now, unless its entry
+            // already has.
+            if (bids.isDefined)
                 marked.map(s =>
-                    if (TournamentRounds.isAwaitingPreferences(s)) s.copy(chooseStartedAt = Some(at)) else s
+                    if (!TournamentRounds.isAwaitingPreferences(s)) s
+                    else
+                        stated.get(s.entrantId) match {
+                            case Some(preferences) =>
+                                s.copy(
+                                  chooseStartedAt = Some(at),
+                                  chosenAt = Some(at),
+                                  preferences = preferences.filter(p => allowed.contains(p.gameRoleId))
+                                )
+                            case None => s.copy(chooseStartedAt = Some(at))
+                        }
                 )
-            else TournamentRounds.settleChoices(seats = marked, allowed = allowedRoles(game, m.seats.size), at = at)
+            else TournamentRounds.settleChoices(seats = marked, allowed = allowed, at = at)
         val status = TournamentRounds.statusOf(settled, game.requiredSeats)
-        settled.filterNot(m.seats.contains).traverse_(repos.tournamentMatches.updateSeat(m.gameId, _)) *>
-            repos.tournamentMatches
-                .setStatus(game = m.gameId, id = m.matchId, to = status)
-                .as(Option.when(status == TournamentMatchStatus.Due)(m.matchId).toList)
+        for {
+            _ <- settled.filterNot(m.seats.contains).traverse_(repos.tournamentMatches.updateSeat(m.gameId, _))
+            seated <- bids match {
+                case Some(b)
+                    if status == TournamentMatchStatus.Choosing &&
+                        TournamentRounds.awaitingPreferences(settled).isEmpty =>
+                    settleBids(repos = repos, game = game, tm = m.copy(seats = settled), bids = b)
+                case _ =>
+                    settled
+                        .filter(s => s.chosenAt.contains(at) && s.gameRoleId.isEmpty && s.preferences.nonEmpty)
+                        .traverse_(s =>
+                            repos.tournamentMatches.replacePreferences(
+                              game = m.gameId,
+                              seat = s.participantId,
+                              preferences = s.preferences
+                            )
+                        ) *>
+                        repos.tournamentMatches.setStatus(game = m.gameId, id = m.matchId, to = status).as(status)
+            }
+        } yield Option.when(seated == TournamentMatchStatus.Due)(m.matchId).toList
     }
 
     // ---- choosing roles --------------------------------------------------------------------
@@ -326,7 +365,7 @@ class TournamentRounds[T](
                             case Some(s) => IO.pure(s)
                             case None    => IO.raiseError(UnauthorizedError(ErrorText.round.notYourChoice))
                         }
-                        _ <- checkPreferences(
+                        _ <- TournamentRounds.checkPreferences(
                           game = game,
                           bids = bids,
                           allowed = allowedRoles(game, tm.seats.size),
@@ -352,39 +391,6 @@ class TournamentRounds[T](
                 )
             } yield SeatPreferences(matchId = matchId, preferences = preferences)
         }
-
-    /* What statePreferences refuses in a seat's answer, the server's half of what the form refuses. */
-    private def checkPreferences(
-        game: Game,
-        bids: RoleBids,
-        allowed: List[GameRoleId],
-        preferences: List[RolePreference]
-    ): IO[Unit] = {
-        val nameOf = game.roles.map(r => r.gameRoleId -> r.displayName).toMap
-        val ranked = preferences.map(_.gameRoleId)
-        val outOfOrder =
-            preferences.zip(preferences.drop(1)).find((above, below) => bids.compare(below.bid, above.bid) > 0)
-        for {
-            _ <- IO.raiseUnless(ranked.forall(allowed.contains))(ValidationError(ErrorText.round.roleTaken))
-            _ <- IO.raiseUnless(ranked.distinct.sizeIs == ranked.size)(ValidationError(ErrorText.round.roleRankedTwice))
-            _ <- IO.raiseUnless(preferences.flatMap(_.bid).forall(bids.isAllowed))(
-              ValidationError(bids.maxBid match {
-                  case Some(most) => ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
-                  case None       => ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString)
-              })
-            )
-            _ <- outOfOrder.traverse_((above, below) =>
-                IO.raiseError(
-                  ValidationError(
-                    ErrorText.round.bidsOutOfOrder(
-                      lower = nameOf.getOrElse(below.gameRoleId, ""),
-                      higher = nameOf.getOrElse(above.gameRoleId, "")
-                    )
-                  )
-                )
-            )
-        } yield ()
-    }
 
     /* Settles the roles of a match whose roles are bid for, from the preferences its seats stated, under the caller's
      * locks: every seat's role and price written, the rankings deleted, and the match due -- unless too few are left to
@@ -1175,6 +1181,41 @@ class TournamentRounds[T](
 }
 
 object TournamentRounds {
+
+    /** What is refused in a seat's or an entry's preferences, the server's half of what the form refuses: a role not
+      * among `allowed` or ranked twice, a bid out of the game's range, or bids that do not follow the ranking.
+      */
+    def checkPreferences(
+        game: Game,
+        bids: RoleBids,
+        allowed: List[GameRoleId],
+        preferences: List[RolePreference]
+    ): IO[Unit] = {
+        val nameOf = game.roles.map(r => r.gameRoleId -> r.displayName).toMap
+        val ranked = preferences.map(_.gameRoleId)
+        val outOfOrder =
+            preferences.zip(preferences.drop(1)).find((above, below) => bids.compare(below.bid, above.bid) > 0)
+        for {
+            _ <- IO.raiseUnless(ranked.forall(allowed.contains))(ValidationError(ErrorText.round.roleTaken))
+            _ <- IO.raiseUnless(ranked.distinct.sizeIs == ranked.size)(ValidationError(ErrorText.round.roleRankedTwice))
+            _ <- IO.raiseUnless(preferences.flatMap(_.bid).forall(bids.isAllowed))(
+              ValidationError(bids.maxBid match {
+                  case Some(most) => ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
+                  case None       => ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString)
+              })
+            )
+            _ <- outOfOrder.traverse_((above, below) =>
+                IO.raiseError(
+                  ValidationError(
+                    ErrorText.round.bidsOutOfOrder(
+                      lower = nameOf.getOrElse(below.gameRoleId, ""),
+                      higher = nameOf.getOrElse(above.gameRoleId, "")
+                    )
+                  )
+                )
+            )
+        } yield ()
+    }
 
     /** Whether a match's seats bid for their roles: the game's roles are bid for, and the match did not seat them by
       * rotation, which gives no seat a turn to choose.

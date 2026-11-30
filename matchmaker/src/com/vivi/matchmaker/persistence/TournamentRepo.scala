@@ -639,6 +639,7 @@ class TournamentRepo(session: Session[IO]) {
           "pool_group",
           "pool",
           "round",
+          "entrant_role_preference",
           "character_entrant",
           "player_entrant",
           "entrant",
@@ -652,8 +653,8 @@ class TournamentRepo(session: Session[IO]) {
         ).map(deleting)
 
     /** Removes a tournament none of whose matches has begun ([[hasBegunMatch]]), with its matches and their seats and
-      * the seats' rankings of the roles, entries, invitations, stages and pools. Refused by the database, as a foreign
-      * key violation, if a match has a turn or a result.
+      * the seats' rankings of the roles, entries and theirs, invitations, stages and pools. Refused by the database, as
+      * a foreign key violation, if a match has a turn or a result.
       */
     def delete(game: GameId, id: TournamentId): IO[Unit] =
         session.execute(clearCurrentRound)((game, id)) *> session.execute(deletePreferences)((game, id)) *>

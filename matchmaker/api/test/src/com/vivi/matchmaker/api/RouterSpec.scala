@@ -370,6 +370,11 @@ class RouterSpec extends FunSuite {
       // An Option field is the bare value, and absent when there is none.
       ("POST", "/games/1/tournaments/2/entries", """{"characterId":4}"""),
       ("DELETE", "/games/1/tournaments/2/entries/5", "{}"),
+      (
+        "POST",
+        "/games/1/tournaments/2/entries/5/preferences",
+        """{"preferences":[{"gameRoleId":7,"bid":5},{"gameRoleId":8}]}"""
+      ),
       ("GET", "/tournament-models", "{}"),
       ("POST", "/tournament-models/sync", "{}"),
       ("GET", "/games/1/tournament-models", "{}"),
@@ -420,7 +425,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 85)
+        assertEquals(routed.size, 86)
         assertEquals(routed.distinct.size, routed.size)
     }
 
