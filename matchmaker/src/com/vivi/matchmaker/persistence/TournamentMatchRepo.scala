@@ -39,15 +39,23 @@ class TournamentMatchRepo(session: Session[IO]) {
     private val matchRow =
         gameId *: tournamentId *: matchId *: int8 *: int4 *: status *: bool *: int4 *: instant.opt *: text.opt
 
-    private type SeatRow = (MatchId, Long, Long, Option[Int], Option[Int], Option[Instant], Option[Instant], Boolean)
+    private type SeatRow =
+        (MatchId, Long, Long, Option[Int], Option[Int], Option[Instant], Option[Instant], Boolean, Option[Int], String)
     private val seatRow =
-        matchId *: int8 *: int8 *: int4.opt *: int4.opt *: instant.opt *: instant.opt *: bool
+        matchId *: int8 *: int8 *: int4.opt *: int4.opt *: instant.opt *: instant.opt *: bool *: int4.opt *: text
 
+    // The seat's ranking of the roles while they are bid for, as one text column read with the seat, so that a list of
+    // seats is still one query: `role:bid` in rank order, comma-separated, the bid empty for none. Each lookup is a
+    // range of participant_role_preference's key.
     private val seatColumns =
-        "p.match_id, p.participant_id, p.entrant_id, p.game_role_id, p.choose_order, p.choose_started_at, p.chosen_at, p.is_forfeit"
+        """p.match_id, p.participant_id, p.entrant_id, p.game_role_id, p.choose_order, p.choose_started_at, p.chosen_at,
+           p.is_forfeit, p.bid,
+           COALESCE((SELECT string_agg(r.game_role_id || ':' || COALESCE(r.bid::text, ''), ',' ORDER BY r.rank)
+                     FROM participant_role_preference r
+                     WHERE r.game_id = p.game_id AND r.participant_id = p.participant_id), '')"""
 
     private def seatOf(r: SeatRow): TournamentSeat = {
-        val (_, participant, entrant, role, order, started, chosen, forfeit) = r
+        val (_, participant, entrant, role, order, started, chosen, forfeit, bid, preferences) = r
         TournamentSeat(
           participantId = ParticipantId(participant),
           entrantId = EntrantId(entrant),
@@ -55,7 +63,9 @@ class TournamentMatchRepo(session: Session[IO]) {
           chooseOrder = order,
           chooseStartedAt = started,
           chosenAt = chosen,
-          isForfeit = forfeit
+          isForfeit = forfeit,
+          bid = bid,
+          preferences = TournamentMatchRepo.preferencesOf(preferences)
         )
     }
 
@@ -147,13 +157,15 @@ class TournamentMatchRepo(session: Session[IO]) {
             )
 
     private val updateSeatCommand: Command[
-      (Option[Int], Option[Int], Option[Instant], Option[Instant], Boolean, GameId, ParticipantId)
+      (Option[Int], Option[Int], Option[Instant], Option[Instant], Boolean, Option[Int], GameId, ParticipantId)
     ] =
         sql"""UPDATE participant SET game_role_id = ${int4.opt}, choose_order = ${int4.opt},
-                 choose_started_at = ${instant.opt}, chosen_at = ${instant.opt}, is_forfeit = $bool
+                 choose_started_at = ${instant.opt}, chosen_at = ${instant.opt}, is_forfeit = $bool, bid = ${int4.opt}
           WHERE game_id = $gameId AND participant_id = ${SkunkIdCodecs.participantId}""".command
 
-    /** Rewrites what a seat has chosen, and when, and whether it forfeits. */
+    /** Rewrites what a seat has chosen, and when, what it holds its role at, and whether it forfeits. Its preferences
+      * are written by [[replacePreferences]], not this.
+      */
     def updateSeat(game: GameId, seat: TournamentSeat): IO[Unit] =
         session
             .execute(updateSeatCommand)(
@@ -163,11 +175,49 @@ class TournamentMatchRepo(session: Session[IO]) {
                 seat.chooseStartedAt,
                 seat.chosenAt,
                 seat.isForfeit,
+                seat.bid,
                 game,
                 seat.participantId
               )
             )
             .void
+
+    private val deleteSeatPreferences: Command[(GameId, ParticipantId)] =
+        sql"""DELETE FROM participant_role_preference
+          WHERE game_id = $gameId AND participant_id = ${SkunkIdCodecs.participantId}""".command
+
+    // The bids may be missing, so they are an array literal: see `TournamentStateRepo.nullable`.
+    private val insertSeatPreferences: Command[(GameId, ParticipantId, Arr[Int], Arr[Int], String)] =
+        sql"""INSERT INTO participant_role_preference (game_id, participant_id, game_role_id, rank, bid)
+          SELECT $gameId, ${SkunkIdCodecs.participantId}, u.game_role_id, u.rank, u.bid
+          FROM unnest(${_int4}, ${_int4}, $text::int4[]) AS u (game_role_id, rank, bid)""".command
+
+    /** Replaces a seat's ranking of the roles whole, ranked 1 upward in the order given: empty for no preference. */
+    def replacePreferences(game: GameId, seat: ParticipantId, preferences: List[RolePreference]): IO[Unit] =
+        session.execute(deleteSeatPreferences)((game, seat)) *>
+            IO.whenA(preferences.nonEmpty)(
+              session
+                  .execute(insertSeatPreferences)(
+                    (
+                      game,
+                      seat,
+                      Arr.fromFoldable(preferences.map(_.gameRoleId.value)),
+                      Arr.fromFoldable(preferences.indices.map(_ + 1).toList),
+                      TournamentMatchRepo.intArrayLiteral(preferences.map(_.bid))
+                    )
+                  )
+                  .void
+            )
+
+    private val deleteMatchPreferences: Command[(GameId, MatchId)] =
+        sql"""DELETE FROM participant_role_preference r USING participant p
+          WHERE p.game_id = $gameId AND p.match_id = $matchId
+            AND r.game_id = p.game_id AND r.participant_id = p.participant_id""".command
+
+    /** Deletes every seat's ranking of a match's roles: what resolving them does, since they are sealed and not kept.
+      */
+    def deletePreferences(game: GameId, id: MatchId): IO[Unit] =
+        session.execute(deleteMatchPreferences)((game, id)).void
 
     private val updateStatus: Command[(TournamentMatchStatus, GameId, MatchId)] =
         sql"UPDATE match SET status = $status WHERE game_id = $gameId AND match_id = $matchId".command
@@ -278,7 +328,8 @@ class TournamentMatchRepo(session: Session[IO]) {
         session.option(selectTournamentOf)((game, id))
 
     // Seats whose turn it is to choose, for a player: the earliest unchosen seat of each choosing match, whose
-    // participant row names who plays it now. Led by the player's seats rather than the matches: `s`'s conditions are
+    // participant row names who plays it now. A seat that has stated its preferences for roles bid for has a
+    // `chosen_at` but no role, and is waiting on the others, not on its player. Led by the player's seats rather than the matches: `s`'s conditions are
     // the predicate of the partial index participant_player_choosing, so only their unchosen seats are read, not every
     // seat they have had.
     private val selectChoosingFor: Query[(PlayerId, GameScope), MatchRow] =
@@ -287,6 +338,7 @@ class TournamentMatchRepo(session: Session[IO]) {
           FROM participant s
           JOIN match m ON m.game_id = s.game_id AND m.match_id = s.match_id
           WHERE s.player_id = ${SkunkIdCodecs.playerId} AND s.game_role_id IS NULL AND NOT s.is_forfeit AND m.status = 'C'
+            AND s.chosen_at IS NULL
             AND s.choose_order = (SELECT min(o.choose_order) FROM participant o
                                    WHERE o.game_id = s.game_id AND o.match_id = s.match_id
                                      AND o.game_role_id IS NULL AND NOT o.is_forfeit)
@@ -313,4 +365,22 @@ class TournamentMatchRepo(session: Session[IO]) {
                     )
                     .map(assemble(matches, _))
         }
+}
+
+object TournamentMatchRepo {
+
+    /** A seat's preferences from the text [[TournamentMatchRepo]] reads them as: `role:bid` in rank order, comma-
+      * separated, the bid empty for none.
+      */
+    private[persistence] def preferencesOf(text: String): List[RolePreference] =
+        if (text.isEmpty) Nil
+        else
+            text.split(',').toList.map { entry =>
+                val (role, bid) = entry.span(_ != ':')
+                RolePreference(gameRoleId = GameRoleId(role.toInt), bid = bid.drop(1).toIntOption)
+            }
+
+    /** An `int4[]` literal that may hold NULLs, which skunk's array codec cannot write. */
+    private[persistence] def intArrayLiteral(values: List[Option[Int]]): String =
+        values.map(_.fold("NULL")(_.toString)).mkString("{", ",", "}")
 }

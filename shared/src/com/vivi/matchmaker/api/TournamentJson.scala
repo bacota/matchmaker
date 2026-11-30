@@ -28,6 +28,8 @@ object TournamentJson {
     given ReadWriter[InvitedCharacter] = macroRW
     given ReadWriter[TournamentSummary] = macroRW
     given ReadWriter[TournamentSeatView] = macroRW
+    given ReadWriter[RolePreference] = macroRW
+    given ReadWriter[SeatPreferences] = macroRW
     given ReadWriter[CreateFailure] = macroRW
     given ReadWriter[TournamentMatchView] = macroRW
     given ReadWriter[TournamentDetail] = macroRW
@@ -45,6 +47,12 @@ object TournamentJson {
     /** A seat's choice of role. */
     case class ChooseRoleRequest(gameRoleId: GameRoleId)
     given ReadWriter[ChooseRoleRequest] = macroRW
+
+    /** A seat's ranking of its match's roles, best first, with the bid made on each it bids on, in a game whose roles
+      * are bid for. Empty is no preference. It replaces whatever the seat sent before.
+      */
+    case class PreferencesRequest(preferences: List[RolePreference])
+    given ReadWriter[PreferencesRequest] = macroRW
 
     /** The owner's ranks for a match decided by hand, one per seat. */
     case class DecideRequest(ranks: List[EntrantRank])

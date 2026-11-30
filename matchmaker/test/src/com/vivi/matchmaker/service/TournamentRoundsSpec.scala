@@ -716,6 +716,45 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         assertEquals(created, 0)
     }
 
+    test("stopping a tournament whose seats hold rankings of the roles deletes it, rankings and all") {
+        val (gone, left) = run(for {
+            f <- started(n = 2)
+            _ <- f.w.services.rounds.startRound(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            m <- round(f).map(_.head)
+            seat = m.seats.head
+            _ <- TestSession.resource.use(
+              new TournamentMatchRepo(_).replacePreferences(
+                game = f.game.gameId,
+                seat = seat.participantId,
+                preferences = f.game.roles.toList.map(r => RolePreference(gameRoleId = r.gameRoleId, bid = Some(3)))
+              )
+            )
+            held <- TestSession.resource.use(new TournamentMatchRepo(_).read(f.game.gameId, m.matchId))
+            _ = assertEquals(
+              held.flatMap(_.seats.find(_.participantId == seat.participantId)).map(_.preferences.map(_.gameRoleId)),
+              Some(f.game.roles.toList.map(_.gameRoleId))
+            )
+            _ <- f.w.services.rounds.stop(
+              gameId = f.game.gameId,
+              tournamentId = f.t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            gone <- TestSession.resource.use(new TournamentRepo(_).read(f.game.gameId, f.t.tournamentId))
+            left <- TestSession.resource.use(
+              _.unique(
+                sql"SELECT count(*) FROM participant_role_preference WHERE game_id = ${skunk.codec.all.int4} AND participant_id = ${skunk.codec.all.int8}"
+                    .query(skunk.codec.all.int8)
+              )((f.game.gameId.value, seat.participantId.value))
+            )
+        } yield (gone, left))
+        assertEquals(gone, None)
+        assertEquals(left, 0L)
+    }
+
     test("a seat whose time to choose has run out forfeits at Check round, and the match is decided without it") {
         val d = run(for {
             f <- started(n = 2)

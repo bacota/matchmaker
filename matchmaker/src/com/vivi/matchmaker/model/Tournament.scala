@@ -171,9 +171,18 @@ object TournamentMatchStatus {
             .getOrElse(throw new IllegalArgumentException(s"unknown tournament match status '$code'"))
 }
 
+/** One role in a seat's ranking of its match's roles, in a game whose roles are bid for, and the bid made on it: `None`
+  * for none, a preference that costs nothing.
+  */
+case class RolePreference(gameRoleId: GameRoleId, bid: Option[Int] = None)
+
 /** A seat of a tournament match, which is a `participant` row from the moment its pool is formed: its entrant, the role
   * it plays (`None` while still to be chosen), its turn to choose, what choosing cost it, and whether it forfeits
   * before play.
+  *
+  * In a game whose roles are bid for, `bid` is the price it holds its role at, set as its role is, and `preferences`
+  * its ranking while the roles are still being bid for, best first: sealed, and gone once they are settled. A bidding
+  * seat's `chosenAt` is when it last stated them.
   */
 case class TournamentSeat(
     participantId: ParticipantId,
@@ -182,7 +191,9 @@ case class TournamentSeat(
     chooseOrder: Option[Int],
     chooseStartedAt: Option[Instant] = None,
     chosenAt: Option[Instant] = None,
-    isForfeit: Boolean = false
+    isForfeit: Boolean = false,
+    bid: Option[Int] = None,
+    preferences: List[RolePreference] = Nil
 )
 
 /** A match of a tournament's round: a `match` row of one of its atomic pools, from the round it is played in until it
@@ -252,13 +263,24 @@ case class TournamentSummary(
 
 /** A seat of a match being played in a tournament's round, as its page shows it: the entrant, the role (once chosen),
   * whether it is this seat's turn to choose, and by when.
+  *
+  * In a game whose roles are bid for, `bid` is the price the seat holds its role at, given only once it holds one, and
+  * `hasStatedPreferences` is a seat that has answered and is waiting on the others. Its preferences are sealed, and
+  * never part of a view.
   */
 case class TournamentSeatView(
     entrantId: EntrantId,
     role: Option[GameRoleId],
     isChoosing: Boolean,
-    chooseBy: Option[Instant]
+    chooseBy: Option[Instant],
+    bid: Option[Int] = None,
+    hasStatedPreferences: Boolean = false
 )
+
+/** The caller's own current answer for one of their seats, in a match whose roles are still being bid for: so that the
+  * page can show them what they sent, and they can change it.
+  */
+case class SeatPreferences(matchId: MatchId, preferences: List[RolePreference])
 
 /** A match of the round being played: its pool, the match itself, where it is, and its seats. `createFailure` is why
   * its engine has not made its game, given only to the tournament's owner and admins.
@@ -288,7 +310,11 @@ case class TournamentDetail(
     round: List[TournamentMatchView] = Nil,
     invitedCharacters: List[InvitedCharacter] = Nil,
     /** Whether any of its matches has begun: until one has, stopping it deletes it. */
-    hasBegunMatch: Boolean = false
+    hasBegunMatch: Boolean = false,
+    /** The caller's own current preferences, for each of their seats in a match still choosing that has answered. None
+      * in a detail built for anyone else.
+      */
+    myPreferences: List[SeatPreferences] = Nil
 )
 
 /** A character invited to a tournament of a character game, with whoever owns it now: the invitation is the
@@ -317,14 +343,17 @@ case class TournamentStanding(
 /** A player by name, for a list that shows people. */
 case class PlayerName(playerId: PlayerId, nickname: String)
 
-/** A seat whose turn it is to choose a role, for the player who is to: where, and by when. */
+/** A seat whose turn it is to choose a role, for the player who is to: where, and by when. `hasRoleBids` is a match
+  * whose seats rank and bid for their roles instead.
+  */
 case class TournamentChoice(
     gameId: GameId,
     tournamentId: TournamentId,
     tournamentName: String,
     gameName: String,
     matchId: MatchId,
-    chooseBy: Option[Instant]
+    chooseBy: Option[Instant],
+    hasRoleBids: Boolean = false
 )
 
 /** A rank the owner gives one seat of a match they decide by hand. */

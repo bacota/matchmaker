@@ -1096,4 +1096,58 @@ class GameServiceSpec extends PropertySuite {
 
         assert(result.unsafeRunSync())
     }
+
+    test("createOrUpdate stores a game's role bids, trims the caption, reads them back and clears them") {
+        val bids = RoleBids(wins = BidWins.Low, displayName = "  Moves to win ", minBid = 1, maxBid = Some(1000))
+        val result = for {
+            admin <- makeAdmin()
+            created <- gameService.createOrUpdate(
+              externalUserId = admin.externalId,
+              game = Generators.genGame().sample.get.copy(roleBids = Some(bids))
+            )
+            listed <- gameService.list(admin.externalId, GameScope.All).map(_.find(_.gameId == created.gameId))
+            cleared <- gameService.createOrUpdate(
+              externalUserId = admin.externalId,
+              game = created.copy(roleBids = None)
+            )
+            high = RoleBids(wins = BidWins.High, displayName = "Bid", minBid = 0)
+            changed <- gameService.createOrUpdate(
+              externalUserId = admin.externalId,
+              game = cleared.copy(roleBids = Some(high))
+            )
+        } yield (created, listed, cleared, changed)
+        val (created, listed, cleared, changed) = result.unsafeRunSync()
+        val stored = bids.copy(displayName = "Moves to win")
+        assertEquals(created.roleBids, Some(stored))
+        assertEquals(listed.flatMap(_.roleBids), Some(stored))
+        assertEquals(cleared.roleBids, None)
+        assertEquals(changed.roleBids, Some(RoleBids(wins = BidWins.High, displayName = "Bid", minBid = 0)))
+    }
+
+    test(
+      "createOrUpdate refuses role bids without roles, without a caption, or with a range that cannot be".tag(Quiet)
+    ) {
+        val withRoles = Generators.genGame().sample.get
+        val low = RoleBids(wins = BidWins.Low, displayName = "Moves to win", minBid = 1, maxBid = Some(100))
+        val bad = List(
+          Generators
+              .genRolelessGame(least = 2, most = None)
+              .copy(roleBids = Some(low)) -> ErrorText.game.bidsWithoutRoles,
+          withRoles.copy(roleBids = Some(low.copy(displayName = "  "))) -> ErrorText.game.bidUnnamed,
+          withRoles.copy(roleBids = Some(low.copy(minBid = 0))) -> ErrorText.game.lowBidBelowOne,
+          withRoles.copy(roleBids = Some(low.copy(wins = BidWins.High, minBid = -1))) -> ErrorText.game.bidBelowZero,
+          withRoles.copy(roleBids = Some(low.copy(minBid = 5, maxBid = Some(4)))) -> ErrorText.game.maxBidBelowMin
+        )
+        val result = for {
+            admin <- makeAdmin()
+            attempts <- bad.traverse((game, _) => gameService.createOrUpdate(admin.externalId, game).attempt)
+        } yield attempts
+        result.unsafeRunSync().zip(bad).zipWithIndex.foreach { case ((attempt, (game, message)), i) =>
+            val expected = message(game.name)
+            assert(
+              attempt.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage == expected),
+              s"case $i: $attempt"
+            )
+        }
+    }
 }

@@ -41,6 +41,10 @@ object Json {
     given ReadWriter[RoleType] = readwriter[String].bimap(_.code, RoleType.fromCode)
     given ReadWriter[MoveType] = readwriter[String].bimap(_.code, MoveType.fromCode)
 
+    /** And 'high' / 'low', as `game.bid_wins` holds it. */
+    given ReadWriter[BidWins] = readwriter[String].bimap(_.code, BidWins.fromCode)
+    given ReadWriter[RoleBids] = macroRW
+
     /** Likewise: 'PER_TURN' or 'TOTAL'. */
     given ReadWriter[TimeLimitKind] = readwriter[String].bimap(_.code, TimeLimitKind.fromCode)
 
@@ -157,7 +161,9 @@ object Json {
         moveType: MoveType = MoveType.Sequential,
         maxTurns: Option[Int] = None,
         // Whether the engine is handed a player's refresh token. Defaulted to the safe answer.
-        isTrusted: Boolean = false
+        isTrusted: Boolean = false,
+        // How players bid for the roles, absent for a game whose roles are not bid for.
+        roleBids: Option[RoleBids] = None
     )
 
     private given ReadWriter[GameDto] = macroRW
@@ -182,7 +188,8 @@ object Json {
             maxPlayers = game.maxPlayers,
             moveType = game.moveType,
             maxTurns = game.maxTurns,
-            isTrusted = game.isTrusted
+            isTrusted = game.isTrusted,
+            roleBids = game.roleBids
           ),
       dto =>
           Game(
@@ -203,7 +210,8 @@ object Json {
             maxPlayers = dto.maxPlayers,
             moveType = dto.moveType,
             maxTurns = dto.maxTurns,
-            isTrusted = dto.isTrusted
+            isTrusted = dto.isTrusted,
+            roleBids = dto.roleBids
           )
     )
 

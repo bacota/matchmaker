@@ -247,6 +247,7 @@ class GameService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
         game.copy(
           // A blank url is no url: the form sends what was typed, and an empty field means there is none.
           characterUrl = game.characterUrl.map(_.trim).filter(_.nonEmpty),
+          roleBids = game.roleBids.map(bids => bids.copy(displayName = bids.displayName.trim)),
           externalId = game.externalId.trim,
           name = game.name.trim,
           displayName = Option(game.displayName.trim).filter(_.nonEmpty).getOrElse(game.name.trim),
@@ -338,6 +339,7 @@ class GameService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
             _ <- IO.raiseWhen(game.parameters.map(_.displayName).distinct.sizeIs != game.parameters.size)(
               ValidationError(ErrorText.game.sameParameterDisplayName(game.name))
             )
+            _ <- validateRoleBids(game)
             _ <- game.parameters.toList.traverse_ { parameter =>
                 val values = parameter.values.map(_.value)
                 for {
@@ -360,6 +362,27 @@ class GameService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
                 } yield ()
             }
         } yield ()
+
+    /** A game's role bids: only for a game whose matches seat roles, with a caption, and a range that starts at 1 when
+      * the lowest bid wins -- 0 is the cost of a role won without paying, and would beat every real bid -- and at 0
+      * otherwise. The table's `game_bid_terms_check` holds all but the first; a CHECK cannot see `game_role`.
+      */
+    private def validateRoleBids(game: Game): IO[Unit] =
+        game.roleBids.traverse_ { bids =>
+            for {
+                _ <- IO.raiseWhen(game.isSeatedWithoutRoles)(
+                  ValidationError(ErrorText.game.bidsWithoutRoles(game.name))
+                )
+                _ <- IO.raiseWhen(bids.displayName.isEmpty)(ValidationError(ErrorText.game.bidUnnamed(game.name)))
+                _ <- IO.raiseWhen(bids.wins == BidWins.Low && bids.minBid < 1)(
+                  ValidationError(ErrorText.game.lowBidBelowOne(game.name))
+                )
+                _ <- IO.raiseWhen(bids.minBid < 0)(ValidationError(ErrorText.game.bidBelowZero(game.name)))
+                _ <- IO.raiseWhen(bids.maxBid.exists(_ < bids.minBid))(
+                  ValidationError(ErrorText.game.maxBidBelowMin(game.name))
+                )
+            } yield ()
+        }
 
     private def authorize(playerRepo: PlayerRepo, externalUserId: String): IO[Player] =
         playerRepo.readByExternalId(externalUserId).flatMap {

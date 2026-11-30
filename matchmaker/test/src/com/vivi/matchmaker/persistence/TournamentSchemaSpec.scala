@@ -1,6 +1,7 @@
 package com.vivi.matchmaker.persistence
 
 import cats.effect.IO
+import cats.syntax.traverse._
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import scala.concurrent.duration._
@@ -249,6 +250,86 @@ class TournamentSchemaSpec extends FunSuite with QuietTests {
         }
         assert(withoutEntrant, "a seat with no entrant was accepted")
         assert(!withoutRole, "a seat waiting for its role was refused")
+    }
+
+    test("a game's bid terms are set together, with a caption, and start at 1 where the lowest bid wins") {
+        val outcomes = inRolledBack { (session, xa) =>
+            tournament(session).flatMap { ids =>
+                val set =
+                    (terms: String) => s"""UPDATE game SET (bid_wins, bid_display_name, min_bid, max_bid) = ($terms)
+                        WHERE game_id = ${ids.game}"""
+                List(
+                  "'high', 'Bid', 0, NULL",
+                  "'low', 'Moves to win', 1, 1000",
+                  "NULL, NULL, NULL, NULL",
+                  "'high', NULL, 0, NULL",
+                  "'high', '  ', 0, NULL",
+                  "NULL, 'Bid', NULL, NULL",
+                  "'low', 'Moves', 0, NULL",
+                  "'high', 'Bid', -1, NULL",
+                  "'high', 'Bid', 5, 4",
+                  "'middle', 'Bid', 0, NULL"
+                ).traverse(terms => refused(session = session, xa = xa, statement = set(terms)))
+            }
+        }
+        assertEquals(outcomes, List(false, false, false, true, true, true, true, true, true, true))
+    }
+
+    test("a seat's ranking of the roles holds one rank per role and one role per rank, from 1, with no bid below 0") {
+        val outcomes = inRolledBack { (session, xa) =>
+            for {
+                ids <- tournament(session)
+                matchId = Generators.newMatchId().value.toString
+                _ <- exec(session, tournamentMatch(ids = ids, id = matchId, status = "C"))
+                entrant <- long(
+                  session,
+                  s"SELECT entrant_id FROM entrant WHERE game_id = ${ids.game} AND tournament_id = ${ids.tournament}"
+                )
+                subtype =
+                    if (ids.gameType == "C")
+                        s"""INSERT INTO character_participant (game_id, participant_id, character_id, tournament_id,
+                                                               entrant_id)
+                            SELECT game_id, participant_id, ${ids.character}, tournament_id, entrant_id FROM seat"""
+                    else
+                        """INSERT INTO player_participant (game_id, participant_id, tournament_id, entrant_id)
+                            SELECT game_id, participant_id, tournament_id, entrant_id FROM seat"""
+                _ <- exec(
+                  session,
+                  s"""WITH seat AS (
+                        INSERT INTO participant (game_id, game_type, match_id, player_id, tournament_id, entrant_id,
+                                                 is_notified_of_match_started, is_notified_of_turn_taken,
+                                                 is_notified_of_your_turn, is_notified_of_match_ended)
+                        VALUES (${ids.game}, '${ids.gameType}', '$matchId', ${ids.player}, ${ids.tournament}, $entrant,
+                                true, true, true, true)
+                        RETURNING game_id, participant_id, tournament_id, entrant_id)
+                      $subtype"""
+                )
+                _ <- exec(session, "SET CONSTRAINTS ALL IMMEDIATE")
+                seat <- long(
+                  session,
+                  s"SELECT participant_id FROM participant WHERE game_id = ${ids.game} AND match_id = $matchId"
+                )
+                other <- long(
+                  session,
+                  s"SELECT game_role_id::int8 FROM game_role WHERE game_id = ${ids.game} AND game_role_id <> ${ids.role} LIMIT 1"
+                )
+                rank = (role: Long, rank: Int, bid: String) =>
+                    s"""INSERT INTO participant_role_preference (game_id, participant_id, game_role_id, rank, bid)
+                        VALUES (${ids.game}, $seat, $role, $rank, $bid)"""
+                first <- refused(session = session, xa = xa, statement = rank(ids.role.toLong, 1, "5"))
+                _ <- exec(session, rank(ids.role.toLong, 1, "5"))
+                outcomes <- List(
+                  rank(other, 2, "NULL"),
+                  rank(other, 1, "NULL"),
+                  rank(ids.role.toLong, 2, "NULL"),
+                  rank(other, 0, "NULL"),
+                  rank(other, 2, "-1"),
+                  s"UPDATE participant SET bid = 0 WHERE game_id = ${ids.game} AND participant_id = $seat",
+                  s"UPDATE participant SET bid = -1 WHERE game_id = ${ids.game} AND participant_id = $seat"
+                ).traverse(statement => refused(session = session, xa = xa, statement = statement))
+            } yield first :: outcomes
+        }
+        assertEquals(outcomes, List(false, false, true, true, true, true, false, true))
     }
 
     test("an entry may not lack the subtype its game's type says, nor have the other kind's") {

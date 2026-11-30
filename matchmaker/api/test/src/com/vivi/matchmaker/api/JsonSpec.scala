@@ -85,6 +85,60 @@ class JsonSpec extends FunSuite {
         assert(!ujson.read(write(game)).obj.contains("minPlayers"))
     }
 
+    test("a game carries its role bids, and a game without them writes none and reads back without") {
+        val game = Game(
+          gameId = GameId(1),
+          gameType = GameType.Plain,
+          name = "n",
+          displayName = "n",
+          description = "d",
+          url = "u",
+          isActive = true,
+          roles = Seq.empty,
+          parameters = Seq.empty,
+          externalId = "stratego"
+        )
+        val bids = RoleBids(wins = BidWins.Low, displayName = "Moves to win", minBid = 1, maxBid = Some(1000))
+        val decoded = read[Game](write(game.copy(roleBids = Some(bids))))
+        assertEquals(decoded.roleBids, Some(bids))
+        assertEquals(ujson.read(write(game.copy(roleBids = Some(bids))))("roleBids")("wins").str, "low")
+        val high = RoleBids(wins = BidWins.High, displayName = "Bid", minBid = 0)
+        assertEquals(read[Game](write(game.copy(roleBids = Some(high)))).roleBids, Some(high))
+        assert(!ujson.read(write(game)).obj.contains("roleBids"))
+        assertEquals(read[Game](write(game)).roleBids, None)
+    }
+
+    test("a seat's view carries its price once it holds its role, and whether it has stated its preferences") {
+        val held = TournamentSeatView(
+          entrantId = EntrantId(1),
+          role = Some(GameRoleId(2)),
+          isChoosing = false,
+          chooseBy = None,
+          bid = Some(39)
+        )
+        assertEquals(read[TournamentSeatView](write(held)), held)
+        val waiting = held.copy(role = None, bid = None, hasStatedPreferences = true)
+        assertEquals(read[TournamentSeatView](write(waiting)), waiting)
+        assert(!ujson.read(write(waiting)).obj.contains("preferences"))
+    }
+
+    test("a preferences request carries rankings with bids, rankings without, and none") {
+        val withBids = TournamentJson.PreferencesRequest(
+          List(RolePreference(gameRoleId = GameRoleId(1), bid = Some(5)), RolePreference(gameRoleId = GameRoleId(2)))
+        )
+        assertEquals(read[TournamentJson.PreferencesRequest](write(withBids)), withBids)
+        assertEquals(
+          read[TournamentJson.PreferencesRequest]("""{"preferences":[{"gameRoleId":1,"bid":5},{"gameRoleId":2}]}"""),
+          withBids
+        )
+        val rankedOnly = TournamentJson.PreferencesRequest(List(RolePreference(gameRoleId = GameRoleId(2))))
+        assertEquals(read[TournamentJson.PreferencesRequest](write(rankedOnly)), rankedOnly)
+        assertEquals(
+          read[TournamentJson.PreferencesRequest]("""{"preferences":[]}"""),
+          TournamentJson.PreferencesRequest(Nil)
+        )
+    }
+
     // The key rides in the save request beside the game's fields and is read apart from them, and a
     // game written out never has one to write: there is no field for it.
     test("a game save carries its API key beside the game, and a game never writes one") {
@@ -385,7 +439,13 @@ class JsonSpec extends FunSuite {
             design = com.vivi.matchmaker.model.tournament.TournamentDesign(Nil),
             entries = Nil,
             invited = List(PlayerName(playerId = PlayerId(4), nickname = "bob")),
-            state = None
+            state = None,
+            myPreferences = List(
+              SeatPreferences(
+                matchId = MatchId(9),
+                preferences = List(RolePreference(gameRoleId = GameRoleId(1), bid = Some(30)))
+              )
+            )
           ),
           tournamentModels = Seq.empty,
           admins =

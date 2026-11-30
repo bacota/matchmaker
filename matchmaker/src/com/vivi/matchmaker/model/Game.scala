@@ -59,6 +59,58 @@ object MoveType {
         values.find(_.code == code).getOrElse(throw new IllegalArgumentException(s"unknown game.move_type '$code'"))
 }
 
+/** Which bid wins a contested role, in a game whose players bid for their roles: the highest, or the lowest — the
+  * fewest moves a player will agree to win within, say. Stored as the `code` in `game.bid_wins`.
+  */
+enum BidWins(val code: String, val label: String) {
+    case High extends BidWins("high", "Highest bid")
+    case Low extends BidWins("low", "Lowest bid")
+}
+
+object BidWins {
+    def fromCode(code: String): BidWins =
+        values.find(_.code == code).getOrElse(throw new IllegalArgumentException(s"unknown game.bid_wins '$code'"))
+}
+
+/** How a game's players bid for its roles as a match begins (design/role-bids-plan.md): which bid wins, what players
+  * are shown a bid as (`displayName`, "Moves to win"), and the range a bid may take, `maxBid` `None` for no most.
+  *
+  * A bid is the most a player will pay for a role, or in a low-bid game the least they will accept. "No bid" is the
+  * worst bid when claims are compared, but a role won without one costs nothing: 0, which is why a low-bid game's bids
+  * start at 1.
+  */
+case class RoleBids(wins: BidWins, displayName: String, minBid: Int, maxBid: Option[Int] = None) {
+
+    /** Whether a player may bid `bid`. */
+    def isAllowed(bid: Int): Boolean = bid >= minBid && maxBid.forall(bid <= _)
+
+    /** Orders two claims, positive when `a` is the better: any bid beats none, two bids by [[wins]], and two `None`s
+      * are equal.
+      */
+    def compare(a: Option[Int], b: Option[Int]): Int = (a, b) match {
+        case (None, None)       => 0
+        case (Some(_), None)    => 1
+        case (None, Some(_))    => -1
+        case (Some(x), Some(y)) => if (wins == BidWins.High) Integer.compare(x, y) else Integer.compare(y, x)
+    }
+
+    /** What the winner of a role pays: 0 with no rivals or no bid of its own; otherwise one point better than the best
+      * rival's bid, never beyond its own; and the weakest bid allowed when no rival bid at all -- `minBid` when high
+      * wins, and `maxBid`, or 0 without one, when low wins.
+      */
+    def price(winner: Option[Int], rivals: List[Option[Int]]): Int = winner match {
+        case None                      => 0
+        case Some(_) if rivals.isEmpty => 0
+        case Some(own) =>
+            rivals.flatten match {
+                case Nil =>
+                    if (wins == BidWins.High) minBid else maxBid.getOrElse(0)
+                case bids =>
+                    if (wins == BidWins.High) math.min(bids.max + 1, own) else math.max(bids.min - 1, own)
+            }
+    }
+}
+
 /** A seat in a match. `name` is what the engine is told the seat is — the role it is sent with each player at a start.
   * `displayName` is what a player is shown for it, wherever matchmaker itself names the seat. Often the two are the
   * same, but both are always there.
@@ -159,8 +211,14 @@ case class Game(
     /* Whether the game's engine is trusted with a player's refresh token, which matchmaker's UI hands
      * to the engine's pages beside the ID token only when this is set. Not set for a new game until an
      * admin says so: an engine that is not trusted gets only the short-lived ID token. */
-    isTrusted: Boolean = false
+    isTrusted: Boolean = false,
+    /* How the game's players bid for its roles as a match begins, `None` for a game whose roles are
+     * not bid for. Defaulted, so a `game.json` without it reads as before. */
+    roleBids: Option[RoleBids] = None
 ) {
+
+    /** Whether the game's players bid for their roles. */
+    def hasRoleBids: Boolean = roleBids.isDefined
 
     /** Whether the game is played without roles, by any number of players in its range: a tournament then says how many
       * each match seats, and every seat is the same. Such a game is always simultaneous, so no seat goes first. A rated

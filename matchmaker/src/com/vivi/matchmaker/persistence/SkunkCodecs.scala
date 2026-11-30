@@ -6,11 +6,13 @@ import skunk.implicits._
 import skunk.data.{Arr, Type}
 import java.time.{Instant, OffsetDateTime, ZoneOffset}
 import com.vivi.matchmaker.model.{
+    BidWins,
     GameScope,
     GameType,
     MatchStatus,
     MoveType,
     NotificationPreferences,
+    RoleBids,
     RoleType,
     SeatNotifications,
     TimeLimitKind,
@@ -69,6 +71,26 @@ object SkunkCodecs {
     val roleType: Codec[RoleType] = text.imap(RoleType.fromCode)(_.code)
     val moveType: Codec[MoveType] = text.imap(MoveType.fromCode)(_.code)
     val timeoutAction: Codec[TimeoutAction] = text.imap(TimeoutAction.fromCode)(_.code)
+
+    /** `game`'s four bid columns, `bid_wins, bid_display_name, min_bid, max_bid`, as one value: all NULL for a game
+      * whose roles are not bid for, which the table's `game_bid_terms_check` holds them to.
+      */
+    val roleBids: Codec[Option[RoleBids]] =
+        (text.opt *: text.opt *: int4.opt *: int4.opt).imap {
+            case (Some(wins), displayName, minBid, maxBid) =>
+                Some(
+                  RoleBids(
+                    wins = BidWins.fromCode(wins),
+                    displayName = displayName.getOrElse(""),
+                    minBid = minBid.getOrElse(0),
+                    maxBid = maxBid
+                  )
+                )
+            case _ => None
+        } {
+            case Some(b) => (Some(b.wins.code), Some(b.displayName), Some(b.minBid), b.maxBid)
+            case None    => (None, None, None, None)
+        }
 
     /** `time_limit_kind` on `match`: whether the limit is per turn or the player's budget for the whole match. Text
       * under a check constraint, as `timeoutAction` is.

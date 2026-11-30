@@ -614,6 +614,12 @@ class TournamentRepo(session: Session[IO]) {
     private def deleting(table: String): Command[(GameId, TournamentId)] =
         sql"DELETE FROM #$table WHERE game_id = $gameId AND tournament_id = $tournamentId".command
 
+    // A seat's ranking of the roles names the seat but not the tournament, so it is found through its seat.
+    private val deletePreferences: Command[(GameId, TournamentId)] =
+        sql"""DELETE FROM participant_role_preference r USING participant p
+          WHERE p.game_id = $gameId AND p.tournament_id = $tournamentId
+            AND r.game_id = p.game_id AND r.participant_id = p.participant_id""".command
+
     private val clearCurrentRound: Command[(GameId, TournamentId)] =
         sql"""UPDATE tournament SET current_round = NULL
           WHERE game_id = $gameId AND tournament_id = $tournamentId""".command
@@ -645,10 +651,11 @@ class TournamentRepo(session: Session[IO]) {
           "tournament"
         ).map(deleting)
 
-    /** Removes a tournament none of whose matches has begun ([[hasBegunMatch]]), with its matches and their seats,
-      * entries, invitations, stages and pools. Refused by the database, as a foreign key violation, if a match has a
-      * turn or a result.
+    /** Removes a tournament none of whose matches has begun ([[hasBegunMatch]]), with its matches and their seats and
+      * the seats' rankings of the roles, entries, invitations, stages and pools. Refused by the database, as a foreign
+      * key violation, if a match has a turn or a result.
       */
     def delete(game: GameId, id: TournamentId): IO[Unit] =
-        session.execute(clearCurrentRound)((game, id)) *> deletes.traverse_(session.execute(_)((game, id)))
+        session.execute(clearCurrentRound)((game, id)) *> session.execute(deletePreferences)((game, id)) *>
+            deletes.traverse_(session.execute(_)((game, id)))
 }
