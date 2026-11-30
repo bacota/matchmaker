@@ -23,6 +23,9 @@ enum NewCompetition {
   * lists are short and an action often changes more than the list it was taken from — entering a competition can create
   * a match, which changes three of them at once — so re-fetching is both simpler and less likely to show something that
   * is no longer true.
+  *
+  * A screen is asked for in one request on arrival (`loadScreen`), each of its sections then refreshing from its own
+  * route. Signing in costs three: `/me`, then the main page's lists (`/me/home`) and the running matches together.
   */
 object Store {
 
@@ -1036,7 +1039,8 @@ object Store {
             bannerOwner = owner
     }
 
-    /** Loads everything the signed-in user's home screen needs.
+    /** Loads everything the signed-in user's home screen needs, in three requests: `/me`, and once it has answered,
+      * `/me/home` and `/me/matches` together (`refreshMatches`).
       *
       * A 403 from `/me` is not an error: it is how the API says this Cognito identity has no player yet, which is the
       * case self-registration exists for.
@@ -1047,7 +1051,7 @@ object Store {
 
         ApiClient.me().onComplete {
             // Signed out while this was in flight. Every branch below writes `player`, and the one
-            // that succeeds goes on to fetch five more lists — all of it for a session that is over.
+            // that succeeds goes on to fetch the rest — all of it for a session that is over.
             case _ if !isStillSignedInAs(signIn) => ()
 
             case Success(p) =>
@@ -1055,7 +1059,6 @@ object Store {
                 player.set(PlayerState.Registered(p))
                 if (justSignedIn) syncEmail(p)
                 refreshMatches()
-                refreshGames()
 
             // The one failure that is not a failure: 403 is how the API says this Cognito identity has
             // no player yet, which is what self-registration exists for.
@@ -1149,14 +1152,49 @@ object Store {
         refreshMatches()
     }
 
+    /** Reloads every list of the caller's own: the main page's in one request (`loadHome`), with the completed window
+      * the screen shows from its most recent, and the running matches in another.
+      *
+      * Two because `/me/matches` asks the engines about matches that may have ended (`MatchService.active`), which can
+      * take seconds every other list would wait on; and when it finds one, `setActive` reads the main page again.
+      */
     def refreshMatches(): Unit = {
-        load(ApiClient.dueMatches(), Fetch.Due)(due.set)
+        loadHome(page = 0, asOf = None)
         load(ApiClient.activeMatches(), Fetch.Active)(setActive)
-        completedFor(page.now()).foreach(showCompleted(_))
-        load(ApiClient.myTournaments(), Fetch.MyTournaments)(myTournaments.set)
-        load(ApiClient.myEndedTournaments(endedFrame.now()), Fetch.MyEndedTournaments)(myEndedTournaments.set)
-        load(ApiClient.tournamentChoices(), Fetch.TournamentChoices)(tournamentChoices.set)
-        load(ApiClient.tournamentStandings(), Fetch.TournamentStandings)(tournamentStandings.set)
+    }
+
+    /** The main page's lists in one request, through `loadScreen`: the due matches, the caller's competitions open and
+      * ended, their role choices and standings, the active games, and the completed window `page` back from `asOf` of
+      * the list the screen shows, if it shows one of the caller's (`completedFor`): every game's on the main page, a
+      * game's on its screen.
+      *
+      * On a screen that shows none of those, the request still carries a window, the main page's, and nothing is
+      * committed from it. The ended competitions are asked for the frame chosen now; a change of frame asked meanwhile
+      * is that list's newer question, so this answer's part for it is dropped.
+      */
+    def loadHome(page: Int, asOf: Option[java.time.Instant]): Future[Unit] = {
+        val list = completedFor(Store.page.now())
+        val query =
+            CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = list.flatMap(_.gameId))
+        val frame = endedFrame.now()
+        val sections = Seq[Section[TournamentJson.HomeScreen]](
+          Section(fetch = Fetch.Due, commit = home => due.set(home.due))
+        ) ++ list.map(shown =>
+            Section[TournamentJson.HomeScreen](
+              fetch = Fetch.Completed(shown),
+              commit = home => showWindow(list = shown, answer = home.completed)
+            )
+        ) ++ Seq[Section[TournamentJson.HomeScreen]](
+          Section(fetch = Fetch.MyTournaments, commit = home => myTournaments.set(home.myTournaments)),
+          Section(fetch = Fetch.MyEndedTournaments, commit = home => myEndedTournaments.set(home.myEndedTournaments)),
+          Section(fetch = Fetch.TournamentChoices, commit = home => tournamentChoices.set(home.tournamentChoices)),
+          Section(
+            fetch = Fetch.TournamentStandings,
+            commit = home => tournamentStandings.set(home.tournamentStandings)
+          ),
+          Section(fetch = Fetch.Games, commit = home => games.set(home.games))
+        )
+        loadScreen(action = ApiClient.home(query = query, endedFrame = frame), sections = sections, completed = list)
     }
 
     def reloadTournamentStandings(): Future[Unit] =
@@ -1411,22 +1449,27 @@ object Store {
         val shown = (active.now() ++ due.now()).map(m => (m.gameId, m.matchId)).toSet
         active.set(found)
         if (!shown.subsetOf(running)) {
-            reloadDue()
-            reloadCompleted()
-            reloadMyTournaments()
-            reloadTournamentStandings()
+            val (page, asOf) = shownWindow()
+            loadHome(page = page, asOf = asOf)
         }
     }
 
     /** The finished matches and their results together: `showCompleted` brings a window's result tables with it. */
     def reloadCompleted(): Future[Unit] =
+        completedAsked.now().fold(Future.unit) { list =>
+            val (page, asOf) = shownWindow()
+            showCompleted(list = list, page = page, asOf = asOf)
+        }
+
+    /* The completed window on screen, to ask for again: the same page measured from the same moment, unless it is the
+     * most recent one -- asking that again is asking what has finished since, so it is measured from now. The most
+     * recent when the list asked for is not yet the one shown. */
+    private def shownWindow(): (Int, Option[java.time.Instant]) =
         completedView.now() match {
-            // The same window, measured from the same moment, unless it is the most recent one --
-            // asking that again is asking what has finished since, so it is measured from now.
             case Some(view) if completedAsked.now().contains(view.list) =>
                 val page = view.page.page
-                showCompleted(list = view.list, page = page, asOf = Option.when(page > 0)(view.page.asOf))
-            case _ => completedAsked.now().fold(Future.unit)(showCompleted(_))
+                (page, Option.when(page > 0)(view.page.asOf))
+            case _ => (0, None)
         }
 
     /** The completed list a screen shows, if it shows one of the caller's: the main page's, or a game's. Another

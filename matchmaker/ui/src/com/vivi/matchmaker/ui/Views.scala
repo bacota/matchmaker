@@ -349,7 +349,6 @@ object Views {
                   if (Store.isStillSignedInAs(signIn)) {
                       Store.player.set(Store.PlayerState.Registered(player))
                       Store.refreshMatches()
-                      Store.refreshGames()
                   }
               }
           }

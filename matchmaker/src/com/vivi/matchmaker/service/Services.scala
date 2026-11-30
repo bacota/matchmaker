@@ -30,7 +30,8 @@ case class Services[T](
     tournamentModels: TournamentModelService[T],
     rounds: TournamentRounds[T],
     handOffs: HandOffService,
-    gameScreen: GameScreenService[T]
+    gameScreen: GameScreenService[T],
+    homeScreen: HomeScreenService[T]
 )
 
 object Services {
@@ -158,11 +159,12 @@ object Services {
           started = (g, t) => endings.tournamentRoundDue(g, t)
         )
         val tournamentModels = new TournamentModelService[T](pool)
+        val games = new GameService[T](pool)
 
         Services(
           registration = new RegistrationService(pool),
           players = players,
-          games = new GameService[T](pool),
+          games = games,
           gameAdmins = gameAdmins,
           engineAccess = engineAccess,
           ratings = ratings,
@@ -186,6 +188,13 @@ object Services {
             gameAdmins = gameAdmins,
             engineAccess = engineAccess,
             ratings = ratings
+          ),
+          homeScreen = new HomeScreenService[T](
+            players = players,
+            matches = matches,
+            tournaments = tournaments,
+            rounds = rounds,
+            games = games
           )
         )
     }

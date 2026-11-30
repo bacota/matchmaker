@@ -183,6 +183,39 @@ object Router {
                     )
                 )
 
+            /* The main page's one request: every list it shows but `/me` and `/me/matches`, which stay
+             * apart (`HomeScreenService`). The query is `/me/matches/completed`'s, for the completed
+             * list, a `gameId` in it narrowing that list to one game; `endedFrame` is
+             * `/me/tournaments/ended`'s `frame`, a day if not given. The per-list routes stay, for each
+             * section's refresh, its paging, and the reloads after an action. */
+            case ("GET", "me" :: "home" :: Nil) =>
+                withCompletedQuery(request)(query =>
+                    withEndedFrame(request.query.get("endedFrame"))(endedFrame =>
+                        gameScope(services, request).flatMap(games =>
+                            ok(
+                              services.homeScreen
+                                  .home(
+                                    callerExternalId = caller,
+                                    scope = games,
+                                    query = query,
+                                    endedFrame = endedFrame
+                                  )
+                                  .map(home =>
+                                      TournamentJson.HomeScreen(
+                                        due = home.due,
+                                        completed = myCompletedPage(home.history),
+                                        myTournaments = home.myTournaments,
+                                        myEndedTournaments = home.myEndedTournaments,
+                                        tournamentChoices = home.tournamentChoices,
+                                        tournamentStandings = home.tournamentStandings,
+                                        games = home.games
+                                      )
+                                  )
+                            )
+                        )
+                    )
+                )
+
             /* Finding somebody, and then looking at them. Three routes and no body between them:
              * the prefix is a query parameter because this is a GET that reads, and the player's
              * page is two lists rather than one because the caller's own matches are two lists --
@@ -690,21 +723,11 @@ object Router {
 
             // The tournaments the caller owns that ended within the last `frame` (a day if not given).
             case ("GET", "me" :: "tournaments" :: "ended" :: Nil) =>
-                request.query.get("frame") match {
-                    case None =>
-                        gameScope(services, request).flatMap(games =>
-                            ok(services.tournaments.endedOwned(caller, CompletedFrame.Day, games))
-                        )
-                    case Some(raw) =>
-                        CompletedFrame
-                            .fromCode(raw)
-                            .fold(IO.pure(Errors.badRequest(ErrorText.request.invalid(raw = raw, what = "frame"))))(
-                              frame =>
-                                  gameScope(services, request).flatMap(games =>
-                                      ok(services.tournaments.endedOwned(caller, frame, games))
-                                  )
-                            )
-                }
+                withEndedFrame(request.query.get("frame"))(frame =>
+                    gameScope(services, request).flatMap(games =>
+                        ok(services.tournaments.endedOwned(caller, frame, games))
+                    )
+                )
 
             // Where the caller stands in every tournament they have entered.
             case ("GET", "me" :: "tournament-standings" :: Nil) =>
@@ -1093,6 +1116,17 @@ object Router {
     }
 
     private val MaxCompletedPage = 10000
+
+    /* How far back the ended competitions go: a day if not given, and a frame that is not one refused. The error names
+     * `frame`, which is what `/me/tournaments/ended` calls it and what `/me/home`'s `endedFrame` is. */
+    private def withEndedFrame(raw: Option[String])(f: CompletedFrame => IO[Response]): IO[Response] =
+        raw match {
+            case None => f(CompletedFrame.Day)
+            case Some(code) =>
+                CompletedFrame
+                    .fromCode(code)
+                    .fold(IO.pure(Errors.badRequest(ErrorText.request.invalid(raw = code, what = "frame"))))(f)
+        }
 
     /* The caller's completed window and its result rows on their way out: `/me/matches/completed`'s answer, and the
      * game screen's `completed`. */

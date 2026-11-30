@@ -329,6 +329,7 @@ locals {
     "GET /me/matches/due",
     # The caller's finished matches, a window at a time, with every seat's result of each one.
     "GET /me/matches/completed",
+    "GET /me/home",
 
     # Finding another player by a prefix of their nickname, and the two lists their page shows:
     # the matches they marked public, running and finished. The prefix is a query parameter, so it

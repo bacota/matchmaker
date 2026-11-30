@@ -48,6 +48,8 @@ game on the player page once sent about sixteen `GET /games/{id}/challenges` a s
 - Every `Store` fetch goes through `Coalescer`: one in flight per list, a trailing request for asks made meanwhile,
   starts spaced at least a second apart. A new fetch uses `load` or `reload` to get it, not a bare `ApiClient` call.
 - Prefer fetching on navigation (`Store.show`) to fetching on mount.
+- A screen is asked for in one request on arrival, through `Store.loadScreen`, each list it carries a `Section`. Its
+  sections' refreshes then ask their own routes, committed section by section.
 
 ## Captions sit beside their fields
 

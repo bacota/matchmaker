@@ -311,6 +311,28 @@ class GameScopeSpec extends FunSuite {
         assertEquals(hidden.barredGames, List(f.first.gameId))
     }
 
+    test("HomeScreenService.home") {
+        val f = fixture
+        def home(games: GameScope) =
+            services.homeScreen.home(
+              callerExternalId = f.player.externalId,
+              scope = games,
+              query = CompletedQuery(),
+              endedFrame = CompletedFrame.Day
+            )
+        check("home due")(home(_).map(_.due.map(_.gameId)))
+        check("home history")(home(_).map(_.history.page.matches.toList.map(_.gameId)))
+        check("home history results")(home(_).map(_.history.results.map(_.gameId)))
+        check("home myTournaments")(home(_).map(_.myTournaments.map(_.tournament.gameId)))
+        check("home myEndedTournaments")(home(_).map(_.myEndedTournaments.map(_.tournament.gameId)))
+        check("home tournamentChoices")(home(_).map(_.tournamentChoices.map(_.gameId)))
+        check("home tournamentStandings")(home(_).map(_.tournamentStandings.map(_.gameId)))
+        // The fixture's games are active or not at random, so only that nothing outside the scope is listed.
+        val (onlyFirst, none) = run((home(f.onlyFirst), home(f.noGames)).tupled)
+        assert(onlyFirst.games.forall(_.gameId == f.first.gameId))
+        assertEquals(none.games, Nil)
+    }
+
     test("NotificationService.mine") {
         check("notifications")(games =>
             services.notifications.mine(fixture.player.externalId, games).map(_.games.map(_.gameId).toList)

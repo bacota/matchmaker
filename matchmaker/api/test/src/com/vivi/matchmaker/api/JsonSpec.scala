@@ -271,4 +271,89 @@ class JsonSpec extends FunSuite {
         assert(!written.contains("standing"))
         assertEquals(read[TournamentJson.GameScreen](write(plain)), plain)
     }
+
+    test("a main page round-trips, and so does an empty one") {
+        val game = Game(
+          gameId = GameId(1),
+          gameType = GameType.Plain,
+          name = "name",
+          displayName = "name",
+          description = "description",
+          url = "url",
+          isActive = true,
+          roles = Seq.empty,
+          parameters = Seq.empty,
+          externalId = "secret"
+        )
+        val summary = MatchSummary(
+          gameId = GameId(1),
+          matchId = MatchId(1),
+          gameName = "game",
+          description = "description",
+          completedAt = None,
+          isCancelled = false,
+          isOwner = true,
+          start = Instant.ofEpochSecond(1000),
+          due = Some(Instant.ofEpochSecond(2000)),
+          isPending = true,
+          participantId = ParticipantId(5),
+          characterId = None
+        )
+        val empty = TournamentJson.HomeScreen(
+          due = Seq.empty,
+          completed = Json.MyCompletedPage(
+            page = CompletedPage(
+              matches = Seq.empty,
+              frame = CompletedFrame.Day,
+              page = 0,
+              asOf = Instant.parse("2030-01-08T00:00:00Z"),
+              from = Instant.parse("2030-01-07T00:00:00Z"),
+              until = Instant.parse("2030-01-08T00:00:00Z"),
+              hasOlder = false
+            ),
+            results = Seq.empty
+          ),
+          myTournaments = Seq.empty,
+          myEndedTournaments = Seq.empty,
+          tournamentChoices = Seq.empty,
+          tournamentStandings = Seq.empty,
+          games = Seq.empty
+        )
+        assertEquals(read[TournamentJson.HomeScreen](write(empty)), empty)
+
+        val full = empty.copy(
+          due = Seq(summary),
+          tournamentChoices = Seq(
+            TournamentChoice(
+              gameId = GameId(1),
+              tournamentId = TournamentId(2),
+              tournamentName = "cup",
+              gameName = "game",
+              matchId = MatchId(1),
+              chooseBy = Some(Instant.ofEpochSecond(4000))
+            )
+          ),
+          tournamentStandings = Seq(
+            TournamentStanding(
+              gameId = GameId(1),
+              tournamentId = TournamentId(2),
+              tournamentName = "cup",
+              gameName = "game",
+              status = TournamentStatus.Running,
+              entrantId = EntrantId(3),
+              characterName = None,
+              seed = Some(1),
+              stratum = None,
+              isEliminated = false,
+              entrants = 4,
+              finalRank = None
+            )
+          ),
+          games = Seq(game)
+        )
+        val decoded = read[TournamentJson.HomeScreen](write(full))
+        // A game is compared by what it says rather than whole: its engine identity is not sent.
+        assertEquals(decoded.copy(games = Seq.empty), full.copy(games = Seq.empty))
+        assertEquals(decoded.games.map(g => (g.gameId, g.name)), Seq(game.gameId -> game.name))
+    }
 }

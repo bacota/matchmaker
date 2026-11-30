@@ -109,6 +109,13 @@ object ApiClient {
           s"/games/${gameId.value}/screen" + completedQueryString(CompletedQuery(frame = frame))
         )
 
+    /** The main page's lists in one request: every one but the caller and their running matches. `query` is the
+      * completed window, its `gameId` narrowing it to the game whose screen is shown; `endedFrame` how far back the
+      * ended competitions go.
+      */
+    def home(query: CompletedQuery, endedFrame: CompletedFrame): Future[TournamentJson.HomeScreen] =
+        get[TournamentJson.HomeScreen]("/me/home" + completedQueryString(query) + s"&endedFrame=${endedFrame.code}")
+
     private def characterPath(character: CharacterName): String =
         s"/games/${character.gameId.value}/characters/${character.characterId.value}"
 

@@ -232,7 +232,9 @@ game's screen goes from 10 requests to 1, and why the per-section routes remain.
 - **Returning home** still costs 2 (completed and results across all games), and `loadAll` still costs 10. The same
   treatment would work for both (`GET /me/home`), as a follow-up.
   **Done for returning home** by `design/completed-with-results-plan.md`: `/me/matches/completed` now answers the
-  window's results with it and `/me/results` is gone, so returning home costs 1. `loadAll` is unchanged.
+  window's results with it and `/me/results` is gone, so returning home costs 1.
+  **Done for `loadAll`** by `design/ui-requests-and-robustness-plan.md`: `GET /me/home` carries every main-page list
+  but `/me` and `/me/matches`, so signing in costs 3.
 - **`.distinct` on `Store.page.signal` in `Views.home`.** After this change, choosing the same game again costs one
   request either way, and that request is the screen's deliberate refresh.
 - **Caching `allTournamentModels` across games.** It changes only when a site admin syncs, so it could be fetched
