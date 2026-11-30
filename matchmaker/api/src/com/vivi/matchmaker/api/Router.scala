@@ -757,6 +757,27 @@ object Router {
                     ok(services.tournaments.detail(gameId = gid, tournamentId = t, callerExternalId = caller))
                 )
 
+            /* A competition's page in one request: its detail, and what its Edit form and Enter row
+             * need. The per-section routes stay, for the reloads after the page's actions. */
+            case ("GET", "games" :: gameId :: "tournaments" :: tid :: "screen" :: Nil) =>
+                withTournament(gameId, tid)((gid, t) =>
+                    gameScope(services, request).flatMap(games =>
+                        ok(
+                          services.tournamentScreen
+                              .screen(gameId = gid, tournamentId = t, callerExternalId = caller, games = games)
+                              .map(screen =>
+                                  TournamentJson.TournamentScreen(
+                                    detail = screen.detail,
+                                    tournamentModels = screen.tournamentModels,
+                                    admins = screen.admins,
+                                    barredGames = screen.barredGames,
+                                    characters = screen.characters
+                                  )
+                              )
+                        )
+                    )
+                )
+
             // The models tournaments are made from: every game's, as the code defines them, synced into the database
             // by a site admin; each game offers those its admins choose.
             case ("GET", "tournament-models" :: Nil) =>

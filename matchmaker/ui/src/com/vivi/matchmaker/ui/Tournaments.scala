@@ -817,7 +817,6 @@ object Tournaments {
               field(
                 "Enter with",
                 select(
-                  onMountCallback(_ => Store.refreshCharacters(t.gameId)),
                   onChange.mapToValue --> (v => chosen.set(v.toLongOption.map(CharacterId(_)))),
                   option(value := "", "Choose a character"),
                   // By invitation, only the characters invited may enter, so only they are offered.

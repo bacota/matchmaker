@@ -768,13 +768,7 @@ object Store {
         val screen = next match {
             case Page.OneTournament(gameId, tournamentId) =>
                 if (!tournament.now().exists(_.summary.tournament.tournamentId == tournamentId)) tournament.set(None)
-                val detail = reloadTournament(gameId, tournamentId)
-                // For its Edit form: the formats the game offers, and whether the caller administers the game, since
-                // only an admin may make it rated.
-                val models = reloadTournamentModels(gameId)
-                refreshGameAdmins(gameId)
-                val barred = refreshBarredGames()
-                Future.sequence(Seq(detail, models, barred)).map(_ => ())
+                loadTournamentScreen(gameId, tournamentId)
             case Page.OneGame(gameId) =>
                 val loaded = loadGameScreen(gameId)
                 ensureGame(gameId)
@@ -1261,6 +1255,37 @@ object Store {
             )
     }
 
+    /** Everything a competition's page shows as it is opened, in its one request (`loadScreen`): the competition, and
+      * for its Edit form the formats the game offers and whether the caller administers the game, since only an admin
+      * may make it rated; for its Enter row, the games the caller is barred from and their characters in the game.
+      *
+      * The competition is committed only while it is still the one on screen, as `reloadTournament` commits it: an
+      * answer about one opened before is not this page's. `reloadTournament` stays for the page's actions.
+      */
+    private def loadTournamentScreen(gameId: GameId, tournamentId: TournamentId): Future[Unit] = {
+        def isShown = page.now() match {
+            case Page.OneTournament(_, shown) => shown == tournamentId
+            case _                            => false
+        }
+        val sections = Seq[Section[TournamentJson.TournamentScreen]](
+          Section(fetch = Fetch.OneTournament, commit = screen => if (isShown) tournament.set(Some(screen.detail))),
+          Section(
+            fetch = Fetch.TournamentModels(gameId),
+            commit = screen => tournamentModelsByGame.update(_.updated(gameId, screen.tournamentModels))
+          ),
+          Section(
+            fetch = Fetch.GameAdmins(gameId),
+            commit = screen => gameAdminsByGame.update(_.updated(gameId, screen.admins))
+          ),
+          Section(fetch = Fetch.BarredGames, commit = screen => barredGames.set(screen.barredGames.toSet)),
+          Section(
+            fetch = Fetch.Characters(gameId),
+            commit = screen => charactersByGame.update(_.updated(gameId, screen.characters))
+          )
+        )
+        loadScreen(action = ApiClient.tournamentScreen(gameId, tournamentId), sections = sections, completed = None)
+    }
+
     /** The same as `run`, but handing back a `Future` that says when the request has settled.
       *
       * Success and failure are dealt with exactly as `run` deals with them — the list is set or the error is reported —
@@ -1636,16 +1661,6 @@ object Store {
         games.signal.combineWith(unlistedGames.signal).map { (active, unlisted) =>
             active.find(_.gameId == gameId).orElse(unlisted.get(gameId))
         }
-
-    def refreshGameAdmins(gameId: GameId): Unit =
-        load(ApiClient.gameAdmins(gameId), Fetch.GameAdmins(gameId))(list =>
-            gameAdminsByGame.update(_.updated(gameId, list))
-        )
-
-    def refreshCharacters(gameId: GameId): Unit =
-        load(ApiClient.characters(gameId), Fetch.Characters(gameId))(list =>
-            charactersByGame.update(_.updated(gameId, list))
-        )
 
     /** Reads the caller's characters in a game again, and answers with what the store then holds: `None` when the fetch
       * failed or its answer was dropped, for a newer one or for a session that has ended.

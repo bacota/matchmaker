@@ -380,6 +380,12 @@ object ApiClient {
     def tournament(gameId: GameId, tournamentId: TournamentId): Future[TournamentDetail] =
         get[TournamentDetail](tournamentPath(gameId, tournamentId))
 
+    /** A competition's page in one request: its detail, the game's formats and admins for its Edit form, and the games
+      * the caller is barred from and their characters in the game for its Enter row.
+      */
+    def tournamentScreen(gameId: GameId, tournamentId: TournamentId): Future[TournamentJson.TournamentScreen] =
+        get[TournamentJson.TournamentScreen](tournamentPath(gameId, tournamentId) + "/screen")
+
     def createTournament(gameId: GameId, request: TournamentRequest): Future[Tournament] =
         send[Tournament](
           method = HttpMethod.POST,

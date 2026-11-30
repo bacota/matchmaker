@@ -101,4 +101,18 @@ object TournamentJson {
     )
     given ReadWriter[HomeScreen] = macroRW
 
+    /** A competition's page as it is opened, in one answer: `GET /games/{gameId}/tournaments/{tournamentId}/screen`.
+      *
+      * `tournamentModels` are the formats the game offers and `admins` its admins, for the Edit form; `barredGames` the
+      * games the caller may not play, and `characters` theirs in the game, for the Enter row -- empty in a plain game.
+      */
+    case class TournamentScreen(
+        detail: TournamentDetail,
+        tournamentModels: Seq[TournamentModel],
+        admins: Seq[GameAdmin],
+        barredGames: Seq[GameId],
+        characters: Seq[Character[String]]
+    )
+    given ReadWriter[TournamentScreen] = macroRW
+
 }

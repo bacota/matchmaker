@@ -394,6 +394,7 @@ locals {
     "GET /games/{gameId}/tournaments",
     "POST /games/{gameId}/tournaments",
     "GET /games/{gameId}/tournaments/{tournamentId}",
+    "GET /games/{gameId}/tournaments/{tournamentId}/screen",
     "PUT /games/{gameId}/tournaments/{tournamentId}",
     "POST /games/{gameId}/tournaments/{tournamentId}/start",
     "POST /games/{gameId}/tournaments/{tournamentId}/stop",

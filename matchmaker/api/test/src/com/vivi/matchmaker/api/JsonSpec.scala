@@ -356,4 +356,40 @@ class JsonSpec extends FunSuite {
         assertEquals(decoded.copy(games = Seq.empty), full.copy(games = Seq.empty))
         assertEquals(decoded.games.map(g => (g.gameId, g.name)), Seq(game.gameId -> game.name))
     }
+
+    test("a competition's page round-trips") {
+        val screen = TournamentJson.TournamentScreen(
+          detail = TournamentDetail(
+            summary = TournamentSummary(
+              tournament = Tournament(
+                gameId = GameId(1),
+                tournamentId = TournamentId(2),
+                name = "cup",
+                description = "",
+                owner = PlayerId(3),
+                tournamentModelId = TournamentModelId("SM"),
+                defaultPoolSize = Some(2),
+                settings = TournamentSettings()
+              ),
+              gameName = "game",
+              ownerNickname = "ann",
+              entrants = 0,
+              isOwner = true,
+              isEntered = false,
+              isInvited = false
+            ),
+            gameType = GameType.Character,
+            design = com.vivi.matchmaker.model.tournament.TournamentDesign(Nil),
+            entries = Nil,
+            invited = List(PlayerName(playerId = PlayerId(4), nickname = "bob")),
+            state = None
+          ),
+          tournamentModels = Seq.empty,
+          admins =
+              Seq(GameAdmin(player = PublicPlayer(PlayerId(3), "ann"), grantedBy = PublicPlayer(PlayerId(1), "root"))),
+          barredGames = Seq(GameId(5)),
+          characters = Seq.empty
+        )
+        assertEquals(read[TournamentJson.TournamentScreen](write(screen)), screen)
+    }
 }
