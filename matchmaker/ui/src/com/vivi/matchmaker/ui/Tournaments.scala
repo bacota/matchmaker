@@ -466,8 +466,42 @@ object Tournaments {
         val parts = Store.tournament.signal.map(
           _.filter(_.summary.tournament.tournamentId == tournamentId).map(detail(_, editing))
         )
+        /* What stands in for the page while there is no competition to draw: "Loading…" only while its request is
+         * out. It said that for ever once the request had failed -- a competition cancelled since the list that linked
+         * to it was drawn is deleted, and answers "not found" -- with nothing on its way and no way to ask again. */
+        val absence = Store.missingTournaments.signal
+            .map(_.contains(tournamentId))
+            .combineWith(Store.failed(Store.Fetch.OneTournament))
+            .map {
+                case (true, _) => Absence.Missing
+                case (_, true) => Absence.Failed
+                case _         => Absence.Loading
+            }
+            .distinct
+        /* Built once and handed to every answer without a competition, so that it is one live region for the life of
+         * the page, mounted before its words change: a region drawn afresh with its news is not reliably announced. A
+         * Try again pressed takes itself away as the request goes out, and FocusKeeper holds the focus for the
+         * heading that the answer brings. */
+        val placeholder = div(
+          div(aria.live := "polite", p(cls := "empty", child.text <-- absence.map(_.said))),
+          child <-- absence
+              .map(_ == Absence.Failed)
+              .distinct
+              .map(isRetryOffered =>
+                  if (!isRetryOffered) emptyNode
+                  else
+                      button(
+                        tpe := "button",
+                        Buttons.app.tryAgain,
+                        onClick --> (_ =>
+                            if (Store.page.now() == Store.Page.OneTournament(gameId, tournamentId))
+                                Store.show(Store.Page.OneTournament(gameId, tournamentId))
+                        )
+                      )
+              )
+        )
         div(
-          child <-- parts.map(_.fold(p(cls := "empty", "Loading…"))(_.top)),
+          child <-- parts.map(_.fold(placeholder)(_.top)),
           // Drawn again only as it opens or closes, or as the tournament first arrives -- the form can be asked for
           // open before it has, from the main page's Edit -- and not with every reload.
           child <-- editing.signal
@@ -483,6 +517,19 @@ object Tournaments {
               ),
           child <-- parts.map(_.fold(emptyNode)(_.rest))
         )
+    }
+
+    /** Why a competition's page has no competition to draw. */
+    private enum Absence(val said: String) {
+
+        /** Its request is out. */
+        case Loading extends Absence("Loading…")
+
+        /** The server found no such competition: cancelled and so deleted, or not one the caller may see. */
+        case Missing extends Absence(ErrorText.loading.competitionGone)
+
+        /** Its request failed some other way, which asking again may get past. */
+        case Failed extends Absence(ErrorText.loading.competition)
     }
 
     private def editForm(d: TournamentDetail, editing: Var[Boolean]): Option[HtmlElement] = {

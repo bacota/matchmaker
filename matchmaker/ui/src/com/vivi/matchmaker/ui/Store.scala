@@ -127,6 +127,7 @@ object Store {
         allTournamentModels.set(Seq.empty)
         rankingsByGame.set(Map.empty)
         tournament.set(None)
+        missingTournaments.set(Set.empty)
         // Whoever was about to be invited was being invited by the player who has just gone.
         invitee.set(None)
         // Somebody else's page, and the search that found them: both are answers to questions the
@@ -311,6 +312,13 @@ object Store {
       * another's entries while it loads.
       */
     val tournament: Var[Option[TournamentDetail]] = Var(None)
+
+    /** The competitions whose page the server has answered "not found" since they were last asked for: deleted, as
+      * cancelling one that no match of has begun deletes it, or no longer one the caller may see. A list drawn before
+      * that happened still offers them, and their page has nothing to show and nothing on its way, so it says so rather
+      * than "Loading…". Taken off as the competition is asked for again.
+      */
+    val missingTournaments: Var[Set[TournamentId]] = Var(Set.empty)
     val active: Var[Seq[MatchSummary]] = Var(Seq.empty)
 
     /** Which completed list a window belongs to: the caller's own, in every game or in one, or another player's public
@@ -767,7 +775,14 @@ object Store {
         }
         val screen = next match {
             case Page.OneTournament(gameId, tournamentId) =>
-                if (!tournament.now().exists(_.summary.tournament.tournamentId == tournamentId)) tournament.set(None)
+                /* With nothing held for it, nothing has answered for this one yet: what the last competition's
+                 * request came to -- a failure above all -- is not this one's, and the page would say this one
+                 * could not be loaded while its request is still out. */
+                if (!tournament.now().exists(_.summary.tournament.tournamentId == tournamentId)) {
+                    tournament.set(None)
+                    outcomes.update(_ - Fetch.OneTournament)
+                }
+                missingTournaments.update(_ - tournamentId)
                 loadTournamentScreen(gameId, tournamentId)
             case Page.OneGame(gameId) =>
                 val loaded = loadGameScreen(gameId)
@@ -1257,9 +1272,36 @@ object Store {
         }
         if (!isShown) Future.unit
         else
-            reload(ApiClient.tournament(gameId, tournamentId), Fetch.OneTournament)(found =>
-                if (isShown) tournament.set(Some(found))
-            )
+            reload(
+              noticingMissing(gameId = gameId, tournamentId = tournamentId)(ApiClient.tournament(gameId, tournamentId)),
+              Fetch.OneTournament
+            )(found => if (isShown) tournament.set(Some(found)))
+    }
+
+    /* A competition's page asked for, and a "not found" noted before the failure is committed: the page tells a
+     * competition that is gone from one that could not be loaded. It is gone from every list that offered it too, so
+     * it is taken out of them -- without asking them again, since the answer has just said what became of it -- and
+     * the page stops showing what it last held for it.
+     *
+     * Kept whichever answer is newest: a later answer can only find it gone again, and asking again takes it off. Only
+     * in the session that asked. */
+    private def noticingMissing[A](gameId: GameId, tournamentId: TournamentId)(asked: Future[A]): Future[A] = {
+        val signIn = currentSignIn
+        asked.andThen {
+            case Failure(ApiError(404, _)) if isStillSignedInAs(signIn) =>
+                missingTournaments.update(_ + tournamentId)
+                if (tournament.now().exists(_.summary.tournament.tournamentId == tournamentId)) tournament.set(None)
+                myTournaments.update(_.filterNot(_.tournament.tournamentId == tournamentId))
+                myEndedTournaments.update(_.filterNot(_.tournament.tournamentId == tournamentId))
+                tournamentStandings.update(_.filterNot(_.tournamentId == tournamentId))
+                tournamentChoices.update(_.filterNot(_.tournamentId == tournamentId))
+                tournamentsByGame.update(held =>
+                    held.get(gameId)
+                        .fold(held)(rows =>
+                            held.updated(gameId, rows.filterNot(_.tournament.tournamentId == tournamentId))
+                        )
+                )
+        }
     }
 
     /** Everything a competition's page shows as it is opened, in its one request (`loadScreen`): the competition, and
@@ -1290,7 +1332,13 @@ object Store {
             commit = screen => charactersByGame.update(_.updated(gameId, screen.characters))
           )
         )
-        loadScreen(action = ApiClient.tournamentScreen(gameId, tournamentId), sections = sections, completed = None)
+        loadScreen(
+          action = noticingMissing(gameId = gameId, tournamentId = tournamentId)(
+            ApiClient.tournamentScreen(gameId, tournamentId)
+          ),
+          sections = sections,
+          completed = None
+        )
     }
 
     /** The same as `run`, but handing back a `Future` that says when the request has settled.
