@@ -112,13 +112,16 @@ case class OpenSeats(minPlayers: Int, maxPlayers: Option[Int], playersPerMatch: 
   *
   * `roles` are all the game's roles in the order the game lists them, empty for a game without roles, which has `open`
   * instead. `hasRoleChoice` is the tournament's, not the game's: every match's seats choose their roles, whatever the
-  * game says about them — in a game that has roles to choose.
+  * game says about them — in a game that has roles to choose. `entryRoles` is the role each entrant chose as it
+  * entered, by entrant, where entries choose one (`Tournament.entryRoles`): a match whose every member chose one seats
+  * each in it, whatever `hasRoleChoice` and the preference levels say.
   */
 case class TournamentGame(
     roles: List[TournamentRole],
     moveType: com.vivi.matchmaker.model.MoveType,
     hasRoleChoice: Boolean = false,
-    open: Option[OpenSeats] = None
+    open: Option[OpenSeats] = None,
+    entryRoles: Map[Long, Int] = Map.empty
 ) {
     import com.vivi.matchmaker.model.RoleType
 

@@ -431,17 +431,28 @@ object Tournaments {
 
     /* Joining from a game's list. A plain game's entry is made here, and the competition's page then shown, which moves
      * focus off a row the entry may take out of the list; a character game's is made on that page, which asks which
-     * character enters. Refused, the list is read again: what it offered had stopped being true. The answer is
+     * character enters, and so is one whose entries choose their roles, which asks which role -- as is one whose format
+     * is not known here, in a game with roles that could be one. Refused, the list is read again: what it offered had stopped being true. The answer is
      * announced wherever the player is, but takes them to the competition only if they are still where they pressed
      * Join, as a save does. */
     private def joinButton(game: Game, t: Tournament): HtmlElement = {
         val shown = () => Store.show(Store.Page.OneTournament(t.gameId, t.tournamentId))
+        val format = Store.tournamentModelsByGame
+            .now()
+            .getOrElse(game.gameId, Seq.empty)
+            .find(_.tournamentModelId == t.tournamentModelId)
+        val hasEntryRoles = Tournament.entryRoles(game = game, isOneMatch = format.forall(_.isOneMatch)).nonEmpty
         busyButton(label = Buttons.tournaments.join, busy = answerBusy(t))(busy =>
-            if (game.gameType == GameType.Character) shown()
+            if (game.gameType == GameType.Character || hasEntryRoles) shown()
             else {
                 val from = Store.page.now()
                 Store.runSignedIn(
-                  ApiClient.enterTournament(gameId = t.gameId, tournamentId = t.tournamentId, characterId = None),
+                  ApiClient.enterTournament(
+                    gameId = t.gameId,
+                    tournamentId = t.tournamentId,
+                    characterId = None,
+                    role = None
+                  ),
                   busy,
                   onFailure = _ => Store.reloadTournaments(t.gameId)
                 ) { _ =>
@@ -766,7 +777,8 @@ object Tournaments {
                       span(nameOf(d)(e.entrantId.value)),
                       span(
                         cls := "detail",
-                        (if (e.isWithdrawn) " · withdrawn" else "") + s" · rated ${e.ratingAtEntry}"
+                        (if (e.isWithdrawn) " · withdrawn" else "") + s" · rated ${e.ratingAtEntry}" +
+                            roleOf(d, e).fold("")(r => s" · as $r")
                       ),
                       if (
                         !e.isWithdrawn && (mine
@@ -842,6 +854,10 @@ object Tournaments {
         )
     }
 
+    /* The role an entry chose as it entered, by name, where entries choose one. */
+    private def roleOf(d: TournamentDetail, e: Entrant): Option[String] =
+        e.gameRoleId.flatMap(id => d.entryRoles.find(_.gameRoleId == id)).map(_.displayName)
+
     /* Focus on the first select or button inside `within`, if it has one. */
     private def focusFirstControl(within: HtmlElement): Unit = focusFirst(within, "select, button")
 
@@ -849,7 +865,8 @@ object Tournaments {
     private def focusFirst(within: HtmlElement, selector: String): Unit =
         Option(within.ref.querySelector(selector)).foreach(_.asInstanceOf[dom.html.Element].focus())
 
-    /* The caller's entry: a character to enter with, in a character game, the Enter button, and Decline. */
+    /* The caller's entry: a character to enter with, in a character game, the role to play, where entries choose one,
+     * the Enter button, and Decline. Only the roles no entry still in holds are offered. */
     private def enterRow(
         d: TournamentDetail,
         t: Tournament,
@@ -858,9 +875,25 @@ object Tournaments {
         chosen: Var[Option[CharacterId]],
         me: Option[Player],
         onBarred: () => Unit
-    ): HtmlElement =
+    ): HtmlElement = {
+        val held = d.entries.filterNot(_.isWithdrawn).flatMap(_.gameRoleId).toSet
+        val free = d.entryRoles.filterNot(r => held.contains(r.gameRoleId))
+        val role: Var[Option[GameRoleId]] = Var(None)
         div(
           cls := "row",
+          if (free.isEmpty) emptyNode
+          else
+              Views.tipField(
+                id = freshTipId("enter-as-tip"),
+                caption = Labels.competition.enterAs,
+                text = Tips.competition.enterAs
+              )(
+                select(
+                  onChange.mapToValue --> (v => role.set(v.toIntOption.map(GameRoleId(_)))),
+                  option(value := "", "Choose a role"),
+                  free.map(r => option(value := r.gameRoleId.value.toString, r.displayName))
+                )
+              ),
           if (characterGame)
               field(
                 "Enter with",
@@ -888,7 +921,8 @@ object Tournaments {
                   ApiClient.enterTournament(
                     gameId = t.gameId,
                     tournamentId = t.tournamentId,
-                    characterId = chosen.now()
+                    characterId = chosen.now(),
+                    role = role.now()
                   )
                 ),
                 busy,
@@ -900,6 +934,7 @@ object Tournaments {
           ),
           declineButton(d, me)
         )
+    }
 
     /** Turning down the caller's invitation, before they have entered: theirs in a plain game, and in a character game
       * every invitation of a character of theirs. Nothing when they have none.
@@ -1434,6 +1469,7 @@ object Tournaments {
         // character of theirs, in a character game.
         val join = Var(isChallenge)
         val joinWith: Var[Option[CharacterId]] = Var(None)
+        val joinAs: Var[Option[GameRoleId]] = Var(None)
         val isCharacterGame = game.gameType == GameType.Character
         val lateEntries = Var(s0.hasLateEntries)
         val concurrentRounds = Var(s0.hasConcurrentRounds)
@@ -1480,6 +1516,11 @@ object Tournaments {
         /* What a field saves: what it holds, or, when the chosen format leaves it out, `default` -- what a new
          * competition starts with, which for a field that choosing a format fills in is what the format fills in. */
         def unlessLeftOut[A](key: String, value: => A, default: => A): A = if (isLeftOut(key)) default else value
+        // The roles the creator chooses between to join, as every entry does, in a format of one match.
+        val entryRoles: Signal[List[GameRole]] =
+            chosen.signal.map(m => Tournament.entryRoles(game = game, isOneMatch = m.exists(_.isOneMatch))).distinct
+        def entryRolesNow: List[GameRole] =
+            Tournament.entryRoles(game = game, isOneMatch = chosen.now().exists(_.isOneMatch))
         def isJoining: Boolean =
             existing.isEmpty && unlessLeftOut(key = "competition.join", value = join.now(), default = false)
         val fresh = TournamentSettings()
@@ -1964,7 +2005,31 @@ object Tournaments {
                           )
                         )
                       )
+                    ),
+                // The role the creator plays, where every entry chooses one.
+                Views.tipField(
+                  id = freshTipId(s"$key-tip"),
+                  caption = labelOf("competition.enterAs", Labels.competition.enterAs)
+                      .combineWith(join.signal, joinCaption, entryRoles)
+                      .map((caption, isOn, shown, roles) =>
+                          caption.filter(_ => isOn && shown.isDefined && roles.nonEmpty)
+                      ),
+                  text = tipOf("competition.enterAs", Tips.competition.enterAs)
+                )(
+                  select(
+                    onChange.mapToValue --> (v => joinAs.set(v.toIntOption.map(GameRoleId(_)))),
+                    option(value := "", "Choose a role"),
+                    children <-- entryRoles.map(
+                      _.map(r =>
+                          option(
+                            value := r.gameRoleId.value.toString,
+                            selected <-- joinAs.signal.map(_.contains(r.gameRoleId)),
+                            r.displayName
+                          )
+                      )
                     )
+                  )
+                )
               )
           },
           checkbox(
@@ -2007,7 +2072,10 @@ object Tournaments {
           if (game.isSeatedWithoutRoles) emptyNode
           else
               checkbox(
-                caption = labelOf("competition.chooseRoles", Labels.competition.chooseRoles),
+                // Nothing to choose either where every entry chooses its role as it enters.
+                caption = labelOf("competition.chooseRoles", Labels.competition.chooseRoles)
+                    .combineWith(entryRoles)
+                    .map((caption, roles) => caption.filter(_ => roles.isEmpty)),
                 v = chooseRoles,
                 tip = tipOf("competition.chooseRoles", Tips.competition.chooseRoles)
               ),
@@ -2090,6 +2158,12 @@ object Tournaments {
                 else if (errors.nonEmpty) raiseNotice(errors.map(_.describe).mkString("; "))
                 else if (isJoining && isCharacterGame && joinWith.now().isEmpty)
                     raiseNotice(ErrorText.competitionForm.noCharacter)
+                else if (
+                  isJoining && entryRolesNow.nonEmpty && !joinAs
+                      .now()
+                      .exists(r => entryRolesNow.exists(_.gameRoleId == r))
+                )
+                    raiseNotice(ErrorText.competitionForm.noRole)
                 else
                     modelId.now().foreach { id =>
                         val request = TournamentRequest(
@@ -2102,7 +2176,12 @@ object Tournaments {
                           ),
                           defaultPoolSize = poolSizeAsked,
                           settings = settings,
-                          entry = Option.when(isJoining)(TournamentEntry(joinWith.now()))
+                          entry = Option.when(isJoining)(
+                            TournamentEntry(
+                              characterId = joinWith.now(),
+                              gameRoleId = joinAs.now().filter(_ => entryRolesNow.nonEmpty)
+                            )
+                          )
                         )
                         val saving: Future[Tournament] = existing match {
                             case Some(t) =>

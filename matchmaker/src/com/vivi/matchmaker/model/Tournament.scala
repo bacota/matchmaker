@@ -133,11 +133,24 @@ object Tournament {
       * fewer than two. The start refuses fewer, and the Start buttons are shown only from this many.
       */
     def leastToStart(game: Game): Int = math.max(2, game.requiredSeats)
+
+    /** The roles an entry chooses between as it enters a competition of `game` made from a model that `isOneMatch`,
+      * when the game has required roles: its required and then its recommended roles, each in the game's own order --
+      * the roles the competition's one match seats, one entry to each. Empty for any other competition, whose entries
+      * choose no role, and for a game without required roles.
+      */
+    def entryRoles(game: Game, isOneMatch: Boolean): List[GameRole] =
+        if (!isOneMatch || game.isRoleless || !game.roles.exists(_.roleType == RoleType.Required)) Nil
+        else {
+            val byId = game.roles.toList.sortBy(_.gameRoleId.value)
+            byId.filter(_.roleType == RoleType.Required) ++ byId.filter(_.roleType == RoleType.Recommended)
+        }
 }
 
 /** An entry in a tournament: a player's in a plain game, a character's in a character game, the rating it entered at,
   * and whether it has withdrawn. `playerId` is who plays it now -- the player, or the character's current owner, and
   * `None` for a character nobody owns -- and `nickname` theirs. `characterName` is for showing a character entry by.
+  * `gameRoleId` is the role it chose as it entered, where entries choose one (`Tournament.entryRoles`).
   */
 case class Entrant(
     gameId: GameId,
@@ -149,7 +162,8 @@ case class Entrant(
     enteredAt: Instant,
     withdrawnAt: Option[Instant] = None,
     nickname: String = "",
-    characterName: Option[String] = None
+    characterName: Option[String] = None,
+    gameRoleId: Option[GameRoleId] = None
 ) {
     def isWithdrawn: Boolean = withdrawnAt.isDefined
 }
@@ -229,8 +243,10 @@ case class TournamentRequest(
     entry: Option[TournamentEntry] = None
 )
 
-/** A creator's entry in the tournament they are making: with which character of theirs, in a character game. */
-case class TournamentEntry(characterId: Option[CharacterId] = None)
+/** A creator's entry in the tournament they are making: with which character of theirs, in a character game, and in
+  * which role, where entries choose one (`Tournament.entryRoles`).
+  */
+case class TournamentEntry(characterId: Option[CharacterId] = None, gameRoleId: Option[GameRoleId] = None)
 
 /** A tournament as a list shows it: the tournament, its game's name, its owner's nickname, how many have entered,
   * whether the viewer owns it, has entered it, or is invited, and whether it is under way with every match of its round
@@ -288,7 +304,11 @@ case class TournamentDetail(
     round: List[TournamentMatchView] = Nil,
     invitedCharacters: List[InvitedCharacter] = Nil,
     /** Whether any of its matches has begun: until one has, stopping it deletes it. */
-    hasBegunMatch: Boolean = false
+    hasBegunMatch: Boolean = false,
+    /** The roles an entry chooses between as it enters (`Tournament.entryRoles`), taken or not: empty where entries
+      * choose none.
+      */
+    entryRoles: List[GameRole] = Nil
 )
 
 /** A character invited to a tournament of a character game, with whoever owns it now: the invitation is the

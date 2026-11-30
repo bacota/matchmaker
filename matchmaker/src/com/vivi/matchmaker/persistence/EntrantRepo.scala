@@ -25,43 +25,50 @@ class EntrantRepo(session: Session[IO]) {
     private val entrantId = SkunkIdCodecs.entrantId
     private val playerId = SkunkIdCodecs.playerId
     private val characterId = SkunkIdCodecs.characterId
+    private val gameRoleId = SkunkIdCodecs.gameRoleId
     private val gameType = SkunkCodecs.gameType
     private val instant = SkunkCodecs.instant
 
     // The entry and its subtype in one statement, so the deferred key between them holds however the caller holds its
     // transaction.
-    private val insertPlayer: Query[(GameId, TournamentId, Int, PlayerId), EntrantId *: Instant *: EmptyTuple] =
+    private val insertPlayer
+        : Query[(GameId, TournamentId, Int, Option[GameRoleId], PlayerId), EntrantId *: Instant *: EmptyTuple] =
         sql"""WITH e AS (
-                 INSERT INTO entrant (game_id, tournament_id, game_type, rating_at_entry)
-                 VALUES ($gameId, $tournamentId, 'P', $int4)
+                 INSERT INTO entrant (game_id, tournament_id, game_type, rating_at_entry, game_role_id)
+                 VALUES ($gameId, $tournamentId, 'P', $int4, ${gameRoleId.opt})
                  RETURNING game_id, tournament_id, entrant_id, entered_at),
                p AS (
                  INSERT INTO player_entrant (game_id, tournament_id, entrant_id, player_id)
                  SELECT game_id, tournament_id, entrant_id, $playerId FROM e)
           SELECT entrant_id, entered_at FROM e""".query(entrantId *: instant)
 
-    private val insertCharacter: Query[(GameId, TournamentId, Int, CharacterId), EntrantId *: Instant *: EmptyTuple] =
+    private val insertCharacter
+        : Query[(GameId, TournamentId, Int, Option[GameRoleId], CharacterId), EntrantId *: Instant *: EmptyTuple] =
         sql"""WITH e AS (
-                 INSERT INTO entrant (game_id, tournament_id, game_type, rating_at_entry)
-                 VALUES ($gameId, $tournamentId, 'C', $int4)
+                 INSERT INTO entrant (game_id, tournament_id, game_type, rating_at_entry, game_role_id)
+                 VALUES ($gameId, $tournamentId, 'C', $int4, ${gameRoleId.opt})
                  RETURNING game_id, tournament_id, entrant_id, entered_at),
                c AS (
                  INSERT INTO character_entrant (game_id, tournament_id, entrant_id, character_id)
                  SELECT game_id, tournament_id, entrant_id, $characterId FROM e)
           SELECT entrant_id, entered_at FROM e""".query(entrantId *: instant)
 
-    /** Enters `player` in a plain game, or in a character game their `character`, at the rating `player` has now. */
+    /** Enters `player` in a plain game, or in a character game their `character`, at the rating `player` has now, in
+      * `role` where entries choose one.
+      */
     def create(
         game: GameId,
         gt: GameType,
         tournament: TournamentId,
         player: PlayerId,
         character: Option[CharacterId],
-        rating: Int
+        rating: Int,
+        role: Option[GameRoleId] = None
     ): IO[Entrant] =
         ((gt, character) match {
-            case (GameType.Character, Some(c)) => session.unique(insertCharacter)((game, tournament, rating, c))
-            case (GameType.Plain, None)        => session.unique(insertPlayer)((game, tournament, rating, player))
+            case (GameType.Character, Some(c)) =>
+                session.unique(insertCharacter)((game, tournament, rating, role, c))
+            case (GameType.Plain, None) => session.unique(insertPlayer)((game, tournament, rating, role, player))
             case _ => IO.raiseError(IllegalArgumentException(s"a ${gt} game's entry with character $character"))
         }).map(made =>
             Entrant(
@@ -71,7 +78,8 @@ class EntrantRepo(session: Session[IO]) {
               playerId = Some(player),
               characterId = character,
               ratingAtEntry = rating,
-              enteredAt = made.tail.head
+              enteredAt = made.tail.head,
+              gameRoleId = role
             )
         )
 
@@ -89,11 +97,12 @@ class EntrantRepo(session: Session[IO]) {
           Instant,
           Option[Instant],
           Option[String],
-          Option[String]
+          Option[String],
+          Option[GameRoleId]
       )
     ] =
         sql"""SELECT e.game_id, e.tournament_id, e.entrant_id, ep.player_id, ce.character_id, e.rating_at_entry,
-                 e.entered_at, e.withdrawn_at, p.nickname, c.name
+                 e.entered_at, e.withdrawn_at, p.nickname, c.name, e.game_role_id
           FROM unnest(${_int4}, ${_int8}) AS k (game_id, tournament_id)
           JOIN entrant e ON e.game_id = k.game_id AND e.tournament_id = k.tournament_id
           LEFT JOIN entrant_player ep
@@ -104,7 +113,7 @@ class EntrantRepo(session: Session[IO]) {
           LEFT JOIN "character" c ON c.game_id = ce.game_id AND c.character_id = ce.character_id
           ORDER BY e.entered_at, e.entrant_id""".query(
           gameId *: tournamentId *: entrantId *: int8.opt *: int8.opt *: int4 *: instant *: instant.opt *: text.opt *:
-              text.opt
+              text.opt *: gameRoleId.opt
         )
 
     /** Every entry in a tournament, withdrawn ones included, in the order they were made. */
@@ -117,19 +126,21 @@ class EntrantRepo(session: Session[IO]) {
         else
             session
                 .execute(selectAll)(TournamentKey.arrays(tournaments))
-                .map(_.map { case (game, tournament, id, player, character, rating, at, withdrawn, nickname, name) =>
-                    Entrant(
-                      gameId = game,
-                      tournamentId = tournament,
-                      entrantId = id,
-                      playerId = player.map(PlayerId(_)),
-                      characterId = character.map(CharacterId(_)),
-                      ratingAtEntry = rating,
-                      enteredAt = at,
-                      withdrawnAt = withdrawn,
-                      nickname = nickname.getOrElse(""),
-                      characterName = name
-                    )
+                .map(_.map {
+                    case (game, tournament, id, player, character, rating, at, withdrawn, nickname, name, role) =>
+                        Entrant(
+                          gameId = game,
+                          tournamentId = tournament,
+                          entrantId = id,
+                          playerId = player.map(PlayerId(_)),
+                          characterId = character.map(CharacterId(_)),
+                          ratingAtEntry = rating,
+                          enteredAt = at,
+                          withdrawnAt = withdrawn,
+                          nickname = nickname.getOrElse(""),
+                          characterName = name,
+                          gameRoleId = role
+                        )
                 }.groupBy(e => TournamentKey(e.gameId, e.tournamentId)))
 
     /** Who plays each entry now: the player who entered it, or for a character entry the character's current owner — or
@@ -186,6 +197,14 @@ class EntrantRepo(session: Session[IO]) {
     /** Withdraws an entry, or with `None` takes it back. */
     def setWithdrawnAt(game: GameId, tournament: TournamentId, id: EntrantId, at: Option[Instant]): IO[Unit] =
         session.execute(setWithdrawn)((at, game, tournament, id)).void
+
+    private val updateRole: Command[(Option[GameRoleId], GameId, TournamentId, EntrantId)] =
+        sql"""UPDATE entrant SET game_role_id = ${gameRoleId.opt}, update_date = now()
+          WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId""".command
+
+    /** Sets the role an entry chose as it entered: a withdrawn entry taken back up chooses again. */
+    def setRole(game: GameId, tournament: TournamentId, id: EntrantId, role: Option[GameRoleId]): IO[Unit] =
+        session.execute(updateRole)((role, game, tournament, id)).void
 
     private val deleteOne
         : Command[(GameId, TournamentId, EntrantId, GameId, TournamentId, EntrantId, GameId, TournamentId, EntrantId)] =
