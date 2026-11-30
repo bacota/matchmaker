@@ -302,6 +302,95 @@ object GameForm {
             }
         } yield (fewest, limit)
 
+    /** The "Role bids" section: none, or which bid wins, and then the caption a bid is shown as and its range. */
+    private def roleBidsEditor(
+        formKey: String,
+        bidWins: Var[Option[BidWins]],
+        bidCaption: Var[String],
+        minBid: Var[String],
+        maxBid: Var[String]
+    ): HtmlElement =
+        div(
+          h4(Headings.gameForm.roleBids),
+          tipField(id = s"$formKey-bid-wins-tip", caption = Labels.game.bidWins, text = Tips.game.bidWins)(
+            select(
+              onChange.mapToValue --> { code =>
+                  val wins = BidWins.values.find(_.code == code)
+                  // A lowest bid still at the other choice's start moves to this one's.
+                  wins.foreach(w =>
+                      if (
+                        minBid.now().trim.isEmpty || BidWins.values
+                            .exists(o => o != w && minBid.now().trim == leastBidFor(o))
+                      )
+                          minBid.set(leastBidFor(w))
+                  )
+                  bidWins.set(wins)
+              },
+              value <-- bidWins.signal.map(_.fold("")(_.code)),
+              option(value := "", "None"),
+              option(value := BidWins.High.code, "Highest bid wins"),
+              option(value := BidWins.Low.code, "Lowest bid wins")
+            )
+          ),
+          child <-- bidWins.signal.map(_.isDefined).distinct.map { isOn =>
+              if (!isOn) emptyNode
+              else
+                  div(
+                    tipField(
+                      id = s"$formKey-bid-caption-tip",
+                      caption = Labels.game.bidDisplayName,
+                      text = Tips.game.bidDisplayName
+                    )(input(tpe := "text", controlled(value <-- bidCaption.signal, onInput.mapToValue --> bidCaption))),
+                    tipField(id = s"$formKey-min-bid-tip", caption = Labels.game.minBid, text = Tips.game.minBid)(
+                      input(
+                        tpe := "number",
+                        inputMode := "numeric",
+                        minAttr <-- bidWins.signal.map(w => leastBidFor(w.getOrElse(BidWins.High))),
+                        controlled(value <-- minBid.signal, onInput.mapToValue --> minBid)
+                      )
+                    ),
+                    tipField(id = s"$formKey-max-bid-tip", caption = Labels.game.maxBid, text = Tips.game.maxBid)(
+                      input(
+                        tpe := "number",
+                        inputMode := "numeric",
+                        minAttr <-- minBid.signal,
+                        controlled(value <-- maxBid.signal, onInput.mapToValue --> maxBid)
+                      )
+                    )
+                  )
+          }
+        )
+
+    /** The role bids as typed: none unless a winning bid is chosen, and then a caption, a lowest bid of 1 or more when
+      * the lowest bid wins and 0 or more otherwise, and a highest no smaller, or none.
+      */
+    private def roleBidsOf(
+        wins: Option[BidWins],
+        caption: String,
+        least: String,
+        most: String
+    ): Either[String, Option[RoleBids]] =
+        wins match {
+            case None => Right(None)
+            case Some(w) =>
+                for {
+                    shown <- Option(caption.trim).filter(_.nonEmpty).toRight(ErrorText.gameForm.bidUnnamed)
+                    min <- least.trim.toIntOption
+                        .filter(_ >= (if (w == BidWins.Low) 1 else 0))
+                        .toRight(ErrorText.gameForm.badMinBid)
+                    max <- most.trim match {
+                        case "" => Right(None)
+                        case trimmed =>
+                            trimmed.toIntOption.filter(_ >= min).map(Some(_)).toRight(ErrorText.gameForm.badMaxBid)
+                    }
+                } yield Some(RoleBids(wins = w, displayName = shown, minBid = min, maxBid = max))
+        }
+
+    /** The lowest bid a new choice of winning bid starts at: 1 where the lowest wins, since 0 is the cost of a role
+      * nobody else wanted, and 0 where the highest does.
+      */
+    private def leastBidFor(wins: BidWins): String = if (wins == BidWins.Low) "1" else "0"
+
     private def maxTurnsOf(raw: String): Either[String, Option[Int]] =
         raw.trim match {
             case "" => Right(None)
@@ -393,6 +482,11 @@ object GameForm {
         // How players take turns, and how many a simultaneous game lasts; max turns as typed.
         val moveType: Var[MoveType] = Var(existing.map(_.moveType).getOrElse(MoveType.Sequential))
         val maxTurns = Var(existing.flatMap(_.maxTurns).fold("")(_.toString))
+        // Whether players bid for the roles, which bid wins, the caption and the range, as typed.
+        val bidWins: Var[Option[BidWins]] = Var(existing.flatMap(_.roleBids).map(_.wins))
+        val bidCaption = Var(existing.flatMap(_.roleBids).fold("")(_.displayName))
+        val minBid = Var(existing.flatMap(_.roleBids).fold("0")(_.minBid.toString))
+        val maxBid = Var(existing.flatMap(_.roleBids).flatMap(_.maxBid).fold("")(_.toString))
         // What this form's tip ids start with: a game's edit form and the new-game form are different forms.
         val formKey = existing.fold("new-game")(game => s"game-${game.gameId.value}")
         // Write-only: starts empty whether or not a key is stored, because the stored one is never sent here.
@@ -666,6 +760,10 @@ object GameForm {
                 )
               )
           },
+          // Only for a game whose players take roles: kept in their Vars while hidden.
+          child <-- roleless.signal.map(open =>
+              if (open) emptyNode else roleBidsEditor(formKey, bidWins, bidCaption, minBid, maxBid)
+          ),
           parameterEditor(formKey, parameters),
           busyButton(
             label = if (existing.isDefined) Buttons.game.save else Buttons.game.create,
@@ -686,11 +784,14 @@ object GameForm {
                       if (roleless.now()) playersOf(minPlayers.now(), maxPlayers.now()).map(Some(_)) else Right(None)
                   parameterModels <- parametersOf(parameters.now())
                   turns <- maxTurnsOf(maxTurns.now())
-              } yield (roleModels, range, parameterModels, turns)
+                  bids <-
+                      if (roleless.now()) Right(None)
+                      else roleBidsOf(bidWins.now(), bidCaption.now(), minBid.now(), maxBid.now())
+              } yield (roleModels, range, parameterModels, turns, bids)
 
               drafted match {
                   case Left(problem) => Store.reportProblem(problem)
-                  case Right((roleModels, range, parameterModels, turns)) =>
+                  case Right((roleModels, range, parameterModels, turns, bids)) =>
                       val game = Game(
                         // Unassigned means create and the server assigns the real id — the same sentinel
                         // the challenge form uses; a real id means update that game.
@@ -716,6 +817,7 @@ object GameForm {
                         moveType = if (range.isDefined) MoveType.Simultaneous else moveType.now(),
                         maxTurns = turns,
                         isTrusted = trusted.now(),
+                        roleBids = bids,
                         characterUrl = Option
                             .when(gameType.now() == GameType.Character)(characterUrl.now().trim)
                             .filter(_.nonEmpty)
@@ -743,6 +845,10 @@ object GameForm {
                               maxPlayers.set("")
                               moveType.set(MoveType.Sequential)
                               maxTurns.set("")
+                              bidWins.set(None)
+                              bidCaption.set("")
+                              minBid.set("0")
+                              maxBid.set("")
                               roles.set(List(emptyRole))
                               parameters.set(Nil)
                           } else {

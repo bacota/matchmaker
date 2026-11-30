@@ -157,8 +157,13 @@ object Tournaments {
                             c.chooseBy.fold(emptyNode)(by => span(cls := "detail", s" · by ${when(by)}")),
                             button(
                               tpe := "button",
-                              Buttons.tournaments.chooseRole,
-                              aria.label := Buttons.tournaments.chooseRoleNamed(competition = c.tournamentName),
+                              if (c.hasRoleBids) Buttons.tournaments.statePreferences
+                              else Buttons.tournaments.chooseRole,
+                              aria.label := (
+                                if (c.hasRoleBids)
+                                    Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName)
+                                else Buttons.tournaments.chooseRoleNamed(competition = c.tournamentName)
+                              ),
                               onClick --> (_ => Store.show(Store.Page.OneTournament(c.gameId, c.tournamentId)))
                             )
                           )
@@ -502,6 +507,14 @@ object Tournaments {
               )
         )
         div(
+          // Says when a match the caller was bidding in has its roles. Out here, mounted before it has anything to say,
+          // since the page under it is drawn afresh with every answer: a live region drawn with its news is not read.
+          div(
+            cls := "sr-only",
+            role := "status",
+            aria.live := "polite",
+            child.text <-- rolesSettledNews(tournamentId)
+          ),
           child <-- parts.map(_.fold(placeholder)(_.top)),
           // Drawn again only as it opens or closes, or as the tournament first arrives -- the form can be asked for
           // open before it has, from the main page's Edit -- and not with every reload.
@@ -1121,13 +1134,29 @@ object Tournaments {
                             .get(s.entrantId)
                             .exists(e => me.exists(m => e.playerId.contains(m.playerId)))
                     )
+                    val bids = game.flatMap(_.roleBids)
                     li(
+                      idAttr := matchRowId(m.matchId),
+                      // Where the focus goes when the caller's preferences form is taken away by the roles settling.
+                      tabIndex := -1,
+                      onMountCallback(ctx =>
+                          if (focusRowOnDraw.remove((Store.currentSignIn, m.matchId)) && myTurn.isEmpty)
+                              ctx.thisNode.ref.focus()
+                      ),
                       div(
                         cls := "row",
                         span(
                           m.seats
                               .map(s =>
-                                  names(s.entrantId.value) + s.role.flatMap(roleName.get).fold("")(r => s" as $r")
+                                  names(s.entrantId.value) + s.role.flatMap(roleName.get).fold("")(r => s" as $r") +
+                                      // What it holds its role at, once it does; never what anybody bid.
+                                      s.bid
+                                          .filter(_ => s.role.isDefined)
+                                          .zip(bids)
+                                          .fold("")((price, b) =>
+                                              if (price == 0) ", no cost" else s", $price ${b.displayName.toLowerCase}"
+                                          ) +
+                                      (if (s.hasStatedPreferences) " (preferences in)" else "")
                               )
                               .mkString(" v ")
                         ),
@@ -1144,7 +1173,13 @@ object Tournaments {
                             else ErrorText.round.notCreated(error = f.error, tries = f.tries.toString, at = when(f.at))
                           )
                       ),
-                      myTurn.fold(emptyNode)(_ => chooser(t = t, m = m, game = game)),
+                      myTurn.fold(emptyNode)(_ =>
+                          (game, bids) match {
+                              case (Some(g), Some(b)) =>
+                                  preferencesForm(t = t, m = m, game = g, bids = b, saved = d.myPreferences)
+                              case _ => chooser(t = t, m = m, game = game)
+                          }
+                      ),
                       if (d.summary.isOwner && m.status != TournamentMatchStatus.Done)
                           decider(t = t, m = m, names = names, d = d)
                       else emptyNode
@@ -1169,14 +1204,15 @@ object Tournaments {
             .map(r => GameRoleId(r.id))
             .filterNot(taken)
         val roleName = game.toList.flatMap(_.roles).map(r => r.gameRoleId -> r.displayName).toMap
-        val picked: Var[Option[GameRoleId]] = Var(free.headOption)
+        val picked: Var[Option[GameRoleId]] = Var(free.find(roleName.contains))
         div(
           cls := "row",
           field(
-            "Your role",
+            Labels.tournaments.yourRole,
             select(
               onChange.mapToValue --> (v => picked.set(v.toIntOption.map(GameRoleId(_)))),
-              free.map(r => option(value := r.value.toString, roleName.getOrElse(r, r.value.toString)))
+              // A role is offered by the name players see, and one without a name to show is not offered.
+              free.flatMap(r => roleName.get(r).map(name => option(value := r.value.toString, name)))
             )
           ),
           busyButton(
@@ -1199,6 +1235,242 @@ object Tournaments {
                   )
           )
         )
+    }
+
+    private def matchRowId(m: MatchId): String = s"round-match-${m.value}"
+
+    private val savedNote = "Saved. You can change these until the roles are settled."
+
+    /** What the caller has typed into a preferences form, by role: its rank, 0 for none, and its bid as typed. Held
+      * here rather than in the form, which the page draws afresh with every answer, so that a poll or a reload never
+      * undoes what is being typed. Filled from what the caller last sent, once, as the form is first drawn.
+      */
+    private final class PreferencesDraft(roles: List[GameRoleId], saved: Option[List[RolePreference]]) {
+        val ranks: Map[GameRoleId, Var[Int]] = roles.map { r =>
+            r -> Var(saved.getOrElse(Nil).indexWhere(_.gameRoleId == r) + 1)
+        }.toMap
+        val bids: Map[GameRoleId, Var[String]] = roles.map { r =>
+            r -> Var(saved.getOrElse(Nil).find(_.gameRoleId == r).flatMap(_.bid).fold("")(_.toString))
+        }.toMap
+
+        /** Whether the caller has sent preferences for the match: the button then changes them. */
+        val isSent: Var[Boolean] = Var(saved.isDefined)
+
+        /** What the form says it refuses, or the server did, and which roles' fields are wrong. */
+        val problem: Var[Option[String]] = Var(None)
+        val invalid: Var[Set[GameRoleId]] = Var(Set.empty)
+
+        /** Whether the status line after a save is shown. */
+        val isSaved: Var[Boolean] = Var(false)
+
+        /** Whether the next drawing of the form takes the focus back to its button: after a save, which redraws it. */
+        var isFocusedOnDraw: Boolean = false
+    }
+
+    /* Each preferences form's draft, by session and match: the next player's forms do not start with this one's. */
+    private val preferenceDrafts = scala.collection.mutable.Map.empty[(Int, MatchId), PreferencesDraft]
+
+    /* The matches whose row takes the focus as it is next drawn: one whose form was taken away by the roles settling
+     * while its button had the focus. */
+    private val focusRowOnDraw = scala.collection.mutable.Set.empty[(Int, MatchId)]
+
+    /** The caller's preferences for the roles of a match whose roles are bid for: a rank for each role, and a bid on
+      * any role ranked. It stays on the page once sent, filled in with what was sent, so that it can be changed until
+      * the roles are settled.
+      */
+    private def preferencesForm(
+        t: Tournament,
+        m: TournamentMatchView,
+        game: Game,
+        bids: RoleBids,
+        saved: List[SeatPreferences]
+    ): HtmlElement = {
+        val roles = TournamentGame.of(game).seatingRoles.take(m.seats.size).map(r => GameRoleId(r.id))
+        val roleName = game.roles.map(r => r.gameRoleId -> r.displayName).toMap
+        val mine = saved.find(_.matchId == m.matchId)
+        val draft = preferenceDrafts.getOrElseUpdate(
+          (Store.currentSignIn, m.matchId),
+          new PreferencesDraft(roles, mine.map(_.preferences))
+        )
+        val busy = heldBusy(s"state preferences in ${m.matchId}")
+        val legendId = s"preferences-${m.matchId.value}"
+        val tipId = s"preferences-tip-${m.matchId.value}"
+        val rankChoices = 0 :: roles.indices.map(_ + 1).toList
+        def rankName(n: Int): String = n match {
+            case 0 => "No preference"
+            case 1 => "1st"
+            case 2 => "2nd"
+            case 3 => "3rd"
+            case n => s"${n}th"
+        }
+
+        /* The preferences the form holds, best first, or what is wrong with them. */
+        def drafted: Either[(String, Set[GameRoleId]), List[RolePreference]] = {
+            val ranked = roles.filter(r => draft.ranks(r).now() > 0).sortBy(r => draft.ranks(r).now())
+            val typed = ranked.map(r => r -> draft.bids(r).now().trim)
+            val twice = ranked.groupBy(r => draft.ranks(r).now()).values.filter(_.sizeIs > 1).flatten.toSet
+            val notNumbers = typed.collect { case (r, b) if b.nonEmpty && b.toIntOption.isEmpty => r }.toSet
+            lazy val preferences = typed.map((r, b) => RolePreference(gameRoleId = r, bid = b.toIntOption))
+            lazy val outOfRange = preferences.filter(_.bid.exists(b => !bids.isAllowed(b))).map(_.gameRoleId).toSet
+            lazy val outOfOrder =
+                preferences.zip(preferences.drop(1)).find((above, below) => bids.compare(below.bid, above.bid) > 0)
+            if (twice.nonEmpty) Left(ErrorText.round.roleRankedTwice -> twice)
+            else if (notNumbers.nonEmpty) Left(ErrorText.competitionForm.bidNotANumber -> notNumbers)
+            else if (outOfRange.nonEmpty)
+                Left(
+                  bids.maxBid.fold(ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString))(most =>
+                      ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
+                  ) -> outOfRange
+                )
+            else
+                outOfOrder match {
+                    case Some((above, below)) =>
+                        Left(
+                          ErrorText.round.bidsOutOfOrder(
+                            lower = roleName.getOrElse(below.gameRoleId, ""),
+                            higher = roleName.getOrElse(above.gameRoleId, "")
+                          ) -> Set(below.gameRoleId)
+                        )
+                    case None => Right(preferences)
+                }
+        }
+
+        def send(busy: Var[Boolean]): Unit =
+            drafted match {
+                case Left((problem, wrong)) =>
+                    draft.problem.set(Some(problem))
+                    draft.invalid.set(wrong)
+                case Right(preferences) =>
+                    draft.problem.set(None)
+                    draft.invalid.set(Set.empty)
+                    Store.runSignedIn(
+                      ApiClient.statePreferences(
+                        gameId = t.gameId,
+                        tournamentId = t.tournamentId,
+                        matchId = m.matchId,
+                        preferences = preferences
+                      ),
+                      busy,
+                      onFailure = {
+                          // Settled while this was on its way: the page is shown as the roles came out.
+                          case ApiError(409, _) =>
+                              // In the banner, since the form goes as the page shows the roles.
+                              Store.reportProblem(ErrorText.competitionForm.settledMeanwhile)
+                              focusRowOnDraw += ((Store.currentSignIn, m.matchId))
+                              Store.tournament.now().foreach(reload)
+                          case _ => ()
+                      }
+                    ) { _ =>
+                        draft.isSent.set(true)
+                        draft.isSaved.set(true)
+                        draft.isFocusedOnDraw = true
+                        // Through the page's one announcer, which outlives the redraw this save brings, and says the
+                        // same words again on each save.
+                        Views.announce(savedNote)
+                        focusRowOnDraw += ((Store.currentSignIn, m.matchId))
+                        Store.tournament.now().foreach(reload)
+                    }
+            }
+
+        fieldSet(
+          cls := "preferences",
+          aria.labelledBy := legendId,
+          legend(
+            idAttr := legendId,
+            withTip(
+              id = tipId,
+              subject = Headings.tournaments.preferences,
+              text =
+                  if (bids.wins == BidWins.High) Tips.competition.preferencesHigh else Tips.competition.preferencesLow
+            )(span(Headings.tournaments.preferences))
+          ),
+          roles.flatMap(r => roleName.get(r).map(r -> _)).map { (r, name) =>
+              val isWrong = draft.invalid.signal.map(w => if (w.contains(r)) "true" else "false")
+              div(
+                cls := "row",
+                strong(name),
+                label(
+                  cls := "field",
+                  span(cls := "sr-only", s"$name: "),
+                  Labels.competition.preference,
+                  select(
+                    aria.invalid <-- isWrong,
+                    onChange.mapToValue --> (v => draft.ranks(r).set(v.toIntOption.getOrElse(0))),
+                    rankChoices
+                        .map(n => option(value := n.toString, rankName(n), selected := draft.ranks(r).now() == n))
+                  )
+                ),
+                label(
+                  cls := "field",
+                  span(cls := "sr-only", s"$name: "),
+                  // The game's own caption for a bid: data, so it stays here.
+                  bids.displayName,
+                  input(
+                    tpe := "number",
+                    inputMode := "numeric",
+                    minAttr := bids.minBid.toString,
+                    bids.maxBid.fold(emptyMod)(most => maxAttr := most.toString),
+                    aria.invalid <-- isWrong,
+                    // Only a ranked role can carry a bid.
+                    disabled <-- draft.ranks(r).signal.map(_ == 0),
+                    controlled(value <-- draft.bids(r).signal, onInput.mapToValue --> draft.bids(r))
+                  )
+                )
+              )
+          },
+          // Mounted before it has anything to say.
+          div(role := "alert", child.text <-- draft.problem.signal.map(_.getOrElse(""))),
+          // Seen here, and announced by `Views.announce` as it is saved.
+          p(cls := "detail", child.text <-- draft.isSaved.signal.map(if (_) savedNote else "")),
+          busyButton(label = "", busy = busy)(send).amend(
+            child.text <-- draft.isSent.signal.map(
+              if (_) Buttons.tournaments.changePreferences else Buttons.tournaments.sendPreferences
+            ),
+            onMountCallback { ctx =>
+                if (draft.isFocusedOnDraw) {
+                    draft.isFocusedOnDraw = false
+                    focusRowOnDraw -= ((Store.currentSignIn, m.matchId))
+                    ctx.thisNode.ref.focus()
+                }
+            }
+          )
+        )
+    }
+
+    /** What the competition page says as a match the caller was bidding in gets its roles: the role they got and what
+      * it cost. Said once, as it happens, and not for a match already settled when the page opened.
+      */
+    private def rolesSettledNews(tournamentId: TournamentId): Signal[String] = {
+        var wasBidding = Set.empty[MatchId]
+        Store.tournament.signal.map {
+            case Some(d) if d.summary.tournament.tournamentId == tournamentId =>
+                val me = Store.player.now() match {
+                    case Store.PlayerState.Registered(p) => Some(p.playerId)
+                    case _                               => None
+                }
+                val mine = d.entries.filter(e => me.exists(e.playerId.contains)).map(_.entrantId).toSet
+                val game = Store.games.now().find(_.gameId == d.summary.tournament.gameId)
+                val roleName = game.toList.flatMap(_.roles).map(r => r.gameRoleId -> r.displayName).toMap
+                val bidding = d.round
+                    .filter(m => game.exists(_.hasRoleBids) && m.status == TournamentMatchStatus.Choosing)
+                    .filter(_.seats.exists(s => mine(s.entrantId) && s.isChoosing))
+                    .map(_.matchId)
+                    .toSet
+                val settled = d.round.filter(m => wasBidding(m.matchId) && !bidding(m.matchId))
+                wasBidding = bidding
+                settled
+                    .flatMap(_.seats.find(s => mine(s.entrantId)))
+                    .flatMap(s =>
+                        s.role.flatMap(roleName.get).map { name =>
+                            val cost = s.bid.zip(game.flatMap(_.roleBids)).fold("") { (price, b) =>
+                                if (price == 0) ", at no cost" else s", at $price ${b.displayName.toLowerCase}"
+                            }
+                            s"The roles are settled: you play $name$cost."
+                        }
+                    )
+                    .mkString(" ")
+            case _ => ""
+        }.distinct
     }
 
     /** The owner deciding a match by hand: a rank for each seat. */
@@ -2003,8 +2275,8 @@ object Tournaments {
             v = isPublic,
             tip = tipOf("competition.isPublic", Tips.competition.isPublic)
           ),
-          // Nothing to choose in a game without roles.
-          if (game.isSeatedWithoutRoles) emptyNode
+          // Nothing to choose in a game without roles, and in a game whose roles are bid for, bidding replaces it.
+          if (game.isSeatedWithoutRoles || game.hasRoleBids) emptyNode
           else
               checkbox(
                 caption = labelOf("competition.chooseRoles", Labels.competition.chooseRoles),

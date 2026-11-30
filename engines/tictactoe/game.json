@@ -7,6 +7,7 @@
   "isActive": true,
   "isTrusted": true,
   "moveType": "seq",
+  "roleBids": {"wins": "high", "displayName": "Bid", "minBid": 0},
   "roles": [
     {"gameRoleId": 0, "gameId": 0, "name": "X", "roleType": "required", "displayName": "X"},
     {"gameRoleId": 0, "gameId": 0, "name": "O", "roleType": "required", "displayName": "O"}

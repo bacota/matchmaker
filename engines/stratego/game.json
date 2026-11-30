@@ -7,6 +7,7 @@
   "isActive": true,
   "isTrusted": true,
   "moveType": "seq",
+  "roleBids": {"wins": "low", "displayName": "Moves to win", "minBid": 1, "maxBid": 1000},
   "roles": [
     {"gameRoleId": 0, "gameId": 0, "name": "Red", "roleType": "required", "displayName": "Red"},
     {"gameRoleId": 0, "gameId": 0, "name": "Blue", "roleType": "required", "displayName": "Blue"}
