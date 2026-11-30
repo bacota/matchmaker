@@ -1399,6 +1399,10 @@ object Tournaments {
                     draft.problem.set(None)
                     draft.invalidRanks.set(Set.empty)
                     draft.invalidBids.set(Set.empty)
+                    // The page this was sent from: an answer that comes after the player has left it neither speaks
+                    // nor moves the focus, there or on their next visit.
+                    val from = Store.page.now()
+                    def isStillHere = Store.page.now() == from
                     Store.runSignedIn(
                       ApiClient.statePreferences(
                         gameId = t.gameId,
@@ -1409,7 +1413,7 @@ object Tournaments {
                       busy,
                       onFailure = {
                           // Settled while this was on its way: the page is shown as the roles came out.
-                          case ApiError(409, _) =>
+                          case ApiError(409, _) if isStillHere =>
                               // In the banner, since the form goes as the page shows the roles.
                               Store.reportProblem(ErrorText.competitionForm.settledMeanwhile)
                               // To the match's row now, and to its new row as the reload draws it: the form is about to
@@ -1426,11 +1430,13 @@ object Tournaments {
                     ) { _ =>
                         draft.sent(preferences)
                         draft.isSaved.set(true)
-                        draft.focusOnDrawUntil = focusDeadline
-                        // Through the page's one announcer, which outlives the redraw this save brings, and says the
-                        // same words again on each save.
-                        Views.announce(savedNote)
-                        focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
+                        if (isStillHere) {
+                            draft.focusOnDrawUntil = focusDeadline
+                            // Through the page's one announcer, which outlives the redraw this save brings, and says the
+                            // same words again on each save.
+                            Views.announce(savedNote)
+                            focusRowOnDraw((Store.currentSignIn, m.matchId)) = focusDeadline
+                        }
                         Store.tournament.now().foreach(reload)
                     }
             }
