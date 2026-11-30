@@ -1256,9 +1256,10 @@ object Tournaments {
         /** Whether the caller has sent preferences for the match: the button then changes them. */
         val isSent: Var[Boolean] = Var(saved.isDefined)
 
-        /** What the form says it refuses, or the server did, and which roles' fields are wrong. */
+        /** What the form says it refuses, and which roles' rank or bid fields are wrong. */
         val problem: Var[Option[String]] = Var(None)
-        val invalid: Var[Set[GameRoleId]] = Var(Set.empty)
+        val invalidRanks: Var[Set[GameRoleId]] = Var(Set.empty)
+        val invalidBids: Var[Set[GameRoleId]] = Var(Set.empty)
 
         /** Whether the status line after a save is shown. */
         val isSaved: Var[Boolean] = Var(false)
@@ -1296,6 +1297,8 @@ object Tournaments {
         val legendId = s"preferences-${m.matchId.value}"
         val tipId = s"preferences-tip-${m.matchId.value}"
         val rankChoices = 0 :: roles.indices.map(_ + 1).toList
+        def fieldId(r: GameRoleId, isRank: Boolean): String =
+            s"preferences-${m.matchId.value}-${r.value}-${if (isRank) "rank" else "bid"}"
         def rankName(n: Int): String = n match {
             case 0 => "No preference"
             case 1 => "1st"
@@ -1304,8 +1307,10 @@ object Tournaments {
             case n => s"${n}th"
         }
 
-        /* The preferences the form holds, best first, or what is wrong with them. */
-        def drafted: Either[(String, Set[GameRoleId]), List[RolePreference]] = {
+        /* The preferences the form holds, best first, or what is wrong with them: the problem, and the roles whose rank
+         * fields (`isRank`) or bid fields are wrong. */
+        case class Refusal(problem: String, roles: Set[GameRoleId], isRank: Boolean = false)
+        def drafted: Either[Refusal, List[RolePreference]] = {
             val ranked = roles.filter(r => draft.ranks(r).now() > 0).sortBy(r => draft.ranks(r).now())
             val typed = ranked.map(r => r -> draft.bids(r).now().trim)
             val twice = ranked.groupBy(r => draft.ranks(r).now()).values.filter(_.sizeIs > 1).flatten.toSet
@@ -1314,22 +1319,28 @@ object Tournaments {
             lazy val outOfRange = preferences.filter(_.bid.exists(b => !bids.isAllowed(b))).map(_.gameRoleId).toSet
             lazy val outOfOrder =
                 preferences.zip(preferences.drop(1)).find((above, below) => bids.compare(below.bid, above.bid) > 0)
-            if (twice.nonEmpty) Left(ErrorText.round.roleRankedTwice -> twice)
-            else if (notNumbers.nonEmpty) Left(ErrorText.competitionForm.bidNotANumber -> notNumbers)
+            if (twice.nonEmpty) Left(Refusal(ErrorText.round.roleRankedTwice, twice, isRank = true))
+            else if (notNumbers.nonEmpty) Left(Refusal(ErrorText.competitionForm.bidNotANumber, notNumbers))
             else if (outOfRange.nonEmpty)
                 Left(
-                  bids.maxBid.fold(ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString))(most =>
-                      ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
-                  ) -> outOfRange
+                  Refusal(
+                    bids.maxBid.fold(ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString))(most =>
+                        ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
+                    ),
+                    outOfRange
+                  )
                 )
             else
                 outOfOrder match {
                     case Some((above, below)) =>
                         Left(
-                          ErrorText.round.bidsOutOfOrder(
-                            lower = roleName.getOrElse(below.gameRoleId, ""),
-                            higher = roleName.getOrElse(above.gameRoleId, "")
-                          ) -> Set(below.gameRoleId)
+                          Refusal(
+                            ErrorText.round.bidsOutOfOrder(
+                              lower = roleName.getOrElse(below.gameRoleId, ""),
+                              higher = roleName.getOrElse(above.gameRoleId, "")
+                            ),
+                            Set(below.gameRoleId)
+                          )
                         )
                     case None => Right(preferences)
                 }
@@ -1337,12 +1348,19 @@ object Tournaments {
 
         def send(busy: Var[Boolean]): Unit =
             drafted match {
-                case Left((problem, wrong)) =>
-                    draft.problem.set(Some(problem))
-                    draft.invalid.set(wrong)
+                case Left(refusal) =>
+                    draft.problem.set(Some(refusal.problem))
+                    draft.invalidRanks.set(if (refusal.isRank) refusal.roles else Set.empty)
+                    draft.invalidBids.set(if (refusal.isRank) Set.empty else refusal.roles)
+                    // To the first field the problem is about, in the form's order, so nobody has to hunt for it.
+                    roles
+                        .find(refusal.roles.contains)
+                        .flatMap(r => Option(dom.document.getElementById(fieldId(r, isRank = refusal.isRank))))
+                        .foreach { case el: dom.HTMLElement => el.focus(); case _ => () }
                 case Right(preferences) =>
                     draft.problem.set(None)
-                    draft.invalid.set(Set.empty)
+                    draft.invalidRanks.set(Set.empty)
+                    draft.invalidBids.set(Set.empty)
                     Store.runSignedIn(
                       ApiClient.statePreferences(
                         gameId = t.gameId,
@@ -1385,7 +1403,7 @@ object Tournaments {
             )(span(Headings.tournaments.preferences))
           ),
           roles.flatMap(r => roleName.get(r).map(r -> _)).map { (r, name) =>
-              val isWrong = draft.invalid.signal.map(w => if (w.contains(r)) "true" else "false")
+              def isWrong(of: Var[Set[GameRoleId]]) = of.signal.map(w => if (w.contains(r)) "true" else "false")
               div(
                 cls := "row",
                 strong(name),
@@ -1394,7 +1412,8 @@ object Tournaments {
                   span(cls := "sr-only", s"$name: "),
                   Labels.competition.preference,
                   select(
-                    aria.invalid <-- isWrong,
+                    idAttr := fieldId(r, isRank = true),
+                    aria.invalid <-- isWrong(draft.invalidRanks),
                     onChange.mapToValue --> (v => draft.ranks(r).set(v.toIntOption.getOrElse(0))),
                     rankChoices
                         .map(n => option(value := n.toString, rankName(n), selected := draft.ranks(r).now() == n))
@@ -1410,7 +1429,8 @@ object Tournaments {
                     inputMode := "numeric",
                     minAttr := bids.minBid.toString,
                     bids.maxBid.fold(emptyMod)(most => maxAttr := most.toString),
-                    aria.invalid <-- isWrong,
+                    idAttr := fieldId(r, isRank = false),
+                    aria.invalid <-- isWrong(draft.invalidBids),
                     // Only a ranked role can carry a bid.
                     disabled <-- draft.ranks(r).signal.map(_ == 0),
                     controlled(value <-- draft.bids(r).signal, onInput.mapToValue --> draft.bids(r))
