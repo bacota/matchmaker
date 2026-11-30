@@ -1919,6 +1919,11 @@ object Tournaments {
                 } else emptyNode
               ),
           h4(Headings.tournaments.settings),
+          checkbox(
+            caption = labelOf("competition.autoStart", Labels.competition.autoStart),
+            v = autoStart,
+            tip = tipOf("competition.autoStart", Tips.competition.autoStart)
+          ),
           if (existing.isDefined) emptyNode
           else {
               val joinCaption = labelOf("competition.join", Labels.competition.join)
@@ -2000,11 +2005,6 @@ object Tournaments {
             caption = labelOf("competition.live", Labels.competition.live),
             v = live,
             tip = tipOf("competition.live", Tips.competition.live)
-          ),
-          checkbox(
-            caption = labelOf("competition.autoStart", Labels.competition.autoStart),
-            v = autoStart,
-            tip = tipOf("competition.autoStart", Tips.competition.autoStart)
           ),
           number(
             caption = labelOf("competition.entries", Labels.competition.entries),
