@@ -2008,11 +2008,6 @@ object Tournaments {
             v = live,
             tip = tipOf("competition.live", Tips.competition.live)
           ),
-          number(
-            caption = labelOf("competition.entries", Labels.competition.entries),
-            v = entries,
-            tip = tipOf("competition.entries", Tips.competition.entries)
-          ),
           timeField(
             field = "competition.timeLimit",
             caption = Labels.competition.timeLimit,
@@ -2033,6 +2028,11 @@ object Tournaments {
                 unit = turnUnit
               )
           else emptyNode,
+          number(
+            caption = labelOf("competition.entries", Labels.competition.entries),
+            v = entries,
+            tip = tipOf("competition.entries", Tips.competition.entries)
+          ),
           // The game's own settings, as a challenge offers them: copied to every match, and so to the engine.
           GameSettingsFields.parameterFields(game, parameters),
           h5(Headings.tournaments.optionalSettings),
