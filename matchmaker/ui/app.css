@@ -972,7 +972,7 @@ button:disabled {
 
 /* ...except where the gap is already the space between them, or the buttons are stacked, where the
    margin would only indent the second one onwards. Later than the rule above, which it ties. */
-:where(.error, .completed-steps, .match-table td.board .controls, .menu, .menu > div, .menu-game, .alternatives) > * {
+:where(.error, .completed-steps, .match-table td.board .controls, .menu, .menu > div, .menu-game, .alternatives, .new-competition) > * {
   margin-inline-start: 0;
 }
 
