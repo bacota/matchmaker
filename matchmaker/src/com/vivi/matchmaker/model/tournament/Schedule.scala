@@ -1,9 +1,11 @@
 package com.vivi.matchmaker.model.tournament
 
 /** A seat in a scheduled match: who sits in it and, unless they are to choose, the role they play. `chooseOrder` is
-  * their place in the order of choosing, 0 first, for a seat whose role is chosen.
+  * their place in the order of choosing, 0 first, for a seat whose role is chosen; every seat of a match whose roles
+  * are bid for is 0, since they all answer at once. `bid` is the price a seat given its role by rotation holds it at in
+  * a game whose roles are bid for: 0, since nobody bid.
   */
-case class SeatPlan(entrant: Long, role: Option[Int], chooseOrder: Option[Int] = None)
+case class SeatPlan(entrant: Long, role: Option[Int], chooseOrder: Option[Int] = None, bid: Option[Int] = None)
 
 /** A match a pool will play: its number within the pool, the slot of the pool's schedule it is played in (every match
   * of a slot is played in the same round, and a slot is not begun until the one before it is finished), and its seats.
@@ -61,8 +63,13 @@ object Schedule {
                 (0 until passes).toList.flatMap { pass =>
                     subsets.map { subset =>
                         if (rotate)
+                            // Rotation means no bids: every seat holds its role at 0.
                             subset.zipWithIndex.map((e, i) =>
-                                SeatPlan(entrant = e, role = Some(seating((i + pass) % size).id))
+                                SeatPlan(
+                                  entrant = e,
+                                  role = Some(seating((i + pass) % size).id),
+                                  bid = Option.when(game.roleBids.isDefined)(0)
+                                )
                             )
                         else roles(subset = subset, seating = seating.take(size), game = game)
                     }
@@ -76,13 +83,16 @@ object Schedule {
     }
 
     /** The roles of a match whose roles are not rotated: none in a game without roles, whose seats are all alike;
-      * chosen, the strongest seed choosing first, in a tournament whose seats always choose; by preference where any
-      * role has a preference level, the most preferred to the strongest seed; and otherwise chosen
-      * (`tournament-design.md`, "Choice of Roles"). `subset` is in seed order. A match of one seat has nothing to
-      * choose between.
+      * ranked and bid for by every seat at once, in a game whose roles are bid for, whatever the preference levels and
+      * the tournament's choice of roles say (design/role-bids-plan.md); chosen, the strongest seed choosing first, in a
+      * tournament whose seats always choose; by preference where any role has a preference level, the most preferred to
+      * the strongest seed; and otherwise chosen (`tournament-design.md`, "Choice of Roles"). `subset` is in seed order.
+      * A match of one seat has nothing to choose between.
       */
     def roles(subset: List[Long], seating: List[TournamentRole], game: TournamentGame): List[SeatPlan] =
         if (game.isRoleless) subset.map(e => SeatPlan(entrant = e, role = None))
+        else if (game.roleBids.isDefined && subset.sizeIs > 1)
+            subset.map(e => SeatPlan(entrant = e, role = None, chooseOrder = Some(0)))
         else if (game.hasRoleChoice && subset.sizeIs > 1)
             subset.zipWithIndex.map((e, i) => SeatPlan(entrant = e, role = None, chooseOrder = Some(i)))
         else if (seating.exists(_.preferenceLevel.isDefined)) {

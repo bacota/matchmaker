@@ -113,4 +113,44 @@ class ScheduleSpec extends ScalaCheckSuite {
             assert(matches.flatMap(_.seats).forall(s => s.role.isEmpty && s.chooseOrder.isEmpty))
         }
     }
+
+    test("a bidding game puts every seat of a match at order 0, whatever the preference levels and choice of roles") {
+        val preferring = twoPlayer.copy(
+          roles = List(
+            TournamentRole(id = 1, roleType = com.vivi.matchmaker.model.RoleType.Required, preferenceLevel = Some(1)),
+            TournamentRole(id = 2, roleType = com.vivi.matchmaker.model.RoleType.Required, preferenceLevel = Some(5))
+          ),
+          roleBids = Some(com.vivi.matchmaker.model.BidWins.Low)
+        )
+        val expected =
+            List(
+              SeatPlan(entrant = 3L, role = None, chooseOrder = Some(0)),
+              SeatPlan(entrant = 7L, role = None, chooseOrder = Some(0))
+            )
+        assertEquals(
+          Schedule.roles(subset = List(3L, 7L), seating = preferring.seatingRoles, game = preferring),
+          expected
+        )
+        val choosing = preferring.copy(hasRoleChoice = true)
+        assertEquals(Schedule.roles(subset = List(3L, 7L), seating = choosing.seatingRoles, game = choosing), expected)
+        val unrotated =
+            Schedule.roundRobin(members = members(3), game = preferring, rotateRoles = false, concurrent = 1)
+        assert(unrotated.nonEmpty)
+        assert(unrotated.forall(_.seats.forall(s => s.role.isEmpty && s.chooseOrder.contains(0) && s.bid.isEmpty)))
+    }
+
+    test(
+      "a rotating round robin of a bidding game seats every pass by rotation at a bid of 0, as many matches as ever"
+    ) {
+        val bidding = game(roles = 2).copy(roleBids = Some(com.vivi.matchmaker.model.BidWins.High))
+        for (n <- 2 to 5) {
+            val rotated = Schedule.roundRobin(members = members(n), game = bidding, rotateRoles = true, concurrent = 1)
+            assertEquals(rotated.size.toLong, Schedule.matchCount(n = n, game = bidding, rotateRoles = true))
+            assertEquals(rotated.size.toLong, Schedule.matchCount(n = n, game = twoPlayer, rotateRoles = true))
+            assert(rotated.forall(_.seats.forall(s => s.role.isDefined && s.chooseOrder.isEmpty && s.bid.contains(0))))
+        }
+        // Without bids a rotated seat holds no price at all.
+        val plain = Schedule.roundRobin(members = members(3), game = twoPlayer, rotateRoles = true, concurrent = 1)
+        assert(plain.forall(_.seats.forall(_.bid.isEmpty)))
+    }
 }

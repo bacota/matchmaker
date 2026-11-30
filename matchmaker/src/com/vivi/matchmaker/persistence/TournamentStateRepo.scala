@@ -363,20 +363,20 @@ class TournamentStateRepo(session: Session[IO]) {
     // has no owner: it forfeits before play and is told nothing. The player, role and turn to choose may each be
     // missing, so they are array literals: see `nullable`.
     private val insertSeats: Command[
-      (GameId, String, TournamentId, Arr[Long], Arr[Long], String, String, Arr[Long], String, GameId)
+      (GameId, String, TournamentId, Arr[Long], Arr[Long], String, String, Arr[Long], String, String, GameId)
     ] =
         sql"""INSERT INTO participant (game_id, participant_id, match_id, game_type, player_id, is_pending, due,
-              game_role_id, tournament_id, entrant_id, choose_order, is_notified_of_match_started,
+              game_role_id, tournament_id, entrant_id, choose_order, bid, is_notified_of_match_started,
               is_notified_of_turn_taken, is_notified_of_your_turn, is_notified_of_match_ended)
           OVERRIDING SYSTEM VALUE
           SELECT $gameId, u.participant_id, u.match_id, $text, u.player_id, false, NULL,
-                 u.game_role_id, $tournamentId, u.entrant_id, u.choose_order,
+                 u.game_role_id, $tournamentId, u.entrant_id, u.choose_order, u.bid,
                  COALESCE(pg.is_notified_of_match_started, pl.is_notified_of_match_started, TRUE),
                  COALESCE(pg.is_notified_of_turn_taken, pl.is_notified_of_turn_taken, TRUE),
                  COALESCE(pg.is_notified_of_your_turn, pl.is_notified_of_your_turn, TRUE),
                  COALESCE(pg.is_notified_of_match_ended, pl.is_notified_of_match_ended, TRUE)
-          FROM unnest(${_int8}, ${_int8}, $text::int8[], $text::int4[], ${_int8}, $text::int4[])
-              AS u (participant_id, match_id, player_id, game_role_id, entrant_id, choose_order)
+          FROM unnest(${_int8}, ${_int8}, $text::int8[], $text::int4[], ${_int8}, $text::int4[], $text::int4[])
+              AS u (participant_id, match_id, player_id, game_role_id, entrant_id, choose_order, bid)
               LEFT JOIN player pl ON pl.player_id = u.player_id
               LEFT JOIN player_game pg ON pg.player_id = pl.player_id AND pg.game_id = $gameId""".command
 
@@ -648,8 +648,9 @@ class TournamentStateRepo(session: Session[IO]) {
     }
 
     /* The seats of new matches, each with the id drawn for it: who plays it now (its player, or its character's
-     * current owner), the role it was given or none while it is to be chosen, and its turn to choose -- with its
-     * subtype, a player's or a character's seat. */
+     * current owner), the role it was given or none while it is to be chosen, its turn to choose, and the price it
+     * holds a role given by rotation at in a game whose roles are bid for -- with its subtype, a player's or a
+     * character's seat. */
     private def writeSeats(
         game: GameId,
         tournament: TournamentId,
@@ -672,6 +673,7 @@ class TournamentStateRepo(session: Session[IO]) {
             nullable(rows.map(_._3.role)),
             arr(rows.map(_._3.entrant)),
             nullable(rows.map(_._3.chooseOrder)),
+            nullable(rows.map(_._3.bid)),
             game
           )
         ) *>

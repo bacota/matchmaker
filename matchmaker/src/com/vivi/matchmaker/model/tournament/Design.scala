@@ -112,13 +112,16 @@ case class OpenSeats(minPlayers: Int, maxPlayers: Option[Int], playersPerMatch: 
   *
   * `roles` are all the game's roles in the order the game lists them, empty for a game without roles, which has `open`
   * instead. `hasRoleChoice` is the tournament's, not the game's: every match's seats choose their roles, whatever the
-  * game says about them — in a game that has roles to choose.
+  * game says about them — in a game that has roles to choose. `roleBids` is the game's, for a game whose players bid
+  * for its roles: which bid wins. Its matches' seats then rank and bid instead of choosing, unless the format rotates
+  * the roles.
   */
 case class TournamentGame(
     roles: List[TournamentRole],
     moveType: com.vivi.matchmaker.model.MoveType,
     hasRoleChoice: Boolean = false,
-    open: Option[OpenSeats] = None
+    open: Option[OpenSeats] = None,
+    roleBids: Option[com.vivi.matchmaker.model.BidWins] = None
 ) {
     import com.vivi.matchmaker.model.RoleType
 
@@ -182,7 +185,8 @@ object TournamentGame {
           moveType = game.moveType,
           open = game.fewestPlayers.map(least =>
               OpenSeats(minPlayers = least, maxPlayers = game.mostSeats, playersPerMatch = playersPerMatch)
-          )
+          ),
+          roleBids = game.roleBids.map(_.wins)
         )
 }
 
