@@ -350,18 +350,7 @@ class FormatSpec extends FunSuite {
         )
         val empty = TournamentJson.HomeScreen(
           due = Seq.empty,
-          completed = Json.MyCompletedPage(
-            page = CompletedPage(
-              matches = Seq.empty,
-              frame = CompletedFrame.Day,
-              page = 0,
-              asOf = Instant.parse("2030-01-08T00:00:00Z"),
-              from = Instant.parse("2030-01-07T00:00:00Z"),
-              until = Instant.parse("2030-01-08T00:00:00Z"),
-              hasOlder = false
-            ),
-            results = Seq.empty
-          ),
+          completed = None,
           myTournaments = Seq.empty,
           myEndedTournaments = Seq.empty,
           tournamentChoices = Seq.empty,
@@ -370,8 +359,22 @@ class FormatSpec extends FunSuite {
         )
         assertEquals(read[TournamentJson.HomeScreen](write(empty)), empty)
 
+        val window = Json.MyCompletedPage(
+          page = CompletedPage(
+            matches = Seq.empty,
+            frame = CompletedFrame.Day,
+            page = 0,
+            asOf = Instant.parse("2030-01-08T00:00:00Z"),
+            from = Instant.parse("2030-01-07T00:00:00Z"),
+            until = Instant.parse("2030-01-08T00:00:00Z"),
+            hasOlder = false
+          ),
+          results = Seq.empty
+        )
+
         val full = empty.copy(
           due = Seq(summary),
+          completed = Some(window),
           tournamentChoices = Seq(
             TournamentChoice(
               gameId = GameId(1),

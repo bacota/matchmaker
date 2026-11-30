@@ -1162,21 +1162,22 @@ object Store {
       * the list the screen shows, if it shows one of the caller's (`completedFor`): every game's on the main page, a
       * game's on its screen.
       *
-      * On a screen that shows none of those, the request still carries a window, the main page's, and nothing is
-      * committed from it. The ended competitions are asked for the frame chosen now; a change of frame asked meanwhile
-      * is that list's newer question, so this answer's part for it is dropped.
+      * On a screen that shows none of those, the window is left out of the request. The ended competitions are asked
+      * for the frame chosen now; a change of frame asked meanwhile is that list's newer question, so this answer's part
+      * for it is dropped.
       */
     def loadHome(page: Int, asOf: Option[java.time.Instant]): Future[Unit] = {
         val list = completedFor(Store.page.now())
-        val query =
-            CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = list.flatMap(_.gameId))
+        val query = list.map(shown =>
+            CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = shown.gameId)
+        )
         val frame = endedFrame.now()
         val sections = Seq[Section[TournamentJson.HomeScreen]](
           Section(fetch = Fetch.Due, commit = home => due.set(home.due))
         ) ++ list.map(shown =>
             Section[TournamentJson.HomeScreen](
               fetch = Fetch.Completed(shown),
-              commit = home => showWindow(list = shown, answer = home.completed)
+              commit = home => home.completed.foreach(answer => showWindow(list = shown, answer = answer))
             )
         ) ++ Seq[Section[TournamentJson.HomeScreen]](
           Section(fetch = Fetch.MyTournaments, commit = home => myTournaments.set(home.myTournaments)),

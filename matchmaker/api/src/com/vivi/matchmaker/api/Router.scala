@@ -186,10 +186,11 @@ object Router {
             /* The main page's one request: every list it shows but `/me` and `/me/matches`, which stay
              * apart (`HomeScreenService`). The query is `/me/matches/completed`'s, for the completed
              * list, a `gameId` in it narrowing that list to one game; `endedFrame` is
-             * `/me/tournaments/ended`'s `frame`, a day if not given. The per-list routes stay, for each
+             * `/me/tournaments/ended`'s `frame`, a day if not given. `completed=none` leaves the completed
+             * list out, for a screen that shows none of the caller's. The per-list routes stay, for each
              * section's refresh, its paging, and the reloads after an action. */
             case ("GET", "me" :: "home" :: Nil) =>
-                withCompletedQuery(request)(query =>
+                def home(query: Option[CompletedQuery]): IO[Response] =
                     withEndedFrame(request.query.get("endedFrame"))(endedFrame =>
                         gameScope(services, request).flatMap(games =>
                             ok(
@@ -203,7 +204,7 @@ object Router {
                                   .map(home =>
                                       TournamentJson.HomeScreen(
                                         due = home.due,
-                                        completed = myCompletedPage(home.history),
+                                        completed = home.history.map(myCompletedPage),
                                         myTournaments = home.myTournaments,
                                         myEndedTournaments = home.myEndedTournaments,
                                         tournamentChoices = home.tournamentChoices,
@@ -214,6 +215,8 @@ object Router {
                             )
                         )
                     )
+                withSection(request, "completed")(wanted =>
+                    if (wanted) withCompletedQuery(request)(query => home(Some(query))) else home(None)
                 )
 
             /* Finding somebody, and then looking at them. Three routes and no body between them:
@@ -1156,6 +1159,15 @@ object Router {
 
     /* How far back the ended competitions go: a day if not given, and a frame that is not one refused. The error names
      * `frame`, which is what `/me/tournaments/ended` calls it and what `/me/home`'s `endedFrame` is. */
+    /* `?<name>=none` leaves a section out of a screen's answer, for a screen that does not show it; `f` is told whether
+     * it is wanted. Any other value is the request's mistake. */
+    private def withSection(request: Request, name: String)(f: Boolean => IO[Response]): IO[Response] =
+        request.query.get(name) match {
+            case None         => f(true)
+            case Some("none") => f(false)
+            case Some(raw)    => IO.pure(Errors.badRequest(ErrorText.request.invalid(raw = raw, what = name)))
+        }
+
     private def withEndedFrame(raw: Option[String])(f: CompletedFrame => IO[Response]): IO[Response] =
         raw match {
             case None => f(CompletedFrame.Day)

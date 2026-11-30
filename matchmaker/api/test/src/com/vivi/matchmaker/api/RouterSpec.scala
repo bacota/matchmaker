@@ -159,6 +159,7 @@ class RouterSpec extends FunSuite {
     test("the main page's window or ended frame not well formed is a bad request") {
         assertEquals(dispatch(request(method = "GET", path = "/me/home?frame=fortnight")).statusCode, 400)
         assertEquals(dispatch(request(method = "GET", path = "/me/home?endedFrame=fortnight")).statusCode, 400)
+        assertEquals(dispatch(request(method = "GET", path = "/me/home?completed=some")).statusCode, 400)
     }
 
     // A player's and a character's page read their finished list's window as its own route does, and refuse it alike.

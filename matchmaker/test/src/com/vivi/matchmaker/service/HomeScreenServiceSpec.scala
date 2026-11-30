@@ -2,6 +2,7 @@ package com.vivi.matchmaker.service
 
 import scala.concurrent.duration._
 import cats.effect.IO
+import cats.syntax.traverse._
 import cats.effect.unsafe.implicits.global
 import java.time.Instant
 import munit.FunSuite
@@ -119,7 +120,7 @@ class HomeScreenServiceSpec extends FunSuite {
 
     private def homeFor(
         caller: Player,
-        query: CompletedQuery = CompletedQuery(),
+        query: Option[CompletedQuery] = Some(CompletedQuery()),
         endedFrame: CompletedFrame = CompletedFrame.Day,
         scope: GameScope = GameScope.All
     ): IO[HomeSections] =
@@ -133,14 +134,16 @@ class HomeScreenServiceSpec extends FunSuite {
     /* Every section as its own service call answers it, the history measured from `asOf`. */
     private def separately(
         caller: Player,
-        query: CompletedQuery,
+        query: Option[CompletedQuery],
         endedFrame: CompletedFrame,
         scope: GameScope
     ): IO[HomeSections] = {
         val id = caller.externalId
         for {
             due <- services.matches.due(id, scope)
-            history <- services.matches.completedWithResults(callerExternalId = id, games = scope, query = query)
+            history <- query.traverse(window =>
+                services.matches.completedWithResults(callerExternalId = id, games = scope, query = window)
+            )
             mine <- services.tournaments.mine(id, scope)
             ended <- services.tournaments.endedOwned(callerExternalId = id, frame = endedFrame, games = scope)
             choices <- services.rounds.choicesFor(id, scope)
@@ -165,7 +168,7 @@ class HomeScreenServiceSpec extends FunSuite {
         val expected = run(
           separately(
             caller = f.player,
-            query = CompletedQuery(asOf = Some(home.history.page.asOf)),
+            query = home.history.map(history => CompletedQuery(asOf = Some(history.page.asOf))),
             endedFrame = CompletedFrame.Day,
             scope = scope
           )
@@ -173,7 +176,7 @@ class HomeScreenServiceSpec extends FunSuite {
         assertEquals(home, expected)
         // And the fixture is what it says, so that the comparison above is of something.
         assertEquals(home.due.map(_.gameId).toSet, Set(f.first.gameId, f.second.gameId))
-        assertEquals(home.history.page.matches.map(_.gameId).toSet, Set(f.first.gameId, f.second.gameId))
+        assertEquals(home.history.map(_.page.matches.map(_.gameId).toSet), Some(Set(f.first.gameId, f.second.gameId)))
         assert(home.myTournaments.nonEmpty)
         assertEquals(home.myEndedTournaments.size, 1)
         assertEquals(home.games.map(_.gameId).toSet, Set(f.first.gameId, f.second.gameId))
@@ -181,11 +184,22 @@ class HomeScreenServiceSpec extends FunSuite {
 
     test("the query's game narrows the history to that game, and only the history") {
         val f = fixture
-        val home = run(homeFor(caller = f.player, query = CompletedQuery(gameId = Some(f.second.gameId))))
-        assert(home.history.page.matches.nonEmpty)
-        assertEquals(home.history.page.matches.map(_.gameId).toSet, Set(f.second.gameId))
-        assertEquals(home.history.results.map(_.gameId).toSet, Set(f.second.gameId))
+        val home = run(homeFor(caller = f.player, query = Some(CompletedQuery(gameId = Some(f.second.gameId)))))
+        val history = home.history.get
+        assert(history.page.matches.nonEmpty)
+        assertEquals(history.page.matches.map(_.gameId).toSet, Set(f.second.gameId))
+        assertEquals(history.results.map(_.gameId).toSet, Set(f.second.gameId))
         assert(home.due.map(_.gameId).contains(f.first.gameId))
+    }
+
+    test("no query leaves the history out, and only the history") {
+        val f = fixture
+        val scope = GameScope.Only(Set(f.first.gameId, f.second.gameId))
+        val home = run(homeFor(caller = f.player, query = None, scope = scope))
+        assertEquals(home.history, None)
+        val expected = run(separately(caller = f.player, query = None, endedFrame = CompletedFrame.Day, scope = scope))
+        assertEquals(home, expected)
+        assert(home.due.nonEmpty)
     }
 
     test("the ended frame decides which ended competitions are included") {
@@ -204,7 +218,7 @@ class HomeScreenServiceSpec extends FunSuite {
               .home(
                 callerExternalId = stranger,
                 scope = GameScope.All,
-                query = CompletedQuery(),
+                query = Some(CompletedQuery()),
                 endedFrame = CompletedFrame.Day
               )
               .attempt

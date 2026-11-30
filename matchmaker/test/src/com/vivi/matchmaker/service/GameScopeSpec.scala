@@ -317,12 +317,12 @@ class GameScopeSpec extends FunSuite {
             services.homeScreen.home(
               callerExternalId = f.player.externalId,
               scope = games,
-              query = CompletedQuery(),
+              query = Some(CompletedQuery()),
               endedFrame = CompletedFrame.Day
             )
         check("home due")(home(_).map(_.due.map(_.gameId)))
-        check("home history")(home(_).map(_.history.page.matches.toList.map(_.gameId)))
-        check("home history results")(home(_).map(_.history.results.map(_.gameId)))
+        check("home history")(home(_).map(_.history.toList.flatMap(_.page.matches.map(_.gameId))))
+        check("home history results")(home(_).map(_.history.toList.flatMap(_.results.map(_.gameId))))
         check("home myTournaments")(home(_).map(_.myTournaments.map(_.tournament.gameId)))
         check("home myEndedTournaments")(home(_).map(_.myEndedTournaments.map(_.tournament.gameId)))
         check("home tournamentChoices")(home(_).map(_.tournamentChoices.map(_.gameId)))
