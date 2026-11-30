@@ -2064,7 +2064,10 @@ object Tournaments {
           div(
             cls := "row",
             busyButton(
-              label = if (existing.isDefined) Buttons.tournaments.save else Buttons.tournaments.create,
+              label =
+                  if (existing.isDefined) Buttons.tournaments.save
+                  else if (isChallenge) Buttons.tournaments.issueChallenge
+                  else Buttons.tournaments.createTournament,
               busy = savingBusy(game.gameId, existing)
             )(busy =>
                 hasTriedSaving.set(true)
