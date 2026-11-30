@@ -253,6 +253,16 @@ During a stage in which `rotate_roles` is `false` and  `Game.unimportant_roles` 
 If the game turn type is sequential then the time each participant
 spends choosing a role counts against each player's clock.
 
+A game may instead have its players **bid** for its roles (`game.bid_wins`, design/role-bids-plan.md). In a game that
+bids, every match that does not rotate its roles has its players state their preferences, all at once, in place of
+choosing in seed order: this replaces both the roles' preference levels and the competition's "choose roles". Each
+player ranks some or all of the roles, best first, and may bid on any role they rank; a ranked role with no bid is a
+preference that costs nothing, and ranking none is no preference. A player may change their answer until the last
+player has sent theirs, or the clock to choose runs out and forfeits whoever has not. The roles are then handed out by
+bid size, the best bid first whatever rank it was made at, each winner paying one point better than the best bid of
+the others still without a role who ranked it better than last; the roles nobody claimed are drawn at random. A
+stage that rotates roles has no bidding: every seat holds its role at no cost.
+
 
 # Standard Tournament Designs
 

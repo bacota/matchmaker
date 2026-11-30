@@ -101,7 +101,8 @@ most is always started by its owner -- a manual start with automatic rounds. The
 setting; an owner who started one by hand turns `isAutoStarted` on while it is under way.
 
 Roles are chosen after a challenge starts, in seed order, never at acceptance — `has_role_choice` on the tournament
-and its model.
+and its model — or ranked and bid for, in a game whose roles are bid for (`game.bid_wins`), unless the format rotates
+them.
 
 In tests, `Challenges.offeredIn(game)` offers the model, and `Challenges.startedMatch` plays the real flow, waiting for
 the asynchronous round and match. `TestMatches` writes a match or seat directly, and `TestServices.servicesInline`
