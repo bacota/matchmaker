@@ -241,10 +241,8 @@ object CognitoIdp {
         )
         init.body = ujson.write(payload)
 
-        dom
-            .fetch(endpoint, init)
-            .toFuture
-            .flatMap(response => response.text().toFuture.map(body => (response.status, body)))
+        Fetching
+            .withTimeout(endpoint, init)(response => response.text().toFuture.map(body => (response.status, body)))
             .recoverWith { case error => Future.failed(IdpUnavailable(error.getMessage)) }
             .flatMap {
                 case (status, body) if status >= 200 && status < 300 => Future.successful(body)

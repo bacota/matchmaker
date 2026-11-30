@@ -419,10 +419,10 @@ object Auth {
         init.headers = js.Dictionary("content-type" -> "application/x-www-form-urlencoded")
         init.body = form.toString
 
-        dom
-            .fetch(s"${Config.current.hostedLoginUrl}/oauth2/token", init)
-            .toFuture
-            .flatMap(response => response.text().toFuture.map(body => (response.status, body)))
+        Fetching
+            .withTimeout(s"${Config.current.hostedLoginUrl}/oauth2/token", init)(response =>
+                response.text().toFuture.map(body => (response.status, body))
+            )
             .flatMap {
                 case (200, body)    => Future.successful(body)
                 case (status, body) => Future.failed(TokenError(status, body))

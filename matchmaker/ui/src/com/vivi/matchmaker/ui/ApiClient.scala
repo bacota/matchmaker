@@ -573,10 +573,10 @@ object ApiClient {
         }
         init.headers = headers
 
-        dom
-            .fetch(s"${Config.current.apiEndpoint}$path", init)
-            .toFuture
-            .flatMap(response => response.text().toFuture.map(text => (response.status, text)))
+        Fetching
+            .withTimeout(s"${Config.current.apiEndpoint}$path", init)(response =>
+                response.text().toFuture.map(text => (response.status, text))
+            )
             .flatMap {
                 case (status, text) if status >= 200 && status < 300 => Future.successful((status, text))
                 case (status, text)                                  =>
