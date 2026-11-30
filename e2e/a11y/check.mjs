@@ -421,11 +421,12 @@ try {
             await page.getByRole("button", { name: openName, exact: true }).first().click();
             await settle();
         }],
-        ["new competition dialog", alice, async (page, settle) => {
+        // Each button opens its own dialog, with fields of its own, so each is checked.
+        ...["Issue Challenge", "Create Tournament"].map(caption => [`${caption} dialog`, alice, async (page, settle) => {
             await game(page, settle);
-            await page.getByRole("button", { name: "Issue Challenge or Create Tournament" }).click();
+            await page.getByRole("button", { name: caption, exact: true }).click();
             await page.getByRole("dialog").waitFor();
-        }],
+        }]),
         ["add a game form", alice, menu("Add a Game")],
         ["engine: match being played", null, visit(`${ENGINE}/matches/${playing}/play?as=${alice}`)],
         ["engine: finished match", null, visit(`${ENGINE}/matches/${finished}/play?as=${alice}`)],
