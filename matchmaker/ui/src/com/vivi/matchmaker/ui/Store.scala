@@ -732,8 +732,12 @@ object Store {
       * A game's screen is fetched on arrival, in one request (`loadGameScreen`), rather than held for every game at
       * once: a game nobody looks at costs nothing. Re-selecting the game already shown reloads it, which is the only
       * refresh this screen has as a whole; each section's own refresh asks its own route.
+      *
+      * Settles once what the screen asked for on arriving has answered: for a game, its one request and any history
+      * request asked meanwhile, which is what the menu's ↻ dims the history through; `Future.unit` for a screen that
+      * asks for nothing.
       */
-    def show(next: Page): Unit = {
+    def show(next: Page): Future[Unit] = {
         /* Leaving a screen closes the New Competition dialog and forgets who it was to invite.
          *
          * Both are one slot for the whole session -- there is one form open at a time and one player
@@ -754,22 +758,24 @@ object Store {
         // The completed list this screen shows, if it shows one of the caller's: asked for on arriving,
         // like the rest of what a screen needs, and again on arriving again, which is a refresh. A game's
         // comes with the rest of its screen.
-        next match {
-            case Page.OneGame(_) => ()
-            case _               => completedFor(next).foreach(showCompleted(_))
+        val history = next match {
+            case Page.OneGame(_) => Future.unit
+            case _               => completedFor(next).fold(Future.unit)(showCompleted(_))
         }
-        next match {
+        val screen = next match {
             case Page.OneTournament(gameId, tournamentId) =>
                 if (!tournament.now().exists(_.summary.tournament.tournamentId == tournamentId)) tournament.set(None)
-                reloadTournament(gameId, tournamentId)
+                val detail = reloadTournament(gameId, tournamentId)
                 // For its Edit form: the formats the game offers, and whether the caller administers the game, since
                 // only an admin may make it rated.
-                reloadTournamentModels(gameId)
+                val models = reloadTournamentModels(gameId)
                 refreshGameAdmins(gameId)
-                refreshBarredGames()
+                val barred = refreshBarredGames()
+                Future.sequence(Seq(detail, models, barred)).map(_ => ())
             case Page.OneGame(gameId) =>
-                loadGameScreen(gameId)
+                val loaded = loadGameScreen(gameId)
                 ensureGame(gameId)
+                loaded
             /* Emptied before the request rather than left holding the last player's matches: the
              * page is about to be headed with a different nickname, and rows from the player before
              * them under it would be read as theirs. `None` is what the sections show as loading. */
@@ -782,8 +788,9 @@ object Store {
                 characterProfile.set(None)
                 publicActive.set(Seq.empty)
                 reloadCharacterMatches(character)
-            case _ => ()
+            case _ => Future.unit
         }
+        history.zip(screen).map(_ => ())
     }
 
     /** Goes to a game's screen with the Issue Challenge dialog open, the challenge to invite one player.
@@ -1596,6 +1603,19 @@ object Store {
         load(ApiClient.characters(gameId), Fetch.Characters(gameId))(list =>
             charactersByGame.update(_.updated(gameId, list))
         )
+
+    /** Reads the caller's characters in a game again, and answers with what the store then holds: `None` when the fetch
+      * failed or its answer was dropped, for a newer one or for a session that has ended.
+      *
+      * For "Check again", which says what it found: one request, through `reload`, so a failure raises the banner as
+      * any list's does. Shaped as `showEndedFrame` is.
+      */
+    def reloadCharacters(gameId: GameId): Future[Option[Seq[Character[String]]]] = {
+        val fetch = Fetch.Characters(gameId)
+        reload(ApiClient.characters(gameId), fetch)(list => charactersByGame.update(_.updated(gameId, list))).map(_ =>
+            Option.when(outcomes.now().get(fetch).contains(true))(charactersByGame.now().getOrElse(gameId, Seq.empty))
+        )
+    }
 
 }
 

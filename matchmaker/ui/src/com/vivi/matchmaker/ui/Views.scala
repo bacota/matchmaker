@@ -451,10 +451,10 @@ object Views {
 
     /** A game's entry in the menu, with a button beside it that goes to the game's screen and reloads all of it.
       *
-      * Going to the screen reloads the challenges, characters and admins already (`Store.show`), and the admin's match
-      * list with them, since it is asked for again whenever its admins are. What it does not reload are the player's
-      * own lists, which the main page shares: those are re-read here, through the same flags their sections' own
-      * buttons use, so each one dims while it reloads.
+      * Going to the screen reloads everything the screen's one request carries (`Store.show`), the history included,
+      * which dims until that request has answered. The button also re-reads the caller's due and running lists, which
+      * the game's sections filter and the main page shares, through the same flags their sections' own buttons use, so
+      * each one dims while it reloads.
       */
     private def gameMenuItem(game: Game): HtmlElement =
         div(
@@ -470,10 +470,9 @@ object Views {
         )
 
     private def reloadGamePage(gameId: GameId): Unit = {
-        Store.show(Store.Page.OneGame(gameId))
+        refresh(MatchSections.refreshingCompleted, () => Store.show(Store.Page.OneGame(gameId)))
         refresh(MatchSections.refreshingDue, () => Store.reloadDue())
         refresh(MatchSections.refreshingActive, () => Store.reloadActive())
-        refresh(MatchSections.refreshingCompleted, () => Store.reloadCompleted())
     }
 
     private def menuItem(caption: String, target: Store.Page): HtmlElement = {

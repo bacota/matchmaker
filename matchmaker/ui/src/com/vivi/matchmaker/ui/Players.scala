@@ -315,7 +315,7 @@ object Players {
       * time at a time, fetched for the game that is opened, and the row does not fetch them all to count them.
       */
     private def publicGameRow(player: PublicPlayer, game: Game): HtmlElement = {
-        val expanded = Store.expandedPublicGame.signal.map(_.contains(game.gameId))
+        val expanded = Store.expandedPublicGame.signal.map(_.contains(game.gameId)).distinct
         val running = Store.publicActive.signal.map(_.filter(_.gameId == game.gameId))
 
         li(

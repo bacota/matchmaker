@@ -84,27 +84,31 @@ object Characters {
                         checked.set(None)
                         // The session that asked, checked when the answer comes rather than when it is
                         // used: an answer that outlives it -- a sign-out, or somebody else signed in
-                        // since -- is about the player who is gone, and must not reload, announce or
-                        // move focus for the one who is here. It comes back as `None` whether it
-                        // succeeded or failed, so not even its failure is reported to them.
+                        // since -- is about the player who is gone, and must not announce or move focus
+                        // for the one who is here.
+                        //
+                        // Busy held here rather than through `Store.run`, whose success clears every
+                        // banner: that would take down the one a failed reload has just raised.
                         val signIn = Store.currentSignIn
-                        val asked = ApiClient.characters(game.gameId).transform {
-                            case _ if !Store.isStillSignedInAs(signIn) => scala.util.Success(None)
-                            case answered                              => answered.map(Some(_))
-                        }
-                        Store.run(asked, busy) {
-                            case None => ()
-                            // Nothing found is what the store already holds, so there is nothing to
-                            // reload -- and reloading would only re-render this prompt for no reason.
-                            case Some(found) if found.isEmpty =>
-                                checked.set(Some("No character yet. Finish making one in the game."))
-                            case Some(found) =>
-                                checked.set(
-                                  Some(s"Found ${found.map(_.name).mkString(", ")}. You can now enter a competition.")
-                                )
-                                focusStatus()
-                                // Through the store's own load, which guards its own answer the same way.
-                                Store.refreshCharacters(game.gameId)
+                        busy.set(true)
+                        Store.reloadCharacters(game.gameId).onComplete { outcome =>
+                            busy.set(false)
+                            if (Store.isStillSignedInAs(signIn)) outcome.toOption.flatten match {
+                                // Failed or dropped: a failure has raised the banner, and a newer answer says
+                                // its own.
+                                case None => ()
+                                case Some(found) if found.isEmpty =>
+                                    checked.set(Some("No character yet. Finish making one in the game."))
+                                // The store holds them now, so this prompt has been replaced: focus goes to
+                                // the status line, which stays.
+                                case Some(found) =>
+                                    checked.set(
+                                      Some(
+                                        s"Found ${found.map(_.name).mkString(", ")}. You can now enter a competition."
+                                      )
+                                    )
+                                    focusStatus()
+                            }
                         }
                     }
                   )

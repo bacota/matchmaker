@@ -39,21 +39,43 @@ object Ratings {
               }
             )
 
-    /** The list itself, asked for when it is shown — which is only to an admin of the game. */
+    /** The list itself, asked for when it is shown — which is only to an admin of the game.
+      *
+      * Drawn with its heading from the start, so that a list that has not come, or could not, says so: "Loading…" while
+      * the first request is out, why it failed with the section's refresh to try again, and on a failed refresh the
+      * list as it was with why it could not be refreshed.
+      */
     private def adminMatchList(game: Game, player: PublicPlayer): HtmlElement = {
-        // `None` until the list has come back.
-        val matches = Var(Option.empty[Seq[GameMatch]])
+        // `None` until the first answer, then the last list that came back or, if none has, why not.
+        val matches = Var(Option.empty[Try[Seq[GameMatch]]])
+        // Why the last refresh failed while an older list is still shown, if it did. Cleared by the next
+        // answer, so that a list that loads on a retry is not shown beside the failure before it.
+        val loadError = Var(Option.empty[String])
         val refreshing = Var(false)
         // Mounts of this section, so that an answer to an earlier one is not written into a later one.
         var mount = 0
 
         /* Written only into this section, never the store: the page this sits in is rebuilt when the
          * store changes, and an answer that changed the store would rebuild it, remount this, and ask
-         * again. Dropped if it belongs to another mount or another sign-in. */
+         * again. Dropped if it belongs to another mount or another sign-in -- its failure as well as its
+         * answer. Settles either way, so that the refresh stops showing itself busy. */
         def fetch(asked: Int): Future[Unit] = {
             val signIn = Store.currentSignIn
-            ApiClient.gameMatches(game.gameId, Some(player.playerId)).map { found =>
-                if (asked == mount && Store.isStillSignedInAs(signIn)) matches.set(Some(found))
+            ApiClient.gameMatches(game.gameId, Some(player.playerId)).transform { outcome =>
+                if (asked == mount && Store.isStillSignedInAs(signIn)) outcome match {
+                    case Success(found) =>
+                        loadError.set(None)
+                        matches.set(Some(Success(found)))
+                    case Failure(error) =>
+                        matches.now() match {
+                            case Some(Success(_)) =>
+                                loadError.set(Some(ErrorText.loading.adminMatchesRefresh(error.getMessage)))
+                            case _ =>
+                                loadError.set(None)
+                                matches.set(Some(Failure(error)))
+                        }
+                }
+                Success(())
             }
         }
 
@@ -63,23 +85,32 @@ object Ratings {
               fetch(mount)
           },
           onUnmountCallback(_ => mount += 1),
-          child <-- matches.signal.map {
-              case None => emptyNode
-              case Some(found) =>
-                  refreshableSection(
-                    heading = Headings.ratings.friendlyOrRated,
-                    refreshing = refreshing,
-                    reload = () => fetch(mount),
-                    subsection = true,
-                    tip = Some(
-                      s"friendly-admin-tip-${game.gameId.value}" ->
-                          Tips.rankings.friendlyOrRated(nickname = player.nickname)
-                    )
-                  )(
-                    if (found.isEmpty) p(cls := "empty", "None yet.")
-                    else ul(found.map(adminMatchRow(game, _)))
-                  )
-          }
+          refreshableSection(
+            heading = Headings.ratings.friendlyOrRated,
+            refreshing = refreshing,
+            reload = () => fetch(mount),
+            subsection = true,
+            tip = Some(
+              s"friendly-admin-tip-${game.gameId.value}" ->
+                  Tips.rankings.friendlyOrRated(nickname = player.nickname)
+            )
+          )(
+            // Mounted with the section, so that what arrives in it is announced.
+            div(
+              aria.live := "polite",
+              cls := "empty",
+              child.text <-- matches.signal.combineWith(loadError.signal).map {
+                  case (None, _)                         => "Loading…"
+                  case (Some(Failure(_)), _)             => ErrorText.loading.adminMatches(nickname = player.nickname)
+                  case (Some(Success(_)), refreshFailed) => refreshFailed.getOrElse("")
+              }
+            ),
+            child <-- matches.signal.map {
+                case Some(Success(found)) =>
+                    if (found.isEmpty) p(cls := "empty", "None yet.") else ul(found.map(adminMatchRow(game, _)))
+                case _ => emptyNode
+            }
+          )
         )
     }
 
