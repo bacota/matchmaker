@@ -56,16 +56,17 @@ object Tournaments {
                     saving = savingBusy(game.gameId, None).signal
                   )
           },
+          // Above the open competitions rather than under their heading: making one is not part of that list.
+          div(
+            cls := "new-competition",
+            newCompetitionButton(kind = NewCompetition.Challenge, caption = Headings.tournaments.issueChallenge),
+            newCompetitionButton(kind = NewCompetition.Tournament, caption = Headings.tournaments.createTournament)
+          ),
           Views.refreshableSection(
             heading = Headings.tournaments.open,
             reload = () => Store.reloadTournaments(game.gameId),
             subsection = false
           )(
-            div(
-              cls := "new-competition",
-              newCompetitionButton(kind = NewCompetition.Challenge, caption = Headings.tournaments.issueChallenge),
-              newCompetitionButton(kind = NewCompetition.Tournament, caption = Headings.tournaments.createTournament)
-            ),
             listing(
               Store.tournamentsByGame.signal.map(_.getOrElse(game.gameId, Seq.empty)),
               Store.loading(Store.Fetch.Tournaments(game.gameId))
