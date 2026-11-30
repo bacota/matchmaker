@@ -1303,14 +1303,46 @@ object Tournaments {
         }
     }
 
-    /** What the caller has typed into a preferences form, by role: its rank, 0 for none, and its bid as typed. Held
-      * here rather than in the form, which the page draws afresh with every answer, so that a poll or a reload never
-      * undoes what is being typed. Filled from what the caller last sent as the form is first drawn, and again whenever
-      * the server's copy changes -- sent from another tab or device -- unless something typed here is still unsent.
+    /** What the caller has typed into a preferences form: a role and a bid as typed for each choice, best first, the
+      * first its preferred role and each after it its next choice. Held here rather than in the form, which the page
+      * draws afresh with every answer, so that a poll or a reload never undoes what is being typed. Filled from what
+      * the caller last sent as the form is first drawn, and again whenever the server's copy changes -- sent from
+      * another tab or device -- unless something typed here is still unsent.
       */
     private final class PreferencesDraft(roles: List[GameRoleId], saved: Option[List[RolePreference]]) {
-        val ranks: Map[GameRoleId, Var[Int]] = roles.map(r => r -> Var(0)).toMap
-        val bids: Map[GameRoleId, Var[String]] = roles.map(r => r -> Var("")).toMap
+
+        /** How many choices the form offers: one fewer than the roles, since the one role left is no choice. */
+        val choiceCount: Int = math.max(roles.size - 1, 1)
+        val choices: Vector[Var[Option[GameRoleId]]] = Vector.fill(choiceCount)(Var(None))
+        val bids: Vector[Var[String]] = Vector.fill(choiceCount)(Var(""))
+
+        /** The choices made, best first, with their bids as typed: those up to the first left empty. */
+        def chosen: List[(GameRoleId, String)] =
+            choices.indices.iterator
+                .map(i => choices(i).now().map(_ -> bids(i).now()))
+                .takeWhile(_.isDefined)
+                .flatten
+                .toList
+
+        private def fill(made: List[(GameRoleId, String)]): Unit =
+            choices.indices.foreach { i =>
+                val at = made.lift(i)
+                choices(i).set(at.map(_._1))
+                bids(i).set(at.fold("")(_._2))
+            }
+
+        /** Makes `role` the choice at `index`, or none. None leaves no choice after it; a role leaves the later choices
+          * standing, less the one that held it, which moves up the ones after.
+          */
+        def choose(index: Int, role: Option[GameRoleId]): Unit = {
+            val made = chosen
+            role match {
+                case None => fill(made.take(index))
+                case Some(r) =>
+                    val bid = made.lift(index).fold(bids(index).now())(_._2)
+                    fill(made.take(index) ++ ((r -> bid) :: made.drop(index + 1).filterNot(_._1 == r)))
+            }
+        }
 
         /** Whether the caller has sent preferences for the match: the button then changes them. */
         val isSent: Var[Boolean] = Var(false)
@@ -1326,11 +1358,13 @@ object Tournaments {
           */
         def takeSaved(server: Option[List[RolePreference]]): Unit =
             if (server.isDefined && server != lastSaved && !isEdited) {
-                val preferences = server.getOrElse(Nil)
-                roles.foreach { r =>
-                    ranks(r).set(preferences.indexWhere(_.gameRoleId == r) + 1)
-                    bids(r).set(preferences.find(_.gameRoleId == r).flatMap(_.bid).fold("")(_.toString))
-                }
+                fill(
+                  server
+                      .getOrElse(Nil)
+                      .filter(p => roles.contains(p.gameRoleId))
+                      .take(choiceCount)
+                      .map(p => p.gameRoleId -> p.bid.fold("")(_.toString))
+                )
                 lastSaved = server
                 isSent.set(true)
             }
@@ -1344,10 +1378,9 @@ object Tournaments {
 
         takeSaved(saved)
 
-        /** What the form says it refuses, and which roles' rank or bid fields are wrong. */
+        /** What the form says it refuses, and which choices' bid fields are wrong, by their place. */
         val problem: Var[Option[String]] = Var(None)
-        val invalidRanks: Var[Set[GameRoleId]] = Var(Set.empty)
-        val invalidBids: Var[Set[GameRoleId]] = Var(Set.empty)
+        val invalidBids: Var[Set[Int]] = Var(Set.empty)
 
         /** Whether the status line after a save is shown. */
         val isSaved: Var[Boolean] = Var(false)
@@ -1403,38 +1436,28 @@ object Tournaments {
         val busy = heldBusy(s"state preferences in $key")
         val legendId = s"preferences-$key"
         val tipId = s"preferences-tip-$key"
-        val rankChoices = 0 :: roles.indices.map(_ + 1).toList
-        def fieldId(r: GameRoleId, isRank: Boolean): String =
-            s"preferences-$key-${r.value}-${if (isRank) "rank" else "bid"}"
-        def rankName(n: Int): String = n match {
-            case 0 => "No preference"
-            case 1 => "1st"
-            case 2 => "2nd"
-            case 3 => "3rd"
-            case n => s"${n}th"
-        }
+        def fieldId(index: Int, isRole: Boolean): String =
+            s"preferences-$key-$index-${if (isRole) "role" else "bid"}"
 
-        /* The preferences the form holds, best first, or what is wrong with them: the problem, and the roles whose rank
-         * fields (`isRank`) or bid fields are wrong. */
-        case class Refusal(problem: String, roles: Set[GameRoleId], isRank: Boolean = false)
+        /* The preferences the form holds, best first, or what is wrong with them: the problem, and the places of the
+         * choices whose bid fields are wrong. */
+        case class Refusal(problem: String, places: Set[Int])
         def drafted: Either[Refusal, List[RolePreference]] = {
-            val ranked = roles.filter(r => draft.ranks(r).now() > 0).sortBy(r => draft.ranks(r).now())
-            val typed = ranked.map(r => r -> draft.bids(r).now().trim)
-            val twice = ranked.groupBy(r => draft.ranks(r).now()).values.filter(_.sizeIs > 1).flatten.toSet
+            val typed = draft.chosen.map((r, b) => r -> b.trim)
+            def placesOf(found: Set[GameRoleId]) = typed.indices.filter(i => found(typed(i)._1)).toSet
             val notNumbers = typed.collect { case (r, b) if b.nonEmpty && b.toIntOption.isEmpty => r }.toSet
             lazy val preferences = typed.map((r, b) => RolePreference(gameRoleId = r, bid = b.toIntOption))
             lazy val outOfRange = preferences.filter(_.bid.exists(b => !bids.isAllowed(b))).map(_.gameRoleId).toSet
             lazy val outOfOrder =
                 preferences.zip(preferences.drop(1)).find((above, below) => bids.compare(below.bid, above.bid) > 0)
-            if (twice.nonEmpty) Left(Refusal(ErrorText.round.roleRankedTwice, twice, isRank = true))
-            else if (notNumbers.nonEmpty) Left(Refusal(ErrorText.competitionForm.bidNotANumber, notNumbers))
+            if (notNumbers.nonEmpty) Left(Refusal(ErrorText.competitionForm.bidNotANumber, placesOf(notNumbers)))
             else if (outOfRange.nonEmpty)
                 Left(
                   Refusal(
                     bids.maxBid.fold(ErrorText.round.bidOutOfRangeNoMax(min = bids.minBid.toString))(most =>
                         ErrorText.round.bidOutOfRange(min = bids.minBid.toString, max = most.toString)
                     ),
-                    outOfRange
+                    placesOf(outOfRange)
                   )
                 )
             else
@@ -1446,7 +1469,7 @@ object Tournaments {
                               lower = roleName.getOrElse(below.gameRoleId, ""),
                               higher = roleName.getOrElse(above.gameRoleId, "")
                             ),
-                            Set(below.gameRoleId)
+                            placesOf(Set(below.gameRoleId))
                           )
                         )
                     case None => Right(preferences)
@@ -1457,16 +1480,13 @@ object Tournaments {
             drafted match {
                 case Left(refusal) =>
                     draft.problem.set(Some(refusal.problem))
-                    draft.invalidRanks.set(if (refusal.isRank) refusal.roles else Set.empty)
-                    draft.invalidBids.set(if (refusal.isRank) Set.empty else refusal.roles)
+                    draft.invalidBids.set(refusal.places)
                     // To the first field the problem is about, in the form's order, so nobody has to hunt for it.
-                    roles
-                        .find(refusal.roles.contains)
-                        .flatMap(r => Option(dom.document.getElementById(fieldId(r, isRank = refusal.isRank))))
+                    refusal.places.minOption
+                        .flatMap(i => Option(dom.document.getElementById(fieldId(i, isRole = false))))
                         .foreach { case el: dom.HTMLElement => el.focus(); case _ => () }
                 case Right(preferences) =>
                     draft.problem.set(None)
-                    draft.invalidRanks.set(Set.empty)
                     draft.invalidBids.set(Set.empty)
                     // The page this was sent from: an answer that comes after the player has left it neither speaks
                     // nor moves the focus, there or on their next visit.
@@ -1533,6 +1553,65 @@ object Tournaments {
                     }
             }
 
+        /* The choice at `index`: a role from those `available`, and a bid on it. */
+        def choiceRow(index: Int, available: List[GameRoleId]): HtmlElement = {
+            val choice = draft.choices(index)
+            val caption = if (index == 0) Labels.competition.preferredRole else Labels.competition.nextChoice
+            div(
+              cls := "row",
+              label(
+                cls := "field",
+                caption,
+                select(
+                  idAttr := fieldId(index, isRole = true),
+                  option(
+                    value := "",
+                    if (index == 0) Labels.competition.noPreference else Labels.competition.noNextChoice
+                  ),
+                  available.flatMap(r => roleName.get(r).map(name => option(value := r.value.toString, name))),
+                  // Bound to the draft rather than drawn from it, so that a newer copy taken from the server shows.
+                  controlled(
+                    value <-- choice.signal.map(_.fold("")(_.value.toString)),
+                    onChange.mapToValue --> { v =>
+                        draft.isEdited = true
+                        draft.invalidBids.set(Set.empty)
+                        draft.choose(index, available.find(_.value.toString == v))
+                    }
+                  )
+                )
+              ),
+              label(
+                cls := "field",
+                // While no role is chosen the field is disabled, and this says why.
+                span(
+                  cls := "sr-only",
+                  child.text <-- choice.signal.map(
+                    _.flatMap(roleName.get).fold(Labels.competition.unchosenBid + " ")(name => s"$name: ")
+                  )
+                ),
+                // The game's own caption for a bid: data, so it stays here.
+                bids.displayName,
+                input(
+                  tpe := "number",
+                  inputMode := "numeric",
+                  minAttr := bids.minBid.toString,
+                  bids.maxBid.fold(emptyMod)(most => maxAttr := most.toString),
+                  idAttr := fieldId(index, isRole = false),
+                  aria.invalid <-- draft.invalidBids.signal.map(w => if (w.contains(index)) "true" else "false"),
+                  // Only a chosen role can carry a bid.
+                  disabled <-- choice.signal.map(_.isEmpty),
+                  controlled(
+                    value <-- draft.bids(index).signal,
+                    onInput.mapToValue --> { v =>
+                        draft.isEdited = true
+                        draft.bids(index).set(v)
+                    }
+                  )
+                )
+              )
+            )
+        }
+
         fieldSet(
           cls := "preferences",
           aria.labelledBy := legendId,
@@ -1548,59 +1627,19 @@ object Tournaments {
                 case _                                  => Headings.tournaments.preferences
             }))
           ),
-          roles.flatMap(r => roleName.get(r).map(r -> _)).map { (r, name) =>
-              def isWrong(of: Var[Set[GameRoleId]]) = of.signal.map(w => if (w.contains(r)) "true" else "false")
+          // A choice is offered once every choice before it is made, from the roles they leave; drawn afresh only as
+          // those change, so the field being used is never replaced under it.
+          (0 until draft.choiceCount).map { index =>
+              val earlier: Signal[Seq[Option[GameRoleId]]] =
+                  if (index == 0) Val(Nil) else Signal.combineSeq(draft.choices.take(index).map(_.signal))
               div(
-                cls := "row",
-                strong(name),
-                label(
-                  cls := "field",
-                  span(cls := "sr-only", s"$name: "),
-                  Labels.competition.preference,
-                  select(
-                    idAttr := fieldId(r, isRank = true),
-                    aria.invalid <-- isWrong(draft.invalidRanks),
-                    // Bound to the draft rather than drawn from it, so that a newer copy taken from the server shows.
-                    rankChoices.map(n => option(value := n.toString, rankName(n))),
-                    controlled(
-                      value <-- draft.ranks(r).signal.map(_.toString),
-                      onChange.mapToValue --> { v =>
-                          draft.isEdited = true
-                          draft.ranks(r).set(v.toIntOption.getOrElse(0))
-                      }
-                    )
-                  )
-                ),
-                label(
-                  cls := "field",
-                  // While the role has no preference the field is disabled, and this says why.
-                  span(
-                    cls := "sr-only",
-                    child.text <-- draft
-                        .ranks(r)
-                        .signal
-                        .map(rank => if (rank == 0) Labels.competition.unrankedBid(role = name) + " " else s"$name: ")
-                  ),
-                  // The game's own caption for a bid: data, so it stays here.
-                  bids.displayName,
-                  input(
-                    tpe := "number",
-                    inputMode := "numeric",
-                    minAttr := bids.minBid.toString,
-                    bids.maxBid.fold(emptyMod)(most => maxAttr := most.toString),
-                    idAttr := fieldId(r, isRank = false),
-                    aria.invalid <-- isWrong(draft.invalidBids),
-                    // Only a ranked role can carry a bid.
-                    disabled <-- draft.ranks(r).signal.map(_ == 0),
-                    controlled(
-                      value <-- draft.bids(r).signal,
-                      onInput.mapToValue --> { v =>
-                          draft.isEdited = true
-                          draft.bids(r).set(v)
-                      }
-                    )
-                  )
-                )
+                child <-- earlier
+                    .map(made => Option.when(made.forall(_.isDefined))(roles.filterNot(made.flatten.contains)))
+                    .distinct
+                    .map {
+                        case None            => emptyNode
+                        case Some(available) => choiceRow(index, available)
+                    }
               )
           },
           // Mounted before it has anything to say.
