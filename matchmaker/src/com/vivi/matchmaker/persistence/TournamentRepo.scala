@@ -330,7 +330,7 @@ class TournamentRepo(session: Session[IO]) {
 
     // A challenge that is over is a match played, which the completed matches list: a player's tournament lists
     // leave it out, so that they grow with the tournaments being played and not with every challenge ever played.
-    private val challenge = com.vivi.matchmaker.model.tournament.standard.RoundRobin.modelId.value
+    private val challenge = com.vivi.matchmaker.model.tournament.standard.SingleMatch.id
     private val isListed: Fragment[Void] =
         sql"(t.tournament_model_id <> '#$challenge' OR t.status IN ('open', 'running'))"
     // Not yet started: what a game's screen lists, as the partial index `tournament_not_started` is written.

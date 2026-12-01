@@ -74,7 +74,7 @@ class MatchStartedNotificationSpec extends PropertySuite {
                     gameRoleId = GameRoleId(0),
                     gameId = GameId.unassigned,
                     name = "defender",
-                    roleType = RoleType.Optional,
+                    roleType = RoleType.Required,
                     displayName = "defender"
                   )
                 ),

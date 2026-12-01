@@ -1240,7 +1240,8 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         val List(entered, invited, owned, tournament) = ids: @unchecked
         val challenges = Set(entered, invited, owned)
         assertEquals(open.mine, challenges + tournament)
-        assertEquals(open.standings, Set(entered, owned))
+        // A challenge is one match, with no standing to show.
+        assertEquals(open.standings, Set.empty[TournamentId])
         // Only those it could still enter: not the challenge it entered, nor its own, which it entered as it made it --
         // each takes one entry from each player.
         assertEquals(open.game, Set(invited, tournament))
@@ -1284,7 +1285,18 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
     test("a game no longer lists to a player a competition whose entries they have all used, nor while it is full") {
         val (entrant, other, comeBack) = run(for {
             f <- fixture(2)
-            t <- Challenges.create(tournaments = tournaments, game = f.game, owner = f.owner, poolSize = Some(3))
+            // Room for more than one entry: a challenge seats only one match, which this player's entry and its
+            // owner's fill.
+            t <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(
+                f = f,
+                standard = RoundRobin.id,
+                settings = TournamentSettings(isInvitational = false, maxEntrants = Some(3))
+              ).copy(defaultPoolSize = Some(3)),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
             p = f.players.head
             entry <- tournaments.enter(
               gameId = f.game.gameId,

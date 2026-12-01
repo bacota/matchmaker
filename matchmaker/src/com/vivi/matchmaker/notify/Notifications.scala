@@ -174,7 +174,8 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
         room: Option[Int],
         isReady: Boolean = false
     ): ChallengeNews = {
-        val challenge = tournament.tournamentModelId == com.vivi.matchmaker.model.tournament.standard.RoundRobin.modelId
+        val challenge =
+            tournament.tournamentModelId == com.vivi.matchmaker.model.tournament.standard.SingleMatch.modelId
         ChallengeNews(
           gameName = notice.name,
           what = if (challenge) "challenge" else "tournament",

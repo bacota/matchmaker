@@ -29,7 +29,7 @@ object RoundRobin
       )
     ) {
 
-    /** The model's id, which the challenge screens find their tournaments by. */
+    /** The model's id. */
     val modelId: com.vivi.matchmaker.model.TournamentModelId = com.vivi.matchmaker.model.TournamentModelId(id)
 
     val design: TournamentDesign = TournamentDesign(

@@ -238,6 +238,12 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
         def scope: Scope = Scope(game = game, tournament = Some(t.tournamentId))
     }
 
+    /** Offers Round Robin in `game`, as a sync followed by the game's creation would: the format the cups here are made
+      * of, an ordinary tournament and not a challenge.
+      */
+    private def offerRoundRobin(game: Game): IO[Unit] =
+        TestSession.resource.use(TournamentFixtures.model(_, game, RoundRobin.id)).void
+
     private def open(
         game: Option[Game] = None,
         made: Option[Game] = None,
@@ -249,7 +255,7 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
         val w = world()
         for {
             g <- made.fold(game.fold(newGame())(newGame(_)))(IO.pure)
-            _ <- Challenges.offeredIn(g)
+            _ <- offerRoundRobin(g)
             owner <- register(w, "owner")
             p1 <- register(w, "p1")
             p2 <- register(w, "p2")
@@ -839,7 +845,7 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
     cases("a character invited to a competition, and the invitation taken back") {
         val w = world()
         val game = run(newGame(Generators.genGame(GameType.Character).sample.get))
-        run(Challenges.offeredIn(game))
+        run(offerRoundRobin(game))
         val owner = run(register(w, "owner"))
         val p1 = run(register(w, "p1"))
         val character = run(

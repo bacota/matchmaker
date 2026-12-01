@@ -25,6 +25,11 @@ object SingleMatch
       )
     ) {
 
+    /** The model's id. A challenge is a competition of this format, and only of this one: what the challenge screens
+      * find their tournaments by, and what a refusal, a match's description and the mail call a challenge.
+      */
+    val modelId: com.vivi.matchmaker.model.TournamentModelId = com.vivi.matchmaker.model.TournamentModelId(id)
+
     val design: TournamentDesign = TournamentDesign(
       List(
         StageDesign(

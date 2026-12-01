@@ -109,18 +109,18 @@ a player is waiting on. A new list that would ask an engine reports the matches 
 
 ## Challenges are tournaments
 
-A challenge is a tournament of the standard `challenge` model (`standard.Challenge`): one stage, played once, one
-pool. There is no challenge table to bring back — every match and seat is a tournament's. The decisions behind it are
+A challenge is a tournament of the standard Single Match model (`standard.SingleMatch`, id `SM`), and of no other:
+one match of everyone who enters. Round Robin is an ordinary tournament format, not a challenge. There is no challenge table to bring back — every match and seat is a tournament's. The decisions behind it are
 in `design/challenges-as-tournaments-plan.md`.
 
 The challenge model follows every tournament rule, and nothing special-cases it:
 
-- It is not seeded in SQL, which would state it a second time beside `standard.Challenge`. `/tournament-models/sync`
+- It is not seeded in SQL, which would state it a second time beside `standard.SingleMatch`. `/tournament-models/sync`
   writes it like any other model.
-- A game offers it as it offers any format, and `requireModel` has no exception for it.
-- Its pool is everyone entered (`StandardModel.hasPoolOfEveryone`): made with no pool size, a Round Robin has none
-  until it starts, when `startIn` sets it to how many have entered. Its form asks for the most entries instead, which
-  is what a challenge that starts itself fills up to.
+- A game offers it as it offers any format, and `requireModel` has no exception for it. A new game is not offered
+  it (`offerPlayable`): a game's admins offer challenges themselves.
+- It seats as many as one match does (`StandardModel.isOneMatch`): its most entries is the game's match size, which a
+  challenge that starts itself fills up to.
 
 `isAutoStarted` is one flag for two things: a tournament with it begins each round as the last ends, its first as it
 starts, and starts by itself once it has `maxEntrants`. Its owner may still start it before then, and one without a

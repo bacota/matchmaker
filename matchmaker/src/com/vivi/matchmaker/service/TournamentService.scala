@@ -16,7 +16,7 @@ import com.vivi.matchmaker.model.tournament.{
     TournamentState,
     Validation
 }
-import com.vivi.matchmaker.model.tournament.standard.RoundRobin
+import com.vivi.matchmaker.model.tournament.standard.SingleMatch
 import com.vivi.matchmaker.notify.Notifications
 import com.vivi.matchmaker.persistence._
 import com.vivi.matchmaker.util.{ChallengeSettings, Site}
@@ -1243,7 +1243,7 @@ object TournamentService {
         )
 
     /** What a tournament is called in a refusal: a challenge, or a tournament. */
-    def noun(t: Tournament): String = if (t.tournamentModelId == RoundRobin.modelId) "challenge" else "tournament"
+    def noun(t: Tournament): String = if (t.tournamentModelId == SingleMatch.modelId) "challenge" else "tournament"
 
     /** A round's match as the tournament's page shows it. */
     def view(m: TournamentMatch): TournamentMatchView = {

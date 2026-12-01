@@ -5,7 +5,7 @@ import cats.effect.IO
 import cats.syntax.all._
 import java.time.Duration
 import com.vivi.matchmaker.model._
-import com.vivi.matchmaker.model.tournament.standard.RoundRobin
+import com.vivi.matchmaker.model.tournament.standard.SingleMatch
 import com.vivi.matchmaker.persistence.{GameAdminRepo, TestSession}
 import com.vivi.matchmaker.util.Site
 
@@ -18,10 +18,10 @@ object Challenges {
       * is not, and offered. A game made straight into its table, as specs make them, offers no format of its own.
       */
     def offeredIn(game: Game): IO[Unit] =
-        TestSession.resource.use(TournamentFixtures.model(_, game, RoundRobin.modelId.value)).void
+        TestSession.resource.use(TournamentFixtures.model(_, game, SingleMatch.id)).void
 
     /** A challenge as the challenge form used to make one, now that it is a competition like any other: a tournament of
-      * the round robin model, its owner entered as it is made unless `isPlaying` is false, and its invitations sent.
+      * the Single Match model, its owner entered as it is made unless `isPlaying` is false, and its invitations sent.
       * Its pool size is how many it seats and the most entries it takes, the game's R if not given. Invitational when
       * it invites anybody. A rated one is made by a game's admin, which its owner is made first. `isAutoStarted` starts
       * it as it fills, and begins its round; without it its owner starts it and begins its round.
@@ -58,7 +58,7 @@ object Challenges {
               gameId = game.gameId,
               request = TournamentRequest(
                 name = s"${owner.nickname}'s challenge",
-                tournamentModelId = RoundRobin.modelId,
+                tournamentModelId = SingleMatch.modelId,
                 defaultPoolSize = Some(pool),
                 settings = TournamentSettings(
                   isFriendly = isFriendly,
