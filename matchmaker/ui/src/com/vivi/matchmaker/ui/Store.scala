@@ -1287,12 +1287,14 @@ object Store {
         )
 
     /** An offer or a withdrawal of one of a game's formats, `change` -- answered with the formats the game then offers
-      * -- and its answer committed as that list's. Stamped as it is asked, not as it answers, so that of two changes
-      * out at once (two boxes ticked in turn) the later one's answer is the one that stands, whichever lands last; a
-      * reload of the list asked before either is dropped. Committed only in the session that asked.
+      * -- and its answer committed as that list's. Stamped as it is asked, not as it answers, so that a reload of the
+      * list asked before it is dropped. Committed only in the session that asked.
       *
-      * A change that fails gives the list back the stamp it had, as `act`'s withdrawn ask does, and asks again if an
-      * answer it overtook -- an earlier change's, or a reload's -- has landed meanwhile and so was dropped.
+      * Each box has its own change, so two can be out at once. The server may apply them in either order, and each
+      * answers the whole list as it stood after its own, so the newest stamp's answer is not necessarily the last
+      * written: once changes of one game's formats have overlapped, the list is asked again when the last of them has
+      * settled (`formatChanges`). A change that fails gives the list back the stamp it had, as `act`'s withdrawn ask
+      * does, and asks again if an answer it overtook has landed meanwhile and so was dropped.
       *
       * Given back, as `actOn` is, once no newer answer for the list is still out.
       */
@@ -1303,6 +1305,8 @@ object Store {
         // A reload or change still out that this overtakes: one that answers before this fails was dropped.
         val overtaken = newestReload.get(fetch).filterNot(_.isCompleted)
         val stamp = ask(Seq(fetch))
+        val (out, isOverlapped) = formatChanges.getOrElse(gameId, (0, false))
+        formatChanges.update(gameId, (out + 1, isOverlapped || out > 0))
         val settled = change.transform { outcome =>
             if (isStillSignedInAs(signIn)) outcome match {
                 case Success(offered) =>
@@ -1318,11 +1322,21 @@ object Store {
                     }
                     if (restored.nonEmpty && overtaken.exists(_.isCompleted)) reloadTournamentModels(gameId)
             }
+            val (left, wasOverlapped) = formatChanges.getOrElse(gameId, (1, false))
+            if (left > 1) formatChanges.update(gameId, (left - 1, wasOverlapped))
+            else {
+                formatChanges.remove(gameId)
+                if (wasOverlapped && isStillSignedInAs(signIn)) reloadTournamentModels(gameId)
+            }
             outcome
         }
         newestReload.update(fetch, settled.transform(_ => Success(())))
         settled.transformWith(outcome => answered(Seq(fetch)).transform(_ => outcome))
     }
+
+    /* The changes of each game's formats still out, and whether any two of them have been out at once since the list
+     * was last asked for alone: see `changingFormats`. A plain `Map`, like `latestAsk`: nothing renders it. */
+    private val formatChanges = scala.collection.mutable.Map.empty[GameId, (Int, Boolean)]
 
     def reloadAllTournamentModels(): Future[Unit] =
         reload(ApiClient.allTournamentModels(), Fetch.AllTournamentModels)(allTournamentModels.set)
