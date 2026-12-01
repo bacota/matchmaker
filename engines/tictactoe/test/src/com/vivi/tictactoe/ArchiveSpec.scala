@@ -28,7 +28,13 @@ class ArchiveSpec extends FunSuite with QuietTests {
         val store = ArchivingMatchStore(live, recorder, matchmakerUrl, recorder.archiveStore)
         val engine = Engine(store = store, matchmaker = recorder, baseUrl = "http://engine.test")
         val routes = Routes(engine = engine, playAuth = PlayAuth.Trusted, matchmakerKey = None)
-        val create = Protocol.CreateGameRequest(
+        engine.createGame(fixtureRequest(isPublic))
+        (engine, routes, live, recorder)
+    }
+
+    /** Match m-1, of Alice as X and Bob as O. */
+    private def fixtureRequest(isPublic: Boolean = true) =
+        Protocol.CreateGameRequest(
           matchId = "m-1",
           gameName = "tic-tac-toe",
           isPublic = isPublic,
@@ -54,9 +60,6 @@ class ArchiveSpec extends FunSuite with QuietTests {
           moveCallbackUrl = Some(s"$matchmakerUrl/games/1/matches/m-1/moves"),
           resultsCallbackUrl = Some(s"$matchmakerUrl/games/1/matches/m-1/results")
         )
-        engine.createGame(create)
-        (engine, routes, live, recorder)
-    }
 
     /** X takes the top row: the match ends on the fifth move. */
     private def playToTheEnd(engine: Engine): Unit =
@@ -142,6 +145,40 @@ class ArchiveSpec extends FunSuite with QuietTests {
         val status = routes(EngineRequest(method = "GET", path = "/matches/m-1/status"))
         assertEquals(read[Protocol.GameStatusResponse](status.body).isCompleted, true)
         assert(recorder.isArchived("m-1"))
+        assertEquals(live.get("m-1"), None)
+    }
+
+    test("a forfeit heard while the ending by play is asked to be archived is what is archived".tag(Quiet)) {
+        val live = InMemoryMatchStore[TicTacToeMatch]()
+        // Matchmaker's forfeit reaches the engine, and is recorded, while the archive request of the copy that ended
+        // by play is on its way: matchmaker, having heard it, then grants that request.
+        var forfeitFirst: Option[() => Unit] = None
+        val recorder = new RecordingMatchmaker() {
+            override def requestArchiveUpload(
+                matchmakerUrl: String,
+                matchId: String,
+                request: Protocol.ArchiveUploadRequest
+            ): Protocol.ArchiveUploadAnswer = {
+                forfeitFirst.foreach(_())
+                forfeitFirst = None
+                super.requestArchiveUpload(matchmakerUrl = matchmakerUrl, matchId = matchId, request = request)
+            }
+        }
+        val store = ArchivingMatchStore(live, recorder, matchmakerUrl, recorder.archiveStore)
+        val engine = Engine(store = store, matchmaker = recorder, baseUrl = "http://engine.test")
+        val routes = Routes(engine = engine, playAuth = PlayAuth.Trusted, matchmakerKey = None)
+        engine.createGame(fixtureRequest())
+        forfeitFirst = Some(() => assert(engine.core.forfeit(matchId = "m-1", lost = List(1L)).isRight))
+        playToTheEnd(engine)
+
+        // The copy that ended by play was not uploaded, and the forfeit's is still here.
+        assert(!recorder.isArchived("m-1"))
+        assertEquals(live.get("m-1").flatMap(_.forfeit).isDefined, true)
+
+        routes(EngineRequest(method = "GET", path = "/matches/m-1/status"))
+        assert(recorder.isArchived("m-1"))
+        val bytes = recorder.archiveStore.bytesAt(recorder.archiveStore.urlOf("m-1")).get
+        assert(read[TicTacToeMatch](String(bytes, "UTF-8")).forfeit.isDefined)
         assertEquals(live.get("m-1"), None)
     }
 

@@ -183,6 +183,15 @@ class ArchivingMatchStore[M <: HasMatchId: ReadWriter](
                 case None if answer.archivedAt.isDefined => ()
                 case None => throw AwsError(s"matchmaker answered the archive request for '$matchId' with nothing")
                 case Some(upload) =>
+                    // Read again now that matchmaker has granted the upload. Matchmaker grants it only once it has
+                    // heard the engine record any forfeit it owed, and the engine records one in the live copy before
+                    // answering, so a copy read before that may say the match ended by play when the forfeit has since
+                    // overridden it. Uploading it would archive the wrong ending and then delete the right one. Given
+                    // up instead, the live copy stays, and the next prompt archives it as it now stands.
+                    if (!live.get(matchId).map(write(_)).contains(write(m)))
+                        throw AwsError(
+                          s"match '$matchId' changed while it was being archived; matchmaker will prompt it again"
+                        )
                     withinBudget("the upload")
                     transfer.upload(upload, body)
                     withinBudget("the confirm")
