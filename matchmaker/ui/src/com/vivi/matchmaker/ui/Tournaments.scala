@@ -1416,8 +1416,22 @@ object Tournaments {
         /** The server's copy as this draft last took it, or as this tab last sent it. */
         private var lastSaved: Option[List[RolePreference]] = None
 
+        /* Edits counted, each change of a choice or a bid one, and the count as of `lastSaved`: a save answered says
+         * which count it was sent at, so an edit made while it was out is still unsent. */
+        private var editCount: Int = 0
+        private var savedAtEdit: Int = 0
+
         /** Whether something has been typed here since then, and not sent. */
-        var isEdited: Boolean = false
+        def isEdited: Boolean = editCount != savedAtEdit
+
+        /** A change typed into the form. */
+        def edited(): Unit = editCount += 1
+
+        /** The edits made so far, for a save to say what it sent. */
+        def edits: Int = editCount
+
+        /** Whether nothing has been typed since the save sent at `edits`. */
+        def isUnchangedSince(edits: Int): Boolean = editCount == edits
 
         /** Takes the server's copy, if it is not the one this draft already holds and nothing typed here is unsent: a
           * newer answer sent elsewhere must not be sent back over by this tab's older one.
@@ -1435,10 +1449,12 @@ object Tournaments {
                 isSent.set(true)
             }
 
-        /** What this tab sent, which is now the server's copy. */
-        def sent(preferences: List[RolePreference]): Unit = {
+        /** What this tab sent as of `edits`, which is now the server's copy. Anything typed since is still unsent, and
+          * keeps the draft from being refilled over it.
+          */
+        def sent(preferences: List[RolePreference], edits: Int): Unit = {
             lastSaved = Some(preferences)
-            isEdited = false
+            savedAtEdit = edits
             isSent.set(true)
         }
 
@@ -1558,6 +1574,8 @@ object Tournaments {
                     // nor moves the focus, there or on their next visit.
                     val from = Store.page.now()
                     def isStillHere = Store.page.now() == from
+                    // What is being sent, by the edits it holds: one typed while it is out is not what was saved.
+                    val asOf = draft.edits
                     // The match whose row takes the focus when its form goes: none for an entry's, which stays.
                     val matchOf = target match {
                         case Preferring.InMatch(m)     => Some(m.matchId)
@@ -1598,8 +1616,9 @@ object Tournaments {
                         tournamentId = Some(t.tournamentId),
                         beforeCommit = {
                             case Success(_) =>
-                                draft.sent(preferences)
-                                draft.isSaved.set(true)
+                                draft.sent(preferences, edits = asOf)
+                                // Not "Saved" over a change typed meanwhile, which is still to send.
+                                draft.isSaved.set(draft.isUnchangedSince(asOf))
                                 if (isStillHere) {
                                     draft.focusOnDrawUntil = focusDeadline
                                     matchOf.foreach(matchId =>
@@ -1633,7 +1652,7 @@ object Tournaments {
                     ) { _ =>
                         // Through the page's one announcer, which outlives the redraw this save brings, and says the
                         // same words again on each save.
-                        if (isStillHere) Views.announce(note)
+                        if (isStillHere && draft.isUnchangedSince(asOf)) Views.announce(note)
                     }
             }
 
@@ -1657,7 +1676,7 @@ object Tournaments {
                   controlled(
                     value <-- choice.signal.map(_.fold("")(_.value.toString)),
                     onChange.mapToValue --> { v =>
-                        draft.isEdited = true
+                        draft.edited()
                         draft.invalidBids.set(Set.empty)
                         draft.choose(index, available.find(_.value.toString == v))
                     }
@@ -1687,7 +1706,7 @@ object Tournaments {
                   controlled(
                     value <-- draft.bids(index).signal,
                     onInput.mapToValue --> { v =>
-                        draft.isEdited = true
+                        draft.edited()
                         draft.bids(index).set(v)
                     }
                   )
