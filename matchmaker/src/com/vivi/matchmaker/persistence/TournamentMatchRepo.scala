@@ -22,17 +22,19 @@ class TournamentMatchRepo(session: Session[IO]) {
     private val matchId = SkunkIdCodecs.matchId
     private val instant = SkunkCodecs.instant
 
-    private val status: Codec[TournamentMatchStatus] = text.imap {
-        case "C" => TournamentMatchStatus.Choosing
-        case "D" => TournamentMatchStatus.Due
-        case "P" => TournamentMatchStatus.Started
-        case _   => TournamentMatchStatus.Done
-    } {
+    private def statusCode(s: TournamentMatchStatus): String = s match {
         case TournamentMatchStatus.Choosing => "C"
         case TournamentMatchStatus.Due      => "D"
         case TournamentMatchStatus.Started  => "P"
         case TournamentMatchStatus.Done     => "F"
     }
+
+    private val status: Codec[TournamentMatchStatus] = text.imap {
+        case "C" => TournamentMatchStatus.Choosing
+        case "D" => TournamentMatchStatus.Due
+        case "P" => TournamentMatchStatus.Started
+        case _   => TournamentMatchStatus.Done
+    }(statusCode)
 
     private type MatchRow =
         (GameId, TournamentId, MatchId, Long, Int, TournamentMatchStatus, Boolean, Int, Option[Instant], Option[String])
@@ -255,6 +257,26 @@ class TournamentMatchRepo(session: Session[IO]) {
       */
     def setStatus(game: GameId, id: MatchId, to: TournamentMatchStatus): IO[Unit] =
         session.execute(updateStatus)((to, game, id)).void
+
+    // As `updateStatus`, for several matches at once: each match unnested with its status.
+    private val updateStatuses: Command[(Arr[Long], Arr[String], GameId)] =
+        sql"""UPDATE match m SET status = u.status
+          FROM unnest(${_int8}, ${_text}) AS u (match_id, status)
+          WHERE m.game_id = $gameId AND m.match_id = u.match_id""".command
+
+    /** As [[setStatus]], for several matches of one game in one statement: a round's, as it is seated. */
+    def setStatuses(game: GameId, statuses: List[(MatchId, TournamentMatchStatus)]): IO[Unit] =
+        IO.whenA(statuses.nonEmpty)(
+          session
+              .execute(updateStatuses)(
+                (
+                  Arr.fromFoldable(statuses.map(_._1.value)),
+                  Arr.fromFoldable(statuses.map((_, to) => statusCode(to))),
+                  game
+                )
+              )
+              .void
+        )
 
     private val launchMatch: Command[
       (Instant, String, Option[Double], TimeLimitKind, TimeLimitUnit, Boolean, String, Boolean, GameId, MatchId)
