@@ -122,7 +122,8 @@ object GameForm {
               val typeTip = s"$formKey-role-$i-type-tip"
               val preferenceTip = s"$formKey-role-$i-preference-tip"
               div(
-                cls := "row",
+                // Two fields to a line where there is room: the name beside its display, the type beside its preference.
+                cls := "row field-pairs",
                 // A caption on each field, with what it means in a tip beside it rather than under it:
                 // the explanation is the same on every row, and repeated in full it would bury the rows.
                 withTip(
@@ -218,7 +219,8 @@ object GameForm {
               // A caption on each box, as on a role's: a placeholder is gone at the first keystroke, and with it
               // any way of telling which of four alike boxes is which.
               div(
-                cls := "row",
+                // The name beside its display where there is room; the values and Remove take the whole width.
+                cls := "row field-pairs",
                 tipField(
                   id = s"$formKey-parameter-$i-name-tip",
                   caption = Labels.game.parameterName,
@@ -631,7 +633,7 @@ object GameForm {
         )
 
         div(
-          cls := "card",
+          cls := "card game-form",
           // A dialog's title, given as (id, text) so the dialog can be labelled by it.
           heading.fold(emptyNode)((id, text) => h3(idAttr := id, text)),
           // First, because it decides what else the form asks: a character game has a page to make characters on.

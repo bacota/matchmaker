@@ -1489,6 +1489,12 @@ h3[tabindex="-1"]:focus-visible {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
 }
 
+/* The game form, wider than other dialogs: its role and parameter rows put two fields to a line, and a parameter's
+   value row holds three boxes, the default and the bin. Still all of the room there is on a phone. */
+.modal.game-form {
+  width: min(56rem, 100%);
+}
+
 /* The dialog's first thing is its own heading, and the section inside it brings a border-top that
    would read as a rule above nothing. */
 .modal > h3 {
@@ -1526,6 +1532,46 @@ h3[tabindex="-1"]:focus-visible {
   label.field > .hint {
     grid-column: 2;
     margin-top: 0;
+  }
+}
+
+/* A role's or a parameter's row on the game form, where there is room: two fields to a line -- name beside display,
+   type beside preference -- and whatever is not a field (a parameter's values, a Remove) across the whole row. The
+   caption column is narrower than the form's own 11rem, which would leave each half's box little room; it is wide
+   enough for the longest caption here, "Preference". */
+@media (min-width: 48rem) {
+  .field-pairs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
+    align-items: center;
+  }
+
+  .field-pairs > :not(.with-tip) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .field-pairs > .parameter-values {
+    justify-self: stretch;
+  }
+
+  .field-pairs label.field {
+    grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
+  }
+
+  /* A value's three boxes, its default and its bin on one line: the boxes share what the other two leave. */
+  .value-row {
+    flex-wrap: nowrap;
+  }
+
+  .value-row > label.value-part {
+    flex: 1 1 0;
+  }
+
+  .value-row > label.value-default,
+  .value-row > button.remove-value {
+    flex: none;
   }
 }
 
