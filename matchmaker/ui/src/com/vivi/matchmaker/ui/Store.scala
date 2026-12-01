@@ -1664,6 +1664,8 @@ object Store {
         val completed = lists.flatMap(completedOf).distinct
         completed.foreach(beginCompleted)
         val previous = fetches.map(what => what -> latestAsk.get(what)).toMap
+        // The reloads still out that this overtakes: one that answers before this fails was dropped, and is asked again.
+        val overtaken = fetches.flatMap(what => newestReload.get(what).filterNot(_.isCompleted).map(what -> _)).toMap
         val stamp = ask(fetches)
         def commit(answers: Seq[ListedAnswer]): Future[Unit] =
             reloadEachAs(action = Future.successful(answers), stamp = stamp, sections = sections).map(_ =>
@@ -1680,7 +1682,8 @@ object Store {
                 if (isStillSignedInAs(signIn)) beforeCommit(Failure(refused))
                 commit(refused.lists).flatMap(_ => Future.failed(refused))
             case Failure(problem) =>
-                if (isStillSignedInAs(signIn)) withdraw(stamp = stamp, previous = previous, lists = lists)
+                if (isStillSignedInAs(signIn))
+                    withdraw(stamp = stamp, previous = previous, overtaken = overtaken, lists = lists)
                 Future.failed(problem)
         }
         val done = settled.transform(_ => Success(()))
@@ -1702,13 +1705,27 @@ object Store {
         actOn[Unit](action = ApiClient.lists, named = lists, goTo = _ => goTo).map(_ => ())
 
     /* An action's ask withdrawn, for an action that failed with no lists: each list whose newest stamp is still this
-     * one's gets the one before it back, and a list that has had no answer at all is asked for through its own route. */
-    private def withdraw(stamp: Int, previous: Map[Fetch, Option[Int]], lists: Seq[Listed]): Unit = {
-        Stamps.withdrawn(stamp = stamp, previous = previous, latest = latestAsk.get).foreach {
+     * one's gets the one before it back, and is asked for again through its own route if it has had no answer at all,
+     * or if the reload this overtook (`overtaken`) has answered meanwhile and so was dropped -- a refresh pressed just
+     * before the click would otherwise have silently done nothing. A reload still out commits under its stamp put
+     * back, as it would have. */
+    private def withdraw(
+        stamp: Int,
+        previous: Map[Fetch, Option[Int]],
+        overtaken: Map[Fetch, Future[Unit]],
+        lists: Seq[Listed]
+    ): Unit = {
+        val restored = Stamps.withdrawn(stamp = stamp, previous = previous, latest = latestAsk.get)
+        restored.foreach {
             case (what, Some(earlier)) => latestAsk.update(what, earlier)
             case (what, None)          => latestAsk.remove(what)
         }
-        lists.filter(listed => listedSections(listed).exists(s => !outcomes.now().contains(s.fetch))).foreach(askAgain)
+        def isDropped(what: Fetch) = restored.contains(what) && overtaken.get(what).exists(_.isCompleted)
+        lists
+            .filter(listed =>
+                listedSections(listed).exists(s => !outcomes.now().contains(s.fetch) || isDropped(s.fetch))
+            )
+            .foreach(askAgain)
     }
 
     /* A list as its own route asks for it, for one an action's failure left with no answer. */
