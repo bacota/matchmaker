@@ -58,8 +58,19 @@ class GameEngineService[T](
     archives: Option[ArchiveService] = None,
     /* Where a match's end is said, once it has ended here, for what it owes afterwards to be settled: its
      * archive. Nothing by default. */
-    endings: MatchEndings = MatchEndings.disabled
+    endings: MatchEndings = MatchEndings.disabled,
+    /* A match's end recorded in its tournament (`TournamentRounds.recordEndingNow`) by a call a player is waiting on,
+     * before it answers: see [[recordedInTournament]]. Nothing by default. */
+    tournamentEnding: (GameId, MatchId) => IO[Unit] = (_, _) => IO.unit
 )(using codec: TextCodec[T]) {
+
+    /* A match this call ended -- open before it, over after -- recorded in its tournament before the call answers, so
+     * that the lists read for the answer show the competition as the ending left it rather than as it was before the
+     * ending queue got to it. With the call's session given back: recording takes one of its own. */
+    private def recordedInTournament(before: Match, after: Match): IO[Unit] =
+        IO.whenA(!isOver(before) && isOver(after))(tournamentEnding(after.gameId, after.matchId))
+
+    private def isOver(m: Match): Boolean = m.isCompleted || m.isCancelled
 
     /** The engine half of a tournament match's start (new-design.md, Phase 5): `saved`, its participants and its
       * tournament's claim on it already written and committed by [[TournamentRounds]], are sent to the engine, and its
@@ -825,44 +836,46 @@ class GameEngineService[T](
       * still there — and applying what it said would undo the cancel one turn at a time.
       */
     def refresh(gameId: GameId, matchId: MatchId, callerExternalId: String): IO[Match] =
-        sessionPool.use { session =>
-            val repos = Repos(session)
+        sessionPool
+            .use { session =>
+                val repos = Repos(session)
 
-            for {
-                prepared <- session.transaction.use { _ =>
-                    for {
-                        player <- requireCaller(repos.players, callerExternalId)
-                        existing <- requireBegunMatch(repo = repos.matches, gameId = gameId, matchId = matchId)
-                        participants <- repos.participants.listForMatch(gameId, matchId)
-                        _ <- IO.raiseUnless(participants.exists(_._1.playerId == player.playerId))(
-                          UnauthorizedError(ErrorText.matches.noSeatForYou)
-                        )
-                        statusUrl <- existing.statusUrl match {
-                            case Some(url) => IO.pure(url)
-                            case None      => IO.raiseError(ValidationError(ErrorText.matches.noStatusUrl))
-                        }
-                    } yield (existing, statusUrl)
-                }
-                (existing, statusUrl) = prepared
+                for {
+                    prepared <- session.transaction.use { _ =>
+                        for {
+                            player <- requireCaller(repos.players, callerExternalId)
+                            existing <- requireBegunMatch(repo = repos.matches, gameId = gameId, matchId = matchId)
+                            participants <- repos.participants.listForMatch(gameId, matchId)
+                            _ <- IO.raiseUnless(participants.exists(_._1.playerId == player.playerId))(
+                              UnauthorizedError(ErrorText.matches.noSeatForYou)
+                            )
+                            statusUrl <- existing.statusUrl match {
+                                case Some(url) => IO.pure(url)
+                                case None      => IO.raiseError(ValidationError(ErrorText.matches.noStatusUrl))
+                            }
+                        } yield (existing, statusUrl)
+                    }
+                    (existing, statusUrl) = prepared
 
-                // Already over: the engine has nothing left to tell us that matchmaker would act on, and
-                // asking would be a network call per page view -- unless the match was completed without its
-                // results, its callback lost, when the engine's answer is where they are recovered from.
-                isResultless <-
-                    if (existing.isCompleted && !existing.isCancelled)
-                        repos.results.existsForMatch(gameId, matchId).map(!_)
-                    else IO.pure(false)
-                result <-
-                    if (isResultless)
-                        applyEngineStatus(repos = repos, gameId = gameId, matchId = matchId, statusUrl = statusUrl)
-                    else if (existing.isCompleted || existing.isCancelled) IO.pure(existing)
-                    else
-                        // The engine's answer first, then the clock: a turn that looks overdue in
-                        // matchmaker's copy may have been taken since, and the status call is what says so.
-                        applyEngineStatus(repos = repos, gameId = gameId, matchId = matchId, statusUrl = statusUrl)
-                            .flatMap(enforceTimeouts(repos, gameId, matchId, _, recheck = false))
-            } yield result
-        }
+                    // Already over: the engine has nothing left to tell us that matchmaker would act on, and
+                    // asking would be a network call per page view -- unless the match was completed without its
+                    // results, its callback lost, when the engine's answer is where they are recovered from.
+                    isResultless <-
+                        if (existing.isCompleted && !existing.isCancelled)
+                            repos.results.existsForMatch(gameId, matchId).map(!_)
+                        else IO.pure(false)
+                    result <-
+                        if (isResultless)
+                            applyEngineStatus(repos = repos, gameId = gameId, matchId = matchId, statusUrl = statusUrl)
+                        else if (existing.isCompleted || existing.isCancelled) IO.pure(existing)
+                        else
+                            // The engine's answer first, then the clock: a turn that looks overdue in
+                            // matchmaker's copy may have been taken since, and the status call is what says so.
+                            applyEngineStatus(repos = repos, gameId = gameId, matchId = matchId, statusUrl = statusUrl)
+                                .flatMap(enforceTimeouts(repos, gameId, matchId, _, recheck = false))
+                } yield (existing, result)
+            }
+            .flatMap((existing, result) => recordedInTournament(before = existing, after = result).as(result))
 
     /** Asks the engines for the results of finished matches that have none: the ones the caller's history reported owed
       * them, and `POST /me/matches/check` kept (`MatchService.checkOwed`). Answers whether any of them has results now,
@@ -901,24 +914,37 @@ class GameEngineService[T](
       * `owed` is each match's game, id and status url. The check passes a few at most.
       */
     def recoverEndings(owed: List[(GameId, MatchId, String)]): IO[Boolean] =
-        askEngines(owed = owed, what = "ending", window = MatchRepo.ActiveResultsAskWindow) {
-            (repos, gameId, matchId, statusUrl) =>
-                applyEngineStatus(
-                  repos = repos,
-                  gameId = gameId,
-                  matchId = matchId,
-                  statusUrl = statusUrl,
-                  engineTimeout = Some(ResultsRecoveryTimeout)
-                ).flatMap(m =>
-                    enforceTimeouts(repos = repos, gameId = gameId, matchId = matchId, current = m, recheck = false)
-                ).map(m => m.isCompleted || m.isCancelled)
+        askEngines(
+          owed = owed,
+          what = "ending",
+          window = MatchRepo.ActiveResultsAskWindow,
+          // A match found over, recorded in its tournament before the check answers: see `recordedInTournament`. One
+          // the running list showed, so open before the check, unless another call ended it meanwhile -- and
+          // recording an ending twice changes nothing.
+          afterwards = tournamentEnding
+        ) { (repos, gameId, matchId, statusUrl) =>
+            applyEngineStatus(
+              repos = repos,
+              gameId = gameId,
+              matchId = matchId,
+              statusUrl = statusUrl,
+              engineTimeout = Some(ResultsRecoveryTimeout)
+            ).flatMap(m =>
+                enforceTimeouts(repos = repos, gameId = gameId, matchId = matchId, current = m, recheck = false)
+            ).map(m => m.isCompleted || m.isCancelled)
         }
 
     /* What the two recoveries above share: each match asked about at once, the time recorded first and committed on
      * its own, so that it stands when the call fails or is cut off, and a failure logged and taken as "no". The time
      * is claimed, not just written: a match another caller claimed within `window` is left to them, so that lists
-     * loaded at once do not each ask its engine. */
-    private def askEngines(owed: List[(GameId, MatchId, String)], what: String, window: java.time.Duration)(
+     * loaded at once do not each ask its engine. `afterwards` is done for each match the answer is yes for, once its
+     * session is given back. */
+    private def askEngines(
+        owed: List[(GameId, MatchId, String)],
+        what: String,
+        window: java.time.Duration,
+        afterwards: (GameId, MatchId) => IO[Unit] = (_, _) => IO.unit
+    )(
         ask: (Repos, GameId, MatchId, String) => IO[Boolean]
     ): IO[Boolean] =
         IO.parTraverseN(math.max(owed.size, 1))(owed) { (gameId, matchId, statusUrl) =>
@@ -929,6 +955,7 @@ class GameEngineService[T](
                         .claimResultsAsked(gameId = gameId, matchId = matchId, window = window)
                         .ifM(ask(repos, gameId, matchId, statusUrl), IO.pure(false))
                 }
+                .flatTap(isYes => IO.whenA(isYes)(afterwards(gameId, matchId)))
                 .handleErrorWith(error =>
                     IO(System.err.println(s"could not recover the $what of match ${matchId.value}: $error")).as(false)
                 )
@@ -957,8 +984,9 @@ class GameEngineService[T](
                     // forfeited, and the player whose clock ran out must not be able to outrun it by
                     // clicking Play.
                     result <- enforceTimeouts(repos = repos, gameId = gameId, matchId = matchId, current = existing)
-                } yield result
+                } yield (existing, result)
             }
+            .flatMap((existing, result) => recordedInTournament(before = existing, after = result).as(result))
             // This is also how a player reaches a finished match's board -- "Review game" -- so an
             // archived one's urls are marked as such, and an expired one's are not handed out at all.
             // After the session is given back: the check may ask S3.

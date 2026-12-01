@@ -14,7 +14,7 @@ import com.vivi.matchmaker.engine._
 import com.vivi.matchmaker.ending.MatchEndings
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.model.tournament.{Repetition, StageDesign, TournamentDesign}
-import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, StandardModels}
+import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, SingleMatch, StandardModels}
 import com.vivi.matchmaker.persistence.{
     EntrantRepo,
     GameAdminRepo,
@@ -321,9 +321,13 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
             .map(_.round.head)
 
     /** [[started]], its roles chosen and its match made in the engine: the owner takes the first role. */
-    private def begun(game: Option[Game] = None): IO[(Open, MatchId)] =
+    private def begun(
+        game: Option[Game] = None,
+        made: Option[Game] = None,
+        modelId: Option[TournamentModelId] = None
+    ): IO[(Open, MatchId)] =
         for {
-            o <- started(game = game)
+            o <- started(game = game, made = made, modelId = modelId)
             roles = o.game.roles.toList.map(_.gameRoleId)
             m <- Challenges.choose(
               services = o.w.services,
@@ -812,6 +816,42 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
             completed = List(owed)
           )
         )
+    }
+
+    /* `p1`'s clock run out in `m` and found by the owner's check, the engine still having it in play: matchmaker's
+     * clock is what ends it, by forfeit, and the competition's only match with it. Fails unless the competition has
+     * left the owner's running ones for their ended ones in the check's answer. The queue is held while the check
+     * runs, as it is behind in production: what the answer shows must not wait on it. */
+    private def forfeitFoundByCheck(o: Open, m: MatchId): Unit = {
+        run(turnOf(m, o.p1, Duration.ofHours(-1)))
+        o.w.engine.status = GameStatusResponse(isCompleted = false, participants = Nil)
+        val changed = check(o.w, ActionKind.CheckOwedMatches, o.owner, o.scope)(
+          o.w.services.matches.checkOwed(
+            callerExternalId = o.owner.externalId,
+            games = GameScope.All,
+            running = List(OwedMatch(gameId = o.game.gameId, matchId = m)),
+            completed = Nil
+          )
+        )
+        assert(
+          Set(ListKind.MyTournaments, ListKind.MyEndedTournaments).subsetOf(changed),
+          s"the competition did not move from running to ended; changed: $changed"
+        )
+        val mine = run(o.w.services.tournaments.mine(o.owner.externalId, GameScope.All))
+        assert(!mine.exists(_.tournament.tournamentId == o.t.tournamentId), "the competition is still running")
+    }
+
+    cases("a challenge whose clock ran out, found by the check: over in its answer, not once the queue gets to it") {
+        val game = run(newGame())
+        run(Challenges.offeredIn(game))
+        val (o, m) = run(begun(made = Some(game), modelId = Some(SingleMatch.modelId)))
+        forfeitFoundByCheck(o, m)
+    }
+
+    // Unlike a challenge, which is left out of them, a cup's final places are in its players' standings.
+    cases("a cup whose only match's clock ran out, found by the check: over in its answer") {
+        val (o, m) = run(begun())
+        forfeitFoundByCheck(o, m)
     }
 
     cases("preferences stated for an entry, and for a match, in a game whose roles are bid for") {

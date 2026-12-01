@@ -133,7 +133,8 @@ object Services {
           archives = Some(archives),
           endings = endings,
           recoverResults = engine.recoverResults,
-          recoverEndings = engine.recoverEndings
+          recoverEndings = engine.recoverEndings,
+          tournamentEnding = (g, m) => rounds.recordEndingNow(g, m)
         )
 
         lazy val engine: GameEngineService[T] =
@@ -143,7 +144,8 @@ object Services {
               callbackBaseUrl = callbackBaseUrl,
               notifications = notifications,
               archives = Some(archives),
-              endings = endings
+              endings = endings,
+              tournamentEnding = (g, m) => rounds.recordEndingNow(g, m)
             )
         lazy val rounds: TournamentRounds[T] = new TournamentRounds[T](
           sessionPool = pool,

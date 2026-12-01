@@ -81,9 +81,12 @@ object ActionEffects {
     import ListKind._
 
     // What a match's ending changes for its player as it is answered: it leaves the running and due lists for the
-    // history, and its competition shows it over. Its competition moving on -- the next round's choices, the standings,
-    // the competition ending -- is the queue's, after the answer.
-    private val matchEnding: Set[ListKind] = Set(Due, Running, History, Tournament, MyTournaments)
+    // history, and its competition shows it over. The ending is recorded in its competition before the answer
+    // (`TournamentRounds.recordEndingNow`), so the last match of one -- a challenge's only match -- ends it there and
+    // then, out of the caller's running competitions and into their ended ones, with its final places in their
+    // standings. Its next round, and the choices that come with it, are the queue's, after the answer.
+    private val matchEnding: Set[ListKind] =
+        Set(Due, Running, History, Tournament, MyTournaments, MyEndedTournaments, TournamentStandings)
 
     def mayChange(action: ActionKind): Set[ListKind] = action match {
         // A new player's every list, read for the first time.

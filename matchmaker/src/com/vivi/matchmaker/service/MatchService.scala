@@ -52,7 +52,10 @@ class MatchService(
     recoverResults: List[(GameId, MatchId, String)] => IO[Boolean] = _ => IO.pure(false),
     /* For `checkOwed`: asking the engines whether matches listed as running have ended, and whether any had. See
      * `GameEngineService.recoverEndings`. */
-    recoverEndings: List[(GameId, MatchId, String)] => IO[Boolean] = _ => IO.pure(false)
+    recoverEndings: List[(GameId, MatchId, String)] => IO[Boolean] = _ => IO.pure(false),
+    /* For a cancel: the match's end recorded in its tournament before the cancel answers, so that the lists read for
+     * the answer show the competition as the cancel left it. See `TournamentRounds.recordEndingNow`. */
+    tournamentEnding: (GameId, MatchId) => IO[Unit] = (_, _) => IO.unit
 ) {
 
     /** Matches in which it is the caller's turn, in the games `games` allows. */
@@ -591,6 +594,8 @@ class MatchService(
             // And the engine, by way of the match's ending: telling it is the listener's to do, and to try
             // again until it hears.
             .flatTap(cancelled => endings.ended(cancelled.gameId, cancelled.matchId))
+            // And its tournament, with the session given back, since recording takes one of its own.
+            .flatTap(cancelled => tournamentEnding(cancelled.gameId, cancelled.matchId))
 
     private def forCaller[A](
         callerExternalId: String

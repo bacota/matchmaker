@@ -742,6 +742,24 @@ class TournamentRounds[T](
             }
         }
 
+    /** [[recordEnding]] for a call that ended the match and is about to answer a player waiting on it -- a check, a
+      * Refresh, a cancel, a Play that found a clock run out -- so that the lists read for that answer show the
+      * competition as the ending left it: a challenge over, a round complete. Left to the ending queue alone, they were
+      * read before the queue got to it, and a challenge ended by forfeit stayed under its owner's running ones.
+      *
+      * Unable to fail that call, which has already ended the match: the queue records the ending too, and recording it
+      * twice changes nothing, as a message the queue delivers twice does not. Called with no session held, since it
+      * takes one of its own.
+      */
+    def recordEndingNow(gameId: GameId, matchId: MatchId): IO[Unit] =
+        recordEnding(gameId, matchId).handleErrorWith(e =>
+            IO.blocking(
+              System.err.println(
+                s"recording the end of match ${matchId.value} in its tournament failed, and is left to the queue: $e"
+              )
+            )
+        )
+
     /** Reads the tournament with every result in, under its lock, and if the round being played is complete advances it
       * and finishes it if that ends it, or if its owner has stopped it. The round's number, if this is what completed
       * it and the tournament goes on: a round is marked complete once, however many endings find it so.
