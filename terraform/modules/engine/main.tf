@@ -42,8 +42,9 @@ locals {
     # A cancelled match, which the engine drops (GameEngine.cancel). Matchmaker posts here at the
     # cancelUrl the create answered with.
     "POST /matches/{matchId}/cancel",
-    # A match matchmaker has ended by forfeit (GameEngine.forfeit), which the engine records and
-    # archives. Matchmaker posts here at the forfeitUrl the create answered with.
+    # A match matchmaker has ended by forfeit (GameEngine.forfeit), which the engine records. It is
+    # archived later, when matchmaker, having heard the forfeit, prompts it through the status
+    # route. Matchmaker posts here at the forfeitUrl the create answered with.
     "POST /matches/{matchId}/forfeit",
   ]
 
@@ -325,7 +326,7 @@ resource "aws_apigatewayv2_integration" "lambda" {
   payload_format_version = "2.0"
 }
 
-/* Matchmaker's two routes, authorized by the API key the pair shares.
+/* Matchmaker's routes, authorized by the API key the pair shares.
  *
  * NONE at the gateway, and checked in the function instead (see `Routes.fromMatchmaker`). An
  * HTTP API has no built-in API key support — that is a REST API feature — so there is nothing
