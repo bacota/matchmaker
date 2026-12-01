@@ -230,36 +230,48 @@ object GameForm {
                   id = s"$formKey-parameter-$i-display-tip",
                   caption = Labels.game.parameterDisplayName,
                   text = Tips.game.parameterDisplayName
-                )(input(controlled(value <-- draft.displayName.signal, onInput.mapToValue --> draft.displayName))),
-                valueEditor(formKey = formKey, index = i, parameter = draft),
-                button(
-                  cls := "link",
-                  aria.label <-- draft.name.signal.map(n =>
-                      if (n.trim.isEmpty) Buttons.game.removeUnnamedParameter
-                      else Buttons.game.removeParameterNamed(parameter = n)
-                  ),
-                  Buttons.game.removeParameter,
-                  onClick --> (_ => parameters.update(_.filterNot(_ eq draft)))
-                )
+                )(input(controlled(value <-- draft.displayName.signal, onInput.mapToValue --> draft.displayName))), {
+                    val editor = valueEditor(formKey = formKey, index = i, parameter = draft)
+                    // Add Value beside Remove, under the values.
+                    List(
+                      editor.values,
+                      div(
+                        cls := "parameter-actions",
+                        editor.add,
+                        button(
+                          cls := "link",
+                          aria.label <-- draft.name.signal.map(n =>
+                              if (n.trim.isEmpty) Buttons.game.removeUnnamedParameter
+                              else Buttons.game.removeParameterNamed(parameter = n)
+                          ),
+                          Buttons.game.removeParameter,
+                          onClick --> (_ => parameters.update(_.filterNot(_ eq draft)))
+                        )
+                      )
+                    )
+                }
               )
           }),
           button(cls := "link", Buttons.game.addParameter, onClick --> (_ => parameters.update(_ :+ emptyParameter)))
         )
 
+    /* A parameter's value rows, and the Add Value button that adds one, which the parameter's row places beside its
+     * Remove rather than under the values. */
+    private case class ValueEditor(values: HtmlElement, add: HtmlElement)
+
     /** A parameter's values, a row each: the value, the name players are shown it under, a note, whether it is the
-      * default, and a bin to remove it. `+` adds a row.
+      * default, and a bin to remove it. Add Value adds a row.
       *
       * Rows are drawn again only when one is added or removed, and either one moves the focus: an added row gives it to
-      * its value box, a removed one to `+`, rather than letting it fall to the page.
+      * its value box, a removed one to Add Value, rather than letting it fall to the page.
       */
-    private def valueEditor(formKey: String, index: Int, parameter: ParameterDraft): HtmlElement = {
+    private def valueEditor(formKey: String, index: Int, parameter: ParameterDraft): ValueEditor = {
         val key = s"$formKey-parameter-$index"
-        val captionId = s"$key-values-caption"
-        // The row whose value box takes the focus once it is drawn: the one `+` has just added.
+        // The row whose value box takes the focus once it is drawn: the one Add Value has just added.
         var toFocus: Option[ValueDraft] = None
         val add = button(
           tpe := "button",
-          cls := "link add-value",
+          cls := "link",
           aria.label <-- parameter.name.signal.map(n =>
               if (n.trim.isEmpty) Buttons.game.addValueToUnnamed else Buttons.game.addValueNamed(parameter = n.trim)
           ),
@@ -284,13 +296,11 @@ object GameForm {
                 }
               )
             )
-        div(
+        val values = div(
           cls := "parameter-values",
           role := "group",
-          aria.labelledBy := captionId,
-          withTip(id = s"$key-values-tip", subject = Labels.game.parameterValues, text = Tips.game.parameterValues)(
-            span(cls := "group-caption", idAttr := captionId, Labels.game.parameterValues)
-          ),
+          // No caption on the screen: the rows' own captions say what they hold.
+          aria.label := Labels.game.parameterValues,
           children <-- parameter.values.signal.map(_.zipWithIndex.map { (row, position) =>
               div(
                 cls := "value-row",
@@ -329,9 +339,9 @@ object GameForm {
                   }
                 )
               )
-          }),
-          add
+          })
         )
+        ValueEditor(values = values, add = add)
     }
 
     /* A waste bin, drawn rather than an emoji so that it looks the same everywhere. Hidden from screen readers: the
@@ -420,53 +430,71 @@ object GameForm {
     ): HtmlElement =
         div(
           h4(Headings.gameForm.roleBids),
-          tipField(id = s"$formKey-bid-wins-tip", caption = Labels.game.bidWins, text = Tips.game.bidWins)(
-            select(
-              onChange.mapToValue --> { code =>
-                  val wins = BidWins.values.find(_.code == code)
-                  // A lowest bid still at the other choice's start moves to this one's.
-                  wins.foreach(w =>
-                      if (
-                        minBid.now().trim.isEmpty || BidWins.values
-                            .exists(o => o != w && minBid.now().trim == leastBidFor(o))
+          // Which bid wins beside the caption, and the lowest beside the highest, where there is room. The caption and
+          // the range are asked only once bids are on.
+          div(
+            cls := "field-pairs",
+            tipField(id = s"$formKey-bid-wins-tip", caption = Labels.game.bidWins, text = Tips.game.bidWins)(
+              select(
+                onChange.mapToValue --> { code =>
+                    val wins = BidWins.values.find(_.code == code)
+                    // A lowest bid still at the other choice's start moves to this one's.
+                    wins.foreach(w =>
+                        if (
+                          minBid.now().trim.isEmpty || BidWins.values
+                              .exists(o => o != w && minBid.now().trim == leastBidFor(o))
+                        )
+                            minBid.set(leastBidFor(w))
+                    )
+                    bidWins.set(wins)
+                },
+                value <-- bidWins.signal.map(_.fold("")(_.code)),
+                option(value := "", "None"),
+                option(value := BidWins.High.code, "Highest bid wins"),
+                option(value := BidWins.Low.code, "Lowest bid wins")
+              )
+            ),
+            child.maybe <-- bidWins.signal
+                .map(_.isDefined)
+                .distinct
+                .map(isOn =>
+                    Option.when(isOn)(
+                      tipField(
+                        id = s"$formKey-bid-caption-tip",
+                        caption = Labels.game.bidDisplayName,
+                        text = Tips.game.bidDisplayName
+                      )(
+                        input(tpe := "text", controlled(value <-- bidCaption.signal, onInput.mapToValue --> bidCaption))
                       )
-                          minBid.set(leastBidFor(w))
-                  )
-                  bidWins.set(wins)
-              },
-              value <-- bidWins.signal.map(_.fold("")(_.code)),
-              option(value := "", "None"),
-              option(value := BidWins.High.code, "Highest bid wins"),
-              option(value := BidWins.Low.code, "Lowest bid wins")
-            )
+                    )
+                )
           ),
-          child <-- bidWins.signal.map(_.isDefined).distinct.map { isOn =>
-              if (!isOn) emptyNode
-              else
-                  div(
-                    tipField(
-                      id = s"$formKey-bid-caption-tip",
-                      caption = Labels.game.bidDisplayName,
-                      text = Tips.game.bidDisplayName
-                    )(input(tpe := "text", controlled(value <-- bidCaption.signal, onInput.mapToValue --> bidCaption))),
-                    tipField(id = s"$formKey-min-bid-tip", caption = Labels.game.minBid, text = Tips.game.minBid)(
-                      input(
-                        tpe := "number",
-                        inputMode := "numeric",
-                        minAttr <-- bidWins.signal.map(w => leastBidFor(w.getOrElse(BidWins.High))),
-                        controlled(value <-- minBid.signal, onInput.mapToValue --> minBid)
-                      )
-                    ),
-                    tipField(id = s"$formKey-max-bid-tip", caption = Labels.game.maxBid, text = Tips.game.maxBid)(
-                      input(
-                        tpe := "number",
-                        inputMode := "numeric",
-                        minAttr <-- minBid.signal,
-                        controlled(value <-- maxBid.signal, onInput.mapToValue --> maxBid)
+          child.maybe <-- bidWins.signal
+              .map(_.isDefined)
+              .distinct
+              .map(isOn =>
+                  Option.when(isOn)(
+                    div(
+                      cls := "field-pairs",
+                      tipField(id = s"$formKey-min-bid-tip", caption = Labels.game.minBid, text = Tips.game.minBid)(
+                        input(
+                          tpe := "number",
+                          inputMode := "numeric",
+                          minAttr <-- bidWins.signal.map(w => leastBidFor(w.getOrElse(BidWins.High))),
+                          controlled(value <-- minBid.signal, onInput.mapToValue --> minBid)
+                        )
+                      ),
+                      tipField(id = s"$formKey-max-bid-tip", caption = Labels.game.maxBid, text = Tips.game.maxBid)(
+                        input(
+                          tpe := "number",
+                          inputMode := "numeric",
+                          minAttr <-- minBid.signal,
+                          controlled(value <-- maxBid.signal, onInput.mapToValue --> maxBid)
+                        )
                       )
                     )
                   )
-          }
+              )
         )
 
     /** The role bids as typed: none unless a winning bid is chosen, and then a caption, a lowest bid of 1 or more when
@@ -636,7 +664,45 @@ object GameForm {
           cls := "card game-form",
           // A dialog's title, given as (id, text) so the dialog can be labelled by it.
           heading.fold(emptyNode)((id, text) => h3(idAttr := id, text)),
-          // First, because it decides what else the form asks: a character game has a page to make characters on.
+          // Disable Game and Trusted engine at the top.
+          // Only an existing game can be disabled: a new one is created active, since a game created
+          // hidden would look as though the button had done nothing.
+          // In the warning colour: of everything on this form it is the one box that makes a game vanish.
+          existing.fold(emptyNode) { _ =>
+              val tipId = s"$formKey-disable-tip"
+              withTip(
+                id = tipId,
+                subject = Labels.game.disable,
+                text = Tips.game.disable
+              )(
+                label(
+                  cls := "warn",
+                  input(
+                    tpe := "checkbox",
+                    aria.describedBy := tipId,
+                    controlled(checked <-- disabled.signal, onClick.mapToChecked --> disabled)
+                  ),
+                  Labels.game.disable
+                )
+              )
+          }, {
+              val tipId = s"$formKey-trusted-tip"
+              withTip(
+                id = tipId,
+                subject = Labels.game.trusted,
+                text = Tips.game.trusted
+              )(
+                label(
+                  s"${Labels.game.trusted} ",
+                  input(
+                    tpe := "checkbox",
+                    aria.describedBy := tipId,
+                    controlled(checked <-- trusted.signal, onClick.mapToChecked --> trusted)
+                  )
+                )
+              )
+          },
+          // Then this, because it decides what else the form asks: a character game has a page to make characters on.
           {
               val tipId = s"$formKey-characters-tip"
               withTip(
@@ -750,44 +816,7 @@ object GameForm {
                   TimeoutAction.values.toSeq.map(action => option(value := action.code, action.label))
                 )
               )
-          else emptyNode, {
-              val tipId = s"$formKey-trusted-tip"
-              withTip(
-                id = tipId,
-                subject = Labels.game.trusted,
-                text = Tips.game.trusted
-              )(
-                label(
-                  s"${Labels.game.trusted} ",
-                  input(
-                    tpe := "checkbox",
-                    aria.describedBy := tipId,
-                    controlled(checked <-- trusted.signal, onClick.mapToChecked --> trusted)
-                  )
-                )
-              )
-          },
-          // Only an existing game can be disabled: a new one is created active, since a game created
-          // hidden would look as though the button had done nothing.
-          // In the warning colour: of everything on this form it is the one box that makes a game vanish.
-          existing.fold(emptyNode) { _ =>
-              val tipId = s"$formKey-disable-tip"
-              withTip(
-                id = tipId,
-                subject = Labels.game.disable,
-                text = Tips.game.disable
-              )(
-                label(
-                  cls := "warn",
-                  input(
-                    tpe := "checkbox",
-                    aria.describedBy := tipId,
-                    controlled(checked <-- disabled.signal, onClick.mapToChecked --> disabled)
-                  ),
-                  Labels.game.disable
-                )
-              )
-          },
+          else emptyNode,
           // Before the roles, because it decides whether there are any.
           {
               val tipId = s"$formKey-seats-tip"
@@ -843,47 +872,51 @@ object GameForm {
                       )
                     )
                   )
-          }, {
-              val tipId = s"$formKey-move-type-tip"
-              withTip(
-                id = tipId,
-                subject = Labels.game.moveType,
-                text = Tips.game.moveType
-              )(
-                label(
-                  cls := "field",
-                  Labels.game.moveType,
-                  select(
-                    aria.describedBy := tipId,
-                    // A game without roles is always simultaneous.
-                    // Qualified: `disabled` here is the Var that disables the game.
-                    com.raquo.laminar.api.L.disabled <-- roleless.signal,
-                    onChange.mapToValue --> (code => moveType.set(MoveType.fromCode(code))),
-                    value <-- moveType.signal.map(_.code),
-                    MoveType.values.toSeq.map(mt => option(value := mt.code, mt.label))
-                  )
-                )
-              )
-          }, {
-              val tipId = s"$formKey-max-turns-tip"
-              withTip(
-                id = tipId,
-                subject = Labels.game.maxTurns,
-                text = Tips.game.maxTurns
-              )(
-                label(
-                  cls := "field",
-                  Labels.game.maxTurns,
-                  input(
-                    tpe := "number",
-                    inputMode := "numeric",
-                    minAttr := "1",
-                    aria.describedBy := tipId,
-                    controlled(value <-- maxTurns.signal, onInput.mapToValue --> maxTurns)
-                  )
-                )
-              )
           },
+          // Moves beside the maximum turns where there is room.
+          div(
+            cls := "field-pairs", {
+                val tipId = s"$formKey-move-type-tip"
+                withTip(
+                  id = tipId,
+                  subject = Labels.game.moveType,
+                  text = Tips.game.moveType
+                )(
+                  label(
+                    cls := "field",
+                    Labels.game.moveType,
+                    select(
+                      aria.describedBy := tipId,
+                      // A game without roles is always simultaneous.
+                      // Qualified: `disabled` here is the Var that disables the game.
+                      com.raquo.laminar.api.L.disabled <-- roleless.signal,
+                      onChange.mapToValue --> (code => moveType.set(MoveType.fromCode(code))),
+                      value <-- moveType.signal.map(_.code),
+                      MoveType.values.toSeq.map(mt => option(value := mt.code, mt.label))
+                    )
+                  )
+                )
+            }, {
+                val tipId = s"$formKey-max-turns-tip"
+                withTip(
+                  id = tipId,
+                  subject = Labels.game.maxTurns,
+                  text = Tips.game.maxTurns
+                )(
+                  label(
+                    cls := "field",
+                    Labels.game.maxTurns,
+                    input(
+                      tpe := "number",
+                      inputMode := "numeric",
+                      minAttr := "1",
+                      aria.describedBy := tipId,
+                      controlled(value <-- maxTurns.signal, onInput.mapToValue --> maxTurns)
+                    )
+                  )
+                )
+            }
+          ),
           // Only for a game whose players take roles: kept in their Vars while hidden.
           child <-- roleless.signal.map(open =>
               if (open) emptyNode else roleBidsEditor(formKey, bidWins, bidCaption, minBid, maxBid)

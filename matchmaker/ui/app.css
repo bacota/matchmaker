@@ -763,11 +763,6 @@ label.field > .hint {
   margin-bottom: 0.75rem;
 }
 
-.parameter-values .group-caption {
-  font-size: 0.9rem;
-  color: var(--muted);
-}
-
 .value-row {
   display: flex;
   flex-wrap: wrap;
@@ -806,8 +801,7 @@ label.field > .hint {
   margin: 0;
 }
 
-.value-row > button.remove-value,
-.parameter-values > button.add-value {
+.value-row > button.remove-value {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -815,9 +809,11 @@ label.field > .hint {
   min-height: 2rem;
 }
 
-.parameter-values > button.add-value {
-  font-size: 1.4rem;
-  line-height: 1;
+/* A parameter's Add Value and Remove, side by side under its values. */
+.parameter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .bin-icon,
@@ -1365,11 +1361,10 @@ button.toggle {
     min-height: 2.75rem;
   }
 
-  /* The default's caption is its target, like a checkbox's. The bin and + are centred icons, so
-     `button.link`'s start-aligned padding is not what sizes them. */
+  /* The default's caption is its target, like a checkbox's. The bin is a centred icon, so
+     `button.link`'s start-aligned padding is not what sizes it. */
   .value-row > label.value-default,
-  .value-row > button.remove-value,
-  .parameter-values > button.add-value {
+  .value-row > button.remove-value {
     min-height: 2.75rem;
     min-width: 2.75rem;
     padding: 0;
@@ -1535,10 +1530,12 @@ h3[tabindex="-1"]:focus-visible {
   }
 }
 
-/* A role's or a parameter's row on the game form, where there is room: two fields to a line -- name beside display,
-   type beside preference -- and whatever is not a field (a parameter's values, a Remove) across the whole row. The
+/* Two fields to a line on the game form, where there is room: a role's name beside its display and its type beside its
+   preference, a parameter's name beside its display, moves beside maximum turns, which bid wins beside its caption and
+   the lowest bid beside the highest. Whatever is not a field (a parameter's values, its buttons, a Remove) goes across
+   the whole row. The
    caption column is narrower than the form's own 11rem, which would leave each half's box little room; it is wide
-   enough for the longest caption here, "Preference". */
+   enough for the longest caption here, "Maximum turns". */
 @media (min-width: 48rem) {
   .field-pairs {
     display: grid;
@@ -1557,7 +1554,7 @@ h3[tabindex="-1"]:focus-visible {
   }
 
   .field-pairs label.field {
-    grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr);
   }
 
   /* A value's three boxes, its default and its bin on one line: the boxes share what the other two leave. */
