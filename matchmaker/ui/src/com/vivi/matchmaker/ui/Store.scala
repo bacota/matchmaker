@@ -1568,11 +1568,11 @@ object Store {
       * On success, if `goTo` names a page for the result and the page is still the one the click came from, it moves
       * there without asking for anything (`show(next, isAsked = true)`); then every list is committed section by
       * section, a list the server could not read marked failed, and it settles with the action's result -- after the
-      * commit, so a button held busy through it stays busy until the page shows what it did. A refusal that carries
-      * lists commits them the same way and then fails with its `ApiError`, for the button to report. Any other failure
-      * withdraws the ask: each list whose newest stamp is still this one's gets its previous one back, so a reload
-      * asked before this is committed as it would have been, and a list left with no answer at all is asked again
-      * through its own route.
+      * commit, and after any newer answer for those lists that overtook it, so a button held busy through it stays busy
+      * until the page shows what it did. A refusal that carries lists commits them the same way and then fails with its
+      * `ApiError`, for the button to report. Any other failure withdraws the ask: each list whose newest stamp is still
+      * this one's gets its previous one back, so a reload asked before this is committed as it would have been, and a
+      * list left with no answer at all is asked again through its own route.
       *
       * `beforeCommit` is told how the action went just before its lists are committed -- a success, or a refusal that
       * carries lists -- for a screen that has to be ready for the redraw they bring, as a form that takes the focus as
@@ -1689,7 +1689,10 @@ object Store {
             done.flatMap(_ => answered(Seq(Fetch.Completed(list))))
                 .foreach(_ => endCompleted(list = list, signIn = signIn))
         )
-        settled
+        // Given back once no newer answer for its lists is still out, as `reload` is: a list this answer could not
+        // commit, because something asked after it (a `checkOwed` follow-up, say) had overtaken it, still shows what it
+        // did before the click, and a button released now would be offered again over it.
+        settled.transformWith(outcome => answered(fetches).transform(_ => outcome))
     }
 
     /** Several lists read in one request, for a click that changes nothing but reloads them (`GET /me/lists`): `act`
