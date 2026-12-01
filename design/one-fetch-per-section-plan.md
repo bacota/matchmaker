@@ -46,9 +46,10 @@ Likewise `load`, `reload` and `reloadAs` take `fetches: Fetch*` (or a `Seq`), an
   Rename `screen` to a flat `Seq("completed", "tournaments", "characters", "rankings")`, and update the class comment's
   "several lists at once" to "several sections".
 - `./test.sh matchmaker.ui.test` passes.
-- **In a browser**: open a game, and press a section's refresh (Open Competitions, Player Rankings) while the screen
+- **In a browser**: open a game, and press a section's refresh (Open Challenges, Player Rankings) while the screen
   request is out (delay it with Playwright's `route`). The refreshed section keeps its own answer and the others
-  commit from the screen's. Then make the screen request fail: each section shows its failure, and one banner is
+  commit from the screen's. Open Challenges and Open Tournaments are drawn from the one list of the game's open
+  competitions, so refreshing either keeps the answer for both. Then make the screen request fail: each section shows its failure, and one banner is
   raised.
 
 A passing run has no lines starting `at ` and no `ERROR handling` outside a failure.
