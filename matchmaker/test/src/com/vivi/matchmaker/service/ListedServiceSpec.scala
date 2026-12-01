@@ -64,6 +64,9 @@ class ListedServiceSpec extends FunSuite {
           Listed.GameScreen(gameId = f.game.gameId, frame = CompletedFrame.Day),
           Listed.TournamentScreen(gameId = f.game.gameId, tournamentId = Some(f.first.tournamentId)),
           Listed.Due,
+          Listed.Running,
+          Listed.History(query),
+          Listed.TournamentStandings,
           Listed.MyTournaments,
           Listed.MyEndedTournaments(CompletedFrame.Week),
           Listed.TournamentChoices,
@@ -114,6 +117,18 @@ class ListedServiceSpec extends FunSuite {
                   )
                 )
             case ListedRead.Due(r) => assertEquals(outcome(r), direct(services.matches.due(caller, GameScope.All)))
+            case ListedRead.Running(r) =>
+                assertEquals(outcome(r), direct(services.matches.running(caller, GameScope.All)))
+            case ListedRead.History(_, r) =>
+                assertEquals(
+                  outcome(r),
+                  direct(
+                    services.matches
+                        .completedWithResults(callerExternalId = caller, games = GameScope.All, query = query)
+                  )
+                )
+            case ListedRead.TournamentStandings(r) =>
+                assertEquals(outcome(r), direct(services.tournaments.standings(caller, GameScope.All)))
             case ListedRead.MyTournaments(r) =>
                 assertEquals(outcome(r), direct(services.tournaments.mine(caller, GameScope.All)))
             case ListedRead.MyEndedTournaments(_, r) =>

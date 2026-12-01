@@ -1624,6 +1624,8 @@ object Store {
         case Listed.TournamentScreen(_, None)          => ()
         case Listed.Due                                => reloadDue()
         case Listed.Running                            => reloadActive()
+        case Listed.History(query)        => showCompleted(CompletedList.Mine(query.gameId), query.page, query.asOf)
+        case Listed.TournamentStandings   => reloadTournamentStandings()
         case Listed.MyTournaments         => reload(ApiClient.myTournaments(), Fetch.MyTournaments)(myTournaments.set)
         case Listed.MyEndedTournaments(_) => reloadMyEndedTournaments()
         case Listed.TournamentChoices     => reloadTournamentChoices()
@@ -1641,6 +1643,7 @@ object Store {
     private def completedOf(listed: Listed): Option[CompletedList] = listed match {
         case Listed.Home(query, _, _)     => query.map(q => CompletedList.Mine(q.gameId))
         case Listed.GameScreen(gameId, _) => Some(CompletedList.Mine(Some(gameId)))
+        case Listed.History(query)        => Some(CompletedList.Mine(query.gameId))
         case _                            => None
     }
 
@@ -1678,6 +1681,21 @@ object Store {
                       owed = running => Owed(running = running.mayHaveEnded)
                     )
                   )
+                )
+            case Listed.History(query) =>
+                val list = CompletedList.Mine(query.gameId)
+                Seq(
+                  within(part { case ListedAnswer.History(_, r) => r })(
+                    Section[Json.MyCompletedPage](
+                      fetch = Fetch.Completed(list),
+                      commit = answer => showWindow(list = list, answer = answer),
+                      owed = answer => Owed(completed = answer.owedResults)
+                    )
+                  )
+                )
+            case Listed.TournamentStandings =>
+                one(Fetch.TournamentStandings) { case ListedAnswer.TournamentStandings(r) => r }(
+                  tournamentStandings.set
                 )
             case Listed.MyTournaments =>
                 one(Fetch.MyTournaments) { case ListedAnswer.MyTournaments(r) => r }(myTournaments.set)

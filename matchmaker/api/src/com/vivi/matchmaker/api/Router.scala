@@ -25,7 +25,15 @@ object Router {
       * database pool on first touch, and an unauthenticated request is answered before any route is chosen — a 401 has
       * no business constructing a pool, and on a cold container it would pay the whole initialization to do it.
       */
-    def dispatch(services: => Services[String], request: Request, authenticator: Authenticator): IO[Response] = {
+    /** `onAction` is told the [[ActionKind]] of a route that goes through `acting`, as it is reached: for `RouterSpec`,
+      * which checks that every kind is given by exactly one route.
+      */
+    def dispatch(
+        services: => Services[String],
+        request: Request,
+        authenticator: Authenticator,
+        onAction: ActionKind => Unit = _ => ()
+    ): IO[Response] = {
         val where = s"${request.method} ${request.path}"
         // An authenticator that has to look a key up can fail as any database read can, and that
         // failure is answered and logged like a route's rather than escaping unhandled.
@@ -42,7 +50,8 @@ object Router {
                         services = services,
                         request = request,
                         caller = caller,
-                        verifiedEmail = authenticator.verifiedEmailOf(request)
+                        verifiedEmail = authenticator.verifiedEmailOf(request),
+                        onAction = onAction
                       )
                     ).flatten
             }
@@ -72,17 +81,18 @@ object Router {
         services: Services[String],
         request: Request,
         caller: String,
-        verifiedEmail: Option[String]
+        verifiedEmail: Option[String],
+        onAction: ActionKind => Unit
     ): IO[Response] = {
         // Who is acting, for an action's `include` (see `acting`).
-        val asker = Asker(services = services, request = request, caller = caller)
+        val asker = Asker(services = services, request = request, caller = caller, onAction = onAction)
         (request.method.toUpperCase, request.segments) match {
 
             // The address is the one the authenticator vouches for, never one the body names: an address a
             // caller could choose is one they could point somebody else's way.
             case ("POST", "register" :: Nil) =>
                 body[Json.RegisterRequest](request).flatMap(r =>
-                    acting(asker, 201)(
+                    acting(asker, ActionKind.Register, 201)(
                       services.registration.register(nickname = r.nickname, externalId = caller, email = verifiedEmail)
                     )
                 )
@@ -130,7 +140,7 @@ object Router {
              * and that answer is the one worth having.
              */
             case ("POST", "me" :: "notifications" :: "retry" :: Nil) =>
-                acting(asker, 204)(services.suppression.retryMine(caller).void)
+                acting(asker, ActionKind.RetryNotifications, 204)(services.suppression.retryMine(caller).void)
 
             case ("PUT", "me" :: "notifications" :: Nil) =>
                 body[Json.PreferencesRequest](request).flatMap(r =>
@@ -179,7 +189,7 @@ object Router {
             case ("POST", "me" :: "matches" :: "check" :: Nil) =>
                 body[Json.OwedRequest](request).flatMap(r =>
                     gameScope(services, request).flatMap(games =>
-                        acting(asker, 200)(
+                        acting(asker, ActionKind.CheckOwedMatches, 200)(
                           services.matches.checkOwed(
                             callerExternalId = caller,
                             games = games,
@@ -309,7 +319,7 @@ object Router {
                 // The engine's API key travels in the same object as the game, and is read apart from
                 // it so that the game itself never holds one.
                 (body[Game](request), body[Json.GameApiKeyField](request)).tupled.flatMap((game, key) =>
-                    acting(asker, 200)(
+                    acting(asker, ActionKind.SaveGame, 200)(
                       services.games.createOrUpdate(externalUserId = caller, game = game, apiKey = key.apiKey)
                     )
                 )
@@ -377,7 +387,7 @@ object Router {
             case ("PUT", "games" :: gameId :: "access" :: Nil) =>
                 withGameId(gameId)(id =>
                     body[Json.RestrictRequest](request).flatMap(r =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.RestrictEngine, 204)(
                           services.engineAccess
                               .setRestricted(gameId = id, isRestricted = r.isRestricted, callerExternalId = caller)
                         )
@@ -388,7 +398,7 @@ object Router {
             case ("POST", "games" :: gameId :: "access" :: "players" :: Nil) =>
                 withGameId(gameId)(id =>
                     body[Json.EngineGrantRequest](request).flatMap(r =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.LetIntoEngine, 204)(
                           services.engineAccess.grant(gameId = id, nickname = r.nickname, callerExternalId = caller)
                         )
                     )
@@ -397,7 +407,7 @@ object Router {
             case ("DELETE", "games" :: gameId :: "access" :: "players" :: playerId :: Nil) =>
                 withGameId(gameId)(gid =>
                     withPlayerId(playerId)(pid =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.RevokeEngineAccess, 204)(
                           services.engineAccess.revoke(gameId = gid, playerId = pid, callerExternalId = caller)
                         )
                     )
@@ -407,7 +417,7 @@ object Router {
             case ("POST", "games" :: gameId :: "access" :: "codes" :: Nil) =>
                 withGameId(gameId)(id =>
                     body[Json.AccessCodeRequest](request).flatMap(r =>
-                        acting(asker, 200, isUnstored = true)(
+                        acting(asker, ActionKind.MakeAccessCode, 200, isUnstored = true)(
                           services.engineAccess.createCode(
                             gameId = id,
                             label = r.label,
@@ -424,7 +434,7 @@ object Router {
                     codeId.toLongOption.fold(
                       IO.pure(Errors.badRequest(ErrorText.request.notAnId(raw = codeId, what = "access code")))
                     )(cid =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.RevokeAccessCode, 204)(
                           services.engineAccess
                               .revokeCode(gameId = gid, codeId = EngineAccessCodeId(cid), callerExternalId = caller)
                         )
@@ -434,7 +444,7 @@ object Router {
             // A player letting themselves in with a code a game's admins gave them.
             case ("POST", "access" :: "redeem" :: Nil) =>
                 body[Json.RedeemRequest](request).flatMap(r =>
-                    acting(asker, 200)(services.engineAccess.redeem(r.code, caller))
+                    acting(asker, ActionKind.RedeemAccessCode, 200)(services.engineAccess.redeem(r.code, caller))
                 )
 
             // The games the caller may not play, so the UI offers a code where it would offer an entry.
@@ -634,13 +644,17 @@ object Router {
             // state matchmaker holds has fallen behind. Player-authorized, like any other match route.
             case ("POST", "games" :: gameId :: "matches" :: matchId :: "refresh" :: Nil) =>
                 withMatch(gameId, matchId)((gid, mid) =>
-                    acting(asker, 200)(services.engine.refresh(gameId = gid, matchId = mid, callerExternalId = caller))
+                    acting(asker, ActionKind.RefreshMatch, 200)(
+                      services.engine.refresh(gameId = gid, matchId = mid, callerExternalId = caller)
+                    )
                 )
 
             // Calls a match off. Only the owner of its tournament may -- a challenge's challenger.
             case ("POST", "games" :: gameId :: "matches" :: matchId :: "cancel" :: Nil) =>
                 withMatch(gameId, matchId)((gid, mid) =>
-                    acting(asker, 200)(services.matches.cancel(gameId = gid, matchId = mid, callerExternalId = caller))
+                    acting(asker, ActionKind.CancelMatch, 200)(
+                      services.matches.cancel(gameId = gid, matchId = mid, callerExternalId = caller)
+                    )
                 )
 
             // A game's matches, for its admins to manage them from -- whether each is friendly, above all.
@@ -783,7 +797,13 @@ object Router {
             case ("POST", "games" :: gameId :: "tournaments" :: Nil) =>
                 withGameId(gameId)(gid =>
                     body[TournamentRequest](request).flatMap(r =>
-                        acting[Tournament](asker, 201, made = t => Some(t.tournamentId), isMaking = true)(
+                        acting[Tournament](
+                          asker,
+                          ActionKind.CreateCompetition,
+                          201,
+                          made = t => Some(t.tournamentId),
+                          isMaking = true
+                        )(
                           services.tournaments.create(
                             gameId = gid,
                             request = r,
@@ -819,19 +839,21 @@ object Router {
                 ok(services.tournamentModels.listAll(caller))
 
             case ("POST", "tournament-models" :: "sync" :: Nil) =>
-                acting(asker, 200)(services.tournamentModels.sync(caller))
+                acting(asker, ActionKind.SyncFormats, 200)(services.tournamentModels.sync(caller))
 
             case ("GET", "games" :: gameId :: "tournament-models" :: Nil) =>
                 withGameId(gameId)(gid => ok(services.tournamentModels.list(gid, caller)))
 
             case ("PUT", "games" :: gameId :: "tournament-models" :: mid :: Nil) =>
                 withTournamentModel(gameId, mid)((gid, m) =>
-                    acting(asker, 200)(services.tournamentModels.offer(gameId = gid, id = m, callerExternalId = caller))
+                    acting(asker, ActionKind.OfferFormat, 200)(
+                      services.tournamentModels.offer(gameId = gid, id = m, callerExternalId = caller)
+                    )
                 )
 
             case ("DELETE", "games" :: gameId :: "tournament-models" :: mid :: Nil) =>
                 withTournamentModel(gameId, mid)((gid, m) =>
-                    acting(asker, 200)(
+                    acting(asker, ActionKind.WithdrawFormat, 200)(
                       services.tournamentModels.withdraw(gameId = gid, id = m, callerExternalId = caller)
                     )
                 )
@@ -839,7 +861,7 @@ object Router {
             case ("PUT", "games" :: gameId :: "tournaments" :: tid :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
                     body[TournamentRequest](request).flatMap(r =>
-                        acting(asker, 200)(
+                        acting(asker, ActionKind.EditCompetition, 200)(
                           services.tournaments
                               .update(gameId = gid, tournamentId = t, request = r, callerExternalId = caller)
                         )
@@ -849,7 +871,7 @@ object Router {
             // The owner's steps through a tournament's life: start, call off.
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "start" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    acting(asker, 200)(
+                    acting(asker, ActionKind.StartCompetition, 200)(
                       services.tournaments.start(gameId = gid, tournamentId = t, callerExternalId = caller)
                     )
                 )
@@ -858,14 +880,16 @@ object Router {
             // with the round being played.
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "stop" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    acting(asker, 204)(services.rounds.stop(gameId = gid, tournamentId = t, callerExternalId = caller))
+                    acting(asker, ActionKind.StopCompetition, 204)(
+                      services.rounds.stop(gameId = gid, tournamentId = t, callerExternalId = caller)
+                    )
                 )
 
             // Inviting a player, and taking it back -- the owner's revoke or the player's decline.
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "invitations" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
                     body[TournamentJson.TournamentInvite](request).flatMap(r =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.Invite, 204)(
                           services.tournaments
                               .invite(gameId = gid, tournamentId = t, playerId = r.playerId, callerExternalId = caller)
                         )
@@ -875,7 +899,7 @@ object Router {
             case ("DELETE", "games" :: gameId :: "tournaments" :: tid :: "invitations" :: playerId :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
                     withPlayerId(playerId)(p =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.Uninvite, 204)(
                           services.tournaments
                               .revoke(gameId = gid, tournamentId = t, playerId = p, callerExternalId = caller)
                         )
@@ -886,7 +910,7 @@ object Router {
             // in a character game each of their characters' -- in one request and one transaction.
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "invitations" :: "decline" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    acting(asker, 204)(
+                    acting(asker, ActionKind.Decline, 204)(
                       services.tournaments.decline(gameId = gid, tournamentId = t, callerExternalId = caller)
                     )
                 )
@@ -896,7 +920,7 @@ object Router {
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "character-invitations" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
                     body[TournamentJson.TournamentCharacterInvite](request).flatMap(r =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.InviteCharacter, 204)(
                           services.tournaments.inviteCharacter(
                             gameId = gid,
                             tournamentId = t,
@@ -913,7 +937,7 @@ object Router {
                 ) =>
                 withTournament(gameId, tid)((gid, t) =>
                     withCharacterId(characterId)(c =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.UninviteCharacter, 204)(
                           services.tournaments.revokeCharacter(
                             gameId = gid,
                             tournamentId = t,
@@ -928,7 +952,7 @@ object Router {
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "entries" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
                     body[TournamentJson.EnterRequest](request).flatMap(r =>
-                        acting(asker, 201)(
+                        acting(asker, ActionKind.Enter, 201)(
                           services.tournaments.enter(
                             gameId = gid,
                             tournamentId = t,
@@ -943,7 +967,7 @@ object Router {
                 withTournament(gameId, tid)((gid, t) =>
                     entrantId.toLongOption.fold(IO.pure(Errors.badRequest(ErrorText.request.notAnEntryId(entrantId))))(
                       e =>
-                          acting(asker, 204)(
+                          acting(asker, ActionKind.Withdraw, 204)(
                             services.tournaments.withdraw(
                               gameId = gid,
                               tournamentId = t,
@@ -964,7 +988,7 @@ object Router {
                     entrantId.toLongOption.fold(IO.pure(Errors.badRequest(ErrorText.request.notAnEntryId(entrantId))))(
                       e =>
                           body[TournamentJson.PreferencesRequest](request).flatMap(r =>
-                              acting(asker, 200)(
+                              acting(asker, ActionKind.StateEntryPreferences, 200)(
                                 services.tournaments.stateEntryPreferences(
                                   gameId = gid,
                                   tournamentId = t,
@@ -982,7 +1006,7 @@ object Router {
             // role; the owner deciding a match by hand; and the caller's seats waiting on a choice.
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "rounds" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    acting(asker, 200)(
+                    acting(asker, ActionKind.StartRound, 200)(
                       services.rounds
                           .startRound(gameId = gid, tournamentId = t, callerExternalId = caller)
                           .map(TournamentJson.RoundStarted(_))
@@ -991,14 +1015,14 @@ object Router {
 
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "check" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    acting(asker, 204)(
+                    acting(asker, ActionKind.CheckRound, 204)(
                       services.rounds.checkRound(gameId = gid, tournamentId = t, callerExternalId = caller)
                     )
                 )
 
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "stop-repeating" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    acting(asker, 204)(
+                    acting(asker, ActionKind.StopRepeating, 204)(
                       services.rounds.stopRepeating(gameId = gid, tournamentId = t, callerExternalId = caller)
                     )
                 )
@@ -1007,7 +1031,7 @@ object Router {
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "matches" :: matchId :: "role" :: Nil) =>
                 withTournamentMatch(rawGame = gameId, rawTournament = tid, rawMatch = matchId)((gid, t, mid) =>
                     body[TournamentJson.ChooseRoleRequest](request).flatMap(r =>
-                        acting(asker, 200)(
+                        acting(asker, ActionKind.ChooseRole, 200)(
                           services.rounds.chooseRole(
                             gameId = gid,
                             tournamentId = t,
@@ -1023,7 +1047,7 @@ object Router {
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "matches" :: matchId :: "preferences" :: Nil) =>
                 withTournamentMatch(rawGame = gameId, rawTournament = tid, rawMatch = matchId)((gid, t, mid) =>
                     body[TournamentJson.PreferencesRequest](request).flatMap(r =>
-                        acting(asker, 200)(
+                        acting(asker, ActionKind.StatePreferences, 200)(
                           services.rounds.statePreferences(
                             gameId = gid,
                             tournamentId = t,
@@ -1038,7 +1062,7 @@ object Router {
             case ("POST", "games" :: gameId :: "tournaments" :: tid :: "matches" :: matchId :: "result" :: Nil) =>
                 withTournamentMatch(rawGame = gameId, rawTournament = tid, rawMatch = matchId)((gid, t, mid) =>
                     body[TournamentJson.DecideRequest](request).flatMap(r =>
-                        acting(asker, 204)(
+                        acting(asker, ActionKind.DecideMatch, 204)(
                           services.rounds
                               .decide(
                                 gameId = gid,
@@ -1143,8 +1167,13 @@ object Router {
         }
     }
 
-    /** Who is asking, for an action that reads lists back for them. */
-    private case class Asker(services: Services[String], request: Request, caller: String)
+    /** Who is asking, for an action that reads lists back for them; and who is told which action it is (`dispatch`). */
+    private case class Asker(
+        services: Services[String],
+        request: Request,
+        caller: String,
+        onAction: ActionKind => Unit = _ => ()
+    )
 
     /** The lists a request names in `include` (design/one-request-per-action-plan.md): `None` with no `include`, and a
       * 400 before anything runs for one that is not a JSON array of `Listed`, or that asks for the competition the
@@ -1170,6 +1199,7 @@ object Router {
                         else if (
                           wanted.exists {
                               case Listed.Home(Some(query), _, _) => !query.isInRange(now)
+                              case Listed.History(query)          => !query.isInRange(now)
                               case _                              => false
                           }
                         )
@@ -1188,15 +1218,22 @@ object Router {
       * A refusal -- 403, 404, 409 or 410, when nothing was written -- reads the lists too, and adds them to the error
       * body as `lists`, so the caller redraws what it was refused over without asking again. Any other failure is
       * answered as it always is. A list that cannot be read fails only its own answer: the action has committed.
+      *
+      * `kind` is the route's own [[ActionKind]]: its entry in `ActionEffects`, the table of what each action may
+      * change, which the UI builds `include` from and `ActionEffectsSpec` checks. Not used to choose the lists, which
+      * the caller names; it is told to `dispatch`'s `onAction`, and named in the log line of a failure.
       */
     private def acting[A: ReadWriter](
         asker: Asker,
+        kind: ActionKind,
         status: Int,
         made: A => Option[TournamentId] = (_: A) => None,
         isUnstored: Boolean = false,
         isMaking: Boolean = false
     )(action: IO[A]): IO[Response] = {
         val headers = if (isUnstored) Map("cache-control" -> "no-store") else Map.empty[String, String]
+        asker.onAction(kind)
+        val where = s"${asker.request.method} ${asker.request.path} ($kind)"
         withIncluded(asker.request, isMaking)(_ match {
             case None =>
                 action.map(value =>
@@ -1221,7 +1258,7 @@ object Router {
                         )
                     case Left(error) => IO.raiseError(error)
                 }
-        })
+        }).handleError(Errors.toResponse(_, where))
     }
 
     /* A refusal of something the caller asked for, which wrote nothing: the lists it carries are still worth having. */
@@ -1251,6 +1288,8 @@ object Router {
                 ListedAnswer.TournamentScreen(asked, readOf(r)(tournamentScreenView))
             case ListedRead.Due(r)                       => ListedAnswer.Due(readOf(r)(identity))
             case ListedRead.Running(r)                   => ListedAnswer.Running(readOf(r)(identity))
+            case ListedRead.History(asked, r)            => ListedAnswer.History(asked, readOf(r)(myCompletedPage))
+            case ListedRead.TournamentStandings(r)       => ListedAnswer.TournamentStandings(readOf(r)(identity))
             case ListedRead.MyTournaments(r)             => ListedAnswer.MyTournaments(readOf(r)(identity))
             case ListedRead.MyEndedTournaments(asked, r) => ListedAnswer.MyEndedTournaments(asked, readOf(r)(identity))
             case ListedRead.TournamentChoices(r)         => ListedAnswer.TournamentChoices(readOf(r)(identity))

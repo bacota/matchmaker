@@ -441,6 +441,34 @@ class RouterSpec extends FunSuite {
         assertEquals(routed.distinct.size, routed.size)
     }
 
+    // `acting` takes the route's kind, so every route through it gives one; this checks they are not shared and that
+    // none is left without a route, so that each entry of `ActionEffects` is one route's.
+    test("every ActionKind is given by exactly one route") {
+        val kindOf = quietly {
+            routed.map { case (method, path, body) =>
+                var kinds = List.empty[ActionKind]
+                Router
+                    .dispatch(
+                      services = services,
+                      request = request(
+                        method = method,
+                        path = path,
+                        headers = Map("x-external-id" -> "sub-1", "x-email" -> "player@example.com"),
+                        body = body
+                      ),
+                      authenticator = Authenticator.TrustedHeader,
+                      onAction = kind => kinds = kind :: kinds
+                    )
+                    .unsafeRunSync()
+                assert(kinds.size <= 1, s"$method $path gave ${kinds.reverse}")
+                (s"$method $path", kinds.headOption)
+            }
+        }
+        val byKind = kindOf.collect { case (route, Some(kind)) => kind -> route }.groupMap(_._1)(_._2)
+        byKind.foreach((kind, routes) => assertEquals(routes.size, 1, s"$kind is given by $routes"))
+        assertEquals(byKind.keySet, ActionKind.values.toSet)
+    }
+
     test("every routed endpoint requires the identity header") {
         routed.foreach { case (method, path, body) =>
             assertEquals(

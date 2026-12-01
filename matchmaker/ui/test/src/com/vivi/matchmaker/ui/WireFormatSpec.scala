@@ -521,6 +521,10 @@ class FormatSpec extends FunSuite {
           Listed.TournamentScreen(gameId = GameId(1), tournamentId = None),
           Listed.Due,
           Listed.Running,
+          Listed.History(
+            CompletedQuery(frame = CompletedFrame.Week, page = 2, asOf = Some(Instant.parse("2030-01-08T00:00:00Z")))
+          ),
+          Listed.TournamentStandings,
           Listed.MyTournaments,
           Listed.MyEndedTournaments(CompletedFrame.Week),
           Listed.TournamentChoices,
@@ -575,6 +579,8 @@ class FormatSpec extends FunSuite {
           ListedAnswer.TournamentScreen(Listed.TournamentScreen(GameId(1), None), failed),
           ListedAnswer.Due(Read.Got(Seq.empty)),
           ListedAnswer.Running(Read.Got(RunningMatches.empty)),
+          ListedAnswer.History(Listed.History(CompletedQuery()), failed),
+          ListedAnswer.TournamentStandings(Read.Got(Seq.empty)),
           ListedAnswer.MyTournaments(Read.Got(Seq(summary))),
           ListedAnswer.MyEndedTournaments(Listed.MyEndedTournaments(CompletedFrame.Day), Read.Got(Seq.empty)),
           ListedAnswer.TournamentChoices(failed),

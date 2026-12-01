@@ -28,6 +28,12 @@ enum Listed {
     /** `/me/matches`: the running matches, with those that may have ended. */
     case Running
 
+    /** `/me/matches/completed`: the window of the caller's history `query` names, with its result rows. */
+    case History(query: CompletedQuery)
+
+    /** `/me/tournament-standings`: where the caller stands in each competition they are in. */
+    case TournamentStandings
+
     /** `/me/tournaments`. */
     case MyTournaments
 

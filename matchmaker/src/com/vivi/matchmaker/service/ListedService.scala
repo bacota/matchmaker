@@ -16,6 +16,8 @@ enum ListedRead[T] {
     case TournamentScreen(asked: Listed.TournamentScreen, read: Try[TournamentScreenSections[T]])
     case Due(read: Try[List[MatchSummary]])
     case Running(read: Try[RunningMatches])
+    case History(asked: Listed.History, read: Try[CompletedWithResults])
+    case TournamentStandings(read: Try[List[TournamentStanding]])
     case MyTournaments(read: Try[List[TournamentSummary]])
     case MyEndedTournaments(asked: Listed.MyEndedTournaments, read: Try[List[TournamentSummary]])
     case TournamentChoices(read: Try[List[TournamentChoice]])
@@ -108,6 +110,12 @@ class ListedService[T](
                 attempt(matches.due(callerExternalId, scope)).map(ListedRead.Due(_))
             case Listed.Running =>
                 attempt(matches.running(callerExternalId, scope)).map(ListedRead.Running(_))
+            case asked: Listed.History =>
+                attempt(
+                  matches.completedWithResults(callerExternalId = callerExternalId, games = scope, query = asked.query)
+                ).map(ListedRead.History(asked, _))
+            case Listed.TournamentStandings =>
+                attempt(tournaments.standings(callerExternalId, scope)).map(ListedRead.TournamentStandings(_))
             case Listed.MyTournaments =>
                 attempt(tournaments.mine(callerExternalId, scope)).map(ListedRead.MyTournaments(_))
             case asked: Listed.MyEndedTournaments =>

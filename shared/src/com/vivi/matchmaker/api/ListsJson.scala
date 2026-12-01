@@ -22,6 +22,8 @@ enum ListedAnswer {
     case TournamentScreen(asked: Listed.TournamentScreen, read: Read[TournamentJson.TournamentScreen])
     case Due(read: Read[Seq[MatchSummary]])
     case Running(read: Read[RunningMatches])
+    case History(asked: Listed.History, read: Read[Json.MyCompletedPage])
+    case TournamentStandings(read: Read[Seq[TournamentStanding]])
     case MyTournaments(read: Read[Seq[TournamentSummary]])
     case MyEndedTournaments(asked: Listed.MyEndedTournaments, read: Read[Seq[TournamentSummary]])
     case TournamentChoices(read: Read[Seq[TournamentChoice]])
@@ -41,6 +43,8 @@ enum ListedAnswer {
         case TournamentScreen(asked, _)   => asked
         case Due(_)                       => Listed.Due
         case Running(_)                   => Listed.Running
+        case History(asked, _)            => asked
+        case TournamentStandings(_)       => Listed.TournamentStandings
         case MyTournaments(_)             => Listed.MyTournaments
         case MyEndedTournaments(asked, _) => asked
         case TournamentChoices(_)         => Listed.TournamentChoices
@@ -61,6 +65,8 @@ enum ListedAnswer {
         case TournamentScreen(_, f: Read.Failed)   => Some(f)
         case Due(f: Read.Failed)                   => Some(f)
         case Running(f: Read.Failed)               => Some(f)
+        case History(_, f: Read.Failed)            => Some(f)
+        case TournamentStandings(f: Read.Failed)   => Some(f)
         case MyTournaments(f: Read.Failed)         => Some(f)
         case MyEndedTournaments(_, f: Read.Failed) => Some(f)
         case TournamentChoices(f: Read.Failed)     => Some(f)
@@ -98,6 +104,8 @@ object ListsJson {
         case _: Listed.TournamentScreen   => "tournamentScreen"
         case Listed.Due                   => "due"
         case Listed.Running               => "running"
+        case _: Listed.History            => "history"
+        case Listed.TournamentStandings   => "tournamentStandings"
         case Listed.MyTournaments         => "myTournaments"
         case _: Listed.MyEndedTournaments => "myEndedTournaments"
         case Listed.TournamentChoices     => "tournamentChoices"
@@ -121,6 +129,7 @@ object ListsJson {
             case Listed.GameScreen(gameId, frame) => Seq("gameId" -> writeJs(gameId), "frame" -> writeJs(frame))
             case Listed.TournamentScreen(gameId, tournamentId) =>
                 Seq("gameId" -> writeJs(gameId)) ++ tournamentId.map(t => "tournamentId" -> writeJs(t))
+            case Listed.History(query)            => Seq("query" -> writeJs(query))
             case Listed.MyEndedTournaments(frame) => Seq("frame" -> writeJs(frame))
             case Listed.Tournaments(gameId)       => Seq("gameId" -> writeJs(gameId))
             case Listed.OneTournament(gameId, tournamentId) =>
@@ -154,12 +163,14 @@ object ListsJson {
                   gameId = field[GameId]("gameId"),
                   tournamentId = optional[TournamentId]("tournamentId")
                 )
-            case "due"                => Listed.Due
-            case "running"            => Listed.Running
-            case "myTournaments"      => Listed.MyTournaments
-            case "myEndedTournaments" => Listed.MyEndedTournaments(frame("frame"))
-            case "tournamentChoices"  => Listed.TournamentChoices
-            case "tournaments"        => Listed.Tournaments(field[GameId]("gameId"))
+            case "due"                 => Listed.Due
+            case "running"             => Listed.Running
+            case "history"             => Listed.History(field[CompletedQuery]("query"))
+            case "tournamentStandings" => Listed.TournamentStandings
+            case "myTournaments"       => Listed.MyTournaments
+            case "myEndedTournaments"  => Listed.MyEndedTournaments(frame("frame"))
+            case "tournamentChoices"   => Listed.TournamentChoices
+            case "tournaments"         => Listed.Tournaments(field[GameId]("gameId"))
             case "oneTournament" =>
                 Listed.OneTournament(
                   gameId = field[GameId]("gameId"),
@@ -208,6 +219,8 @@ object ListsJson {
             case ListedAnswer.TournamentScreen(_, r)   => readFields(r)
             case ListedAnswer.Due(r)                   => readFields(r)
             case ListedAnswer.Running(r)               => readFields(r)
+            case ListedAnswer.History(_, r)            => readFields(r)
+            case ListedAnswer.TournamentStandings(r)   => readFields(r)
             case ListedAnswer.MyTournaments(r)         => readFields(r)
             case ListedAnswer.MyEndedTournaments(_, r) => readFields(r)
             case ListedAnswer.TournamentChoices(r)     => readFields(r)
@@ -231,6 +244,8 @@ object ListsJson {
             case asked: Listed.TournamentScreen   => ListedAnswer.TournamentScreen(asked, readOf(obj))
             case Listed.Due                       => ListedAnswer.Due(readOf(obj))
             case Listed.Running                   => ListedAnswer.Running(readOf(obj))
+            case asked: Listed.History            => ListedAnswer.History(asked, readOf(obj))
+            case Listed.TournamentStandings       => ListedAnswer.TournamentStandings(readOf(obj))
             case Listed.MyTournaments             => ListedAnswer.MyTournaments(readOf(obj))
             case asked: Listed.MyEndedTournaments => ListedAnswer.MyEndedTournaments(asked, readOf(obj))
             case Listed.TournamentChoices         => ListedAnswer.TournamentChoices(readOf(obj))
