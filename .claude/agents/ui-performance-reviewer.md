@@ -83,9 +83,12 @@ For each page load, navigation and click in scope, trace what it sends, to the e
   `reload…`, `refresh…`, `load…`, `Store.show`, `loadHome`. Follow each into the store: an answer whose sections report
   matches owed sets off the follow-up (`checkOwed`), and a reload that ends in `loadHome` with a game screen's history
   may ask for more.
-  An action goes through `Store.act`, naming in `include` the lists it changes, and its answer carries them: the shapes
-  to look for are a click whose `Store.act` leaves out a list the action changes, followed by a reload of that list,
-  and an action still called without `Store.act` -- a bare `ApiClient` call followed by reloads.
+  An action goes through `Store.act` with its `ActionKind`, and its `include` is built by `Store.includeFor` from
+  `ActionEffects`; its answer carries the lists. A finding: an action whose `include` is written by hand rather than
+  built by `includeFor` (a button's `extra` names only the screen it goes to), a reload after an action's answer, and
+  an action still called without `Store.act` -- a bare `ApiClient` call followed by reloads. A list the screen shows
+  that an action changes but its `include` lacks is a gap in `ActionEffects`, which `ActionEffectsSpec` should have
+  caught: report it as that.
 - **Hidden repeats.** The same route asked twice by one click — once directly through `ApiClient` and once through the
   store, or once by `Store.show` and once by a separate reload. `Coalescer` merges asks for one list made while one is
   out, but a second ask after the first has answered is a second request, and two lists that share a route are not
