@@ -1577,7 +1577,7 @@ object Store {
     ): Future[Option[A]] =
         actOn(
           action = action,
-          lists = Includes.withExtra(includeFor(kind, gameId, tournamentId), extra),
+          named = Includes.withExtra(includeFor(kind, gameId, tournamentId), extra),
           goTo = goTo,
           beforeCommit = beforeCommit
         )
@@ -1630,13 +1630,14 @@ object Store {
         )
     }
 
-    /* An action and the lists named for it, as `act` and `reloadListed` send them. */
+    /* An action and the lists named for it, as `act` and `reloadListed` send them: each once, as the API requires. */
     private def actOn[A](
         action: Seq[Listed] => Future[Acted[A]],
-        lists: Seq[Listed],
+        named: Seq[Listed],
         goTo: Option[A] => Option[Page] = (_: Option[A]) => None,
         beforeCommit: Try[Option[A]] => Unit = (_: Try[Option[A]]) => ()
     ): Future[Option[A]] = {
+        val lists = named.distinct
         val signIn = currentSignIn
         val from = page.now()
         val sections = lists.flatMap(listedSections)
@@ -1676,7 +1677,7 @@ object Store {
       * with no action.
       */
     def reloadListed(lists: Seq[Listed], goTo: Option[Page] = None): Future[Unit] =
-        actOn[Unit](action = ApiClient.lists, lists = lists, goTo = _ => goTo).map(_ => ())
+        actOn[Unit](action = ApiClient.lists, named = lists, goTo = _ => goTo).map(_ => ())
 
     /* An action's ask withdrawn, for an action that failed with no lists: each list whose newest stamp is still this
      * one's gets the one before it back, and a list that has had no answer at all is asked for through its own route. */

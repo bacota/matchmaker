@@ -978,6 +978,19 @@ class RouterSpec extends FunSuite {
         assertEquals(acting.listsRead, None)
     }
 
+    test("an include that names a list twice is a 400, and the action does not run") {
+        val acting = Acting()
+        val response = acting.answer(
+          "POST",
+          """/games/1/tournaments/2/invitations?include=[{"list":"barredGames"},{"list":"barredGames"}]""",
+          """{"playerId":3}"""
+        )
+        assertEquals(response.statusCode, 400)
+        assertEquals(response.body, Errors.badRequest(ErrorText.request.repeatedInclude).body)
+        assertEquals(acting.ran, Nil)
+        assertEquals(acting.listsRead, None)
+    }
+
     test("only the route that makes a competition may include the competition it made") {
         val acting = Acting()
         val response = acting.answer(

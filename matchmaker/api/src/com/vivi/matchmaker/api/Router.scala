@@ -1176,8 +1176,9 @@ object Router {
     )
 
     /** The lists a request names in `include` (design/one-request-per-action-plan.md): `None` with no `include`, and a
-      * 400 before anything runs for one that is not a JSON array of `Listed`, or that asks for the competition the
-      * request made on a route that makes none (`isMaking`), or for a completed window out of range.
+      * 400 before anything runs for one that is not a JSON array of `Listed`, that names a list more than once -- each
+      * entry is read, so a repeated one would be read again for nothing -- or that asks for the competition the request
+      * made on a route that makes none (`isMaking`), or for a completed window out of range.
       */
     private def withIncluded(request: Request, isMaking: Boolean = false)(
         f: Option[Seq[Listed]] => IO[Response]
@@ -1189,7 +1190,9 @@ object Router {
                     case Failure(_) => IO.pure(Errors.badRequest(ErrorText.request.badInclude))
                     case Success(wanted) =>
                         val now = java.time.Instant.now()
-                        if (
+                        if (wanted.distinct.sizeIs != wanted.size)
+                            IO.pure(Errors.badRequest(ErrorText.request.repeatedInclude))
+                        else if (
                           !isMaking && wanted.exists {
                               case Listed.TournamentScreen(_, None) => true
                               case _                                => false
