@@ -65,36 +65,46 @@ object GameForm {
         )
 
     /** One of a parameter's values as the values box shows it: the value alone where players are shown it as it is,
-      * else `value = display name`.
+      * else `value = display name`, followed by `# comment` where it has one.
       */
-    private def valueText(value: GameParameterValue[?]): String = {
+    private[ui] def valueText(value: GameParameterValue[?]): String = {
         val raw = value.value.toString
-        if (value.displayName == raw) raw else s"$raw = ${value.displayName}"
+        val shown = if (value.displayName == raw) raw else s"$raw = ${value.displayName}"
+        value.comment.fold(shown)(c => s"$shown # $c")
     }
 
-    /** One of a parameter's values as typed: the value and what players are shown for it.
+    /** One of a parameter's values as typed: the value, what players are shown for it and the note after it.
       *
       * Not a tuple of strings, which could be swapped without the compiler noticing.
       */
-    private case class TypedValue(value: String, displayName: String)
+    private[ui] case class TypedValue(value: String, displayName: String, comment: Option[String])
 
     /** The possible values of a parameter, as typed: one comma-separated list, because a parameter with three values is
       * a sentence an admin can type and a list of three inputs is not. A value shown under another name is followed by
-      * `=` and that name, `3x3 = Small`; without one, or with a blank one, it is shown as it is. Split at the first
-      * `=`, so a display name may hold one.
+      * `=` and that name, `3x3 = Small`; without one, or with a blank one, it is shown as it is. A comment comes last,
+      * after `#`: `3x3 = Small # for beginners`. Split at the first `#`, then the first `=` before it, so a comment may
+      * hold either and a display name may hold `=`; a comment cannot hold a comma, which ends the value.
       */
-    private def splitValues(raw: String): Seq[TypedValue] =
+    private[ui] def splitValues(raw: String): Seq[TypedValue] =
         raw
             .split(',')
             .map(_.trim)
             .filter(_.nonEmpty)
             .toSeq
             .map { typed =>
-                typed.split("=", 2) match {
+                val (named, comment) = typed.split("#", 2) match {
+                    case Array(before, after) => (before.trim, Option(after.trim).filter(_.nonEmpty))
+                    case _                    => (typed, None)
+                }
+                named.split("=", 2) match {
                     case Array(value, shown) =>
                         val v = value.trim
-                        TypedValue(value = v, displayName = Option(shown.trim).filter(_.nonEmpty).getOrElse(v))
-                    case _ => TypedValue(value = typed, displayName = typed)
+                        TypedValue(
+                          value = v,
+                          displayName = Option(shown.trim).filter(_.nonEmpty).getOrElse(v),
+                          comment = comment
+                        )
+                    case _ => TypedValue(value = named, displayName = named, comment = comment)
                 }
             }
             .filter(_.value.nonEmpty)
@@ -415,7 +425,8 @@ object GameForm {
                         gameId = GameId.unassigned,
                         gameParameterId = GameParameterId(0),
                         value = v.value,
-                        displayName = v.displayName
+                        displayName = v.displayName,
+                        comment = v.comment
                       )
                   ),
                   // Left blank, a parameter is shown by its name -- the server does the same.

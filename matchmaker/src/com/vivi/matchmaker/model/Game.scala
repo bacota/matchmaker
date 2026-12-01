@@ -6,12 +6,16 @@ package com.vivi.matchmaker.model
   * dropdown and in a match's settings — "Small" for a board size of `3x3`. Usually the two are the same, and a blank
   * `displayName` is saved as the value. Blank by default, so a game posted without it — an engine's `game.json`, say —
   * is read and shows each value as it is; a stored value always has one.
+  *
+  * `comment` is a note shown after the display name in that dropdown — "Small — for beginners". Most values have none,
+  * and a blank one is none.
   */
 case class GameParameterValue[T](
     gameId: GameId,
     gameParameterId: GameParameterId,
     value: T,
-    displayName: String = ""
+    displayName: String = "",
+    comment: Option[String] = None
 )
 
 /** A setting a challenge or tournament picks for the game's engine — how many rounds a bout is, say.

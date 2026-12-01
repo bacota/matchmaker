@@ -594,6 +594,24 @@ class GameServiceSpec extends PropertySuite {
         assertEquals(result.unsafeRunSync(), Map("3x3" -> "Small", "5x5" -> "5x5"))
     }
 
+    test("createOrUpdate stores a value's comment trimmed, and a blank one as none") {
+        val result = for {
+            admin <- makeAdmin()
+            base <- IO(Generators.genGameWithRole.sample.get)
+            parameter = boardSize("3x3" -> "Small", "5x5" -> "Large", "7x7" -> "Huge")
+            commented = parameter.copy(values =
+                parameter.values
+                    .zip(Seq(Some("  for beginners "), Some("   "), None))
+                    .map((v, comment) => v.copy(comment = comment))
+            )
+            game = base.copy(parameters = Seq(commented))
+            created <- gameService.createOrUpdate(externalUserId = admin.externalId, game = game)
+            listed <- gameService.list(admin.externalId, GameScope.All).map(_.find(_.gameId == created.gameId))
+        } yield listed.get.parameters.head.values.map(v => v.value.toString -> v.comment).toMap
+
+        assertEquals(result.unsafeRunSync(), Map("3x3" -> Some("for beginners"), "5x5" -> None, "7x7" -> None))
+    }
+
     // The schema would refuse it too, by its unique constraint, but as a 500.
     test("createOrUpdate refuses a parameter that shows two values under the same name") {
         val result = for {

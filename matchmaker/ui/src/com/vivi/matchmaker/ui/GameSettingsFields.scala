@@ -9,19 +9,25 @@ object GameSettingsFields {
     import Views.field
 
     /** One of a game's parameters as a competition's creator picks it: `name` is the key it is stored and sent to the
-      * engine under, `label` what they are shown for it, and `valueLabels` what they are shown for each of `values`.
+      * engine under, `label` what they are shown for it, `valueLabels` what they are shown for each of `values`, and
+      * `valueComments` the note shown after those that have one.
       */
     private[ui] case class ParameterChoice(
         name: String,
         label: String,
         values: Seq[String],
         valueLabels: Map[String, String],
+        valueComments: Map[String, String],
         default: Option[String]
     ) {
 
         /** What a player is shown for `value`: its display name, or the value itself where the game no longer has it.
           */
         def labelOf(value: String): String = valueLabels.getOrElse(value, value)
+
+        /** What the dropdown offers for `value`: its label, followed by its comment where it has one. */
+        def optionText(value: String): String =
+            valueComments.get(value).fold(labelOf(value))(comment => s"${labelOf(value)} — $comment")
     }
 
     /** The values that may be picked for each of the game's parameters, in the order [[Format.parameterValues]] puts
@@ -35,6 +41,7 @@ object GameSettingsFields {
                   label = p.displayName,
                   values = Format.parameterValues(p.values.map(_.value.toString)),
                   valueLabels = p.values.map(v => v.value.toString -> v.displayName).toMap,
+                  valueComments = p.values.flatMap(v => v.comment.map(v.value.toString -> _)).toMap,
                   default = p.defaultValue.map(_.toString)
                 )
             )
@@ -94,7 +101,7 @@ object GameSettingsFields {
               select(
                 onChange.mapToValue --> (chosen => parameters.update(_.updated(choice.name, chosen))),
                 value <-- parameters.signal.map(_.getOrElse(choice.name, "")),
-                choice.values.map(v => option(value := v, choice.labelOf(v)))
+                choice.values.map(v => option(value := v, choice.optionText(v)))
               )
             )
         }

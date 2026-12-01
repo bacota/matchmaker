@@ -172,9 +172,9 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
     private val clearDefaultValues: Command[GameId] =
         sql"UPDATE game_parameter SET default_value = NULL WHERE game_id = $gameId".command
 
-    private val insertParameterValueStmt: Command[(GameId, GameParameterId, T, String)] =
-        sql"""INSERT INTO game_parameter_value (game_id, game_parameter_id, value, display_name)
-          VALUES ($gameId, $gameParameterId, $value, $text)""".command
+    private val insertParameterValueStmt: Command[(GameId, GameParameterId, T, String, Option[String])] =
+        sql"""INSERT INTO game_parameter_value (game_id, game_parameter_id, value, display_name, comment)
+          VALUES ($gameId, $gameParameterId, $value, $text, ${text.opt})""".command
 
     private val deleteParameterValues: Command[GameId] =
         sql"DELETE FROM game_parameter_value WHERE game_id = $gameId".command
@@ -187,10 +187,10 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
           FROM game_parameter WHERE game_id = $gameId"""
             .query(gameParameterId *: text *: value.opt *: text)
 
-    private val selectParameterValues: Query[(GameId, GameParameterId), (T, String)] =
-        sql"""SELECT value, display_name FROM game_parameter_value
+    private val selectParameterValues: Query[(GameId, GameParameterId), (T, String, Option[String])] =
+        sql"""SELECT value, display_name, comment FROM game_parameter_value
           WHERE game_id = $gameId AND game_parameter_id = $gameParameterId"""
-            .query(value *: text)
+            .query(value *: text *: text.opt)
 
     def create(game: Game): IO[Game] =
         for {
@@ -390,7 +390,7 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
         value: GameParameterValue[T]
     ): IO[GameParameterValue[T]] =
         session
-            .execute(insertParameterValueStmt)((gameId, parameterId, value.value, value.displayName))
+            .execute(insertParameterValueStmt)((gameId, parameterId, value.value, value.displayName, value.comment))
             .as(value.copy(gameId = gameId, gameParameterId = parameterId))
 
     private def readParameters(gameId: GameId): IO[Seq[GameParameter[T]]] =
@@ -414,12 +414,13 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
         session
             .execute(selectParameterValues)((gameId, parameterId))
             .map(
-              _.map((v, displayName) =>
+              _.map((v, displayName, comment) =>
                   GameParameterValue(
                     gameId = gameId,
                     gameParameterId = parameterId,
                     value = v,
-                    displayName = displayName
+                    displayName = displayName,
+                    comment = comment
                   )
               )
             )
@@ -459,7 +460,8 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
         parameterDefault: Option[T],
         parameterDisplayName: Option[String],
         parameterValue: Option[T],
-        parameterValueDisplayName: Option[String]
+        parameterValueDisplayName: Option[String],
+        parameterValueComment: Option[String]
     )
 
     // Roles and parameter values are independent one-to-many branches off game, so joining both in
@@ -474,7 +476,7 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
                  g.move_type, g.max_turns, g.is_trusted, g.bid_wins, g.bid_display_name, g.min_bid, g.max_bid,
                  r.game_role_id, r.name, r.type, r.display_name, r.preference_level,
                  p.game_parameter_id, p.name, p.default_value, p.display_name,
-                 v.value, v.display_name
+                 v.value, v.display_name, v.comment
           FROM game g
           LEFT JOIN game_role r ON r.game_id = g.game_id AND NOT r.is_retired
           LEFT JOIN game_parameter p ON p.game_id = g.game_id
@@ -485,7 +487,7 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
             .query(
               gameId *: gameType *: text *: text *: text *: text *: text.opt *: bool *: text *: timeoutAction *: bool *:
                   int4.opt *: int4.opt *: moveType *: int4.opt *: bool *: roleBids *: int4.opt *: text.opt *: roleType.opt *: text.opt *: int4.opt *:
-                  int4.opt *: text.opt *: value.opt *: text.opt *: value.opt *: text.opt
+                  int4.opt *: text.opt *: value.opt *: text.opt *: value.opt *: text.opt *: text.opt
             )
 
     private val selectIdsNamed: Query[Arr[String], GameId] =
@@ -556,15 +558,16 @@ class GameRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
                               name = name,
                               defaultValue = first.parameterDefault,
                               values = parameterRows
-                                  .flatMap(row => row._3.parameterValue.map(v => (v, row._3.parameterValueDisplayName)))
+                                  .flatMap(row => row._3.parameterValue.map(v => (v, row._3)))
                                   .distinctBy(_._1)
-                                  .map((v, displayName) =>
+                                  .map((v, valueRow) =>
                                       GameParameterValue(
                                         gameId = id,
                                         gameParameterId = GameParameterId(parameterId),
                                         value = v,
                                         // NOT NULL in the table; only the outer join makes it optional here.
-                                        displayName = displayName.getOrElse(codec.encode(v))
+                                        displayName = valueRow.parameterValueDisplayName.getOrElse(codec.encode(v)),
+                                        comment = valueRow.parameterValueComment
                                       )
                                   ),
                               // NOT NULL in the table; only the outer join makes it optional here.

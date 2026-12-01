@@ -241,7 +241,7 @@ class GameService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
       *
       * The game's, a role's and a parameter's display names are trimmed too, and a blank one is the name: the form
       * sends what was typed, and an empty field means it is shown by its name. A parameter value's display name is
-      * trimmed the same way, and a blank one is the value.
+      * trimmed the same way, and a blank one is the value; its comment is trimmed, and a blank one is none.
       */
     private def normalize(game: Game): Game =
         game.copy(
@@ -269,7 +269,8 @@ class GameService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
                     val trimmed = trimValue(value.value)
                     value.copy(
                       value = trimmed,
-                      displayName = Option(value.displayName.trim).filter(_.nonEmpty).getOrElse(codec.encode(trimmed))
+                      displayName = Option(value.displayName.trim).filter(_.nonEmpty).getOrElse(codec.encode(trimmed)),
+                      comment = value.comment.map(_.trim).filter(_.nonEmpty)
                     )
                 }
               )

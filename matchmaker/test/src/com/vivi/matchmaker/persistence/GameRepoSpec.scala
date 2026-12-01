@@ -14,15 +14,17 @@ class GameRepoSpec extends PropertySuite {
       */
     private def gameWithFanOut: Game = {
         val base = Generators.genGame().sample.get.copy(isActive = true)
-        // One value shown under another name, as an admin may give it.
-        val values = Seq("a" -> "a", "b" -> "b", "c" -> "Charlie").map((v, shown) =>
-            GameParameterValue(
-              gameId = GameId.unassigned,
-              gameParameterId = GameParameterId(0),
-              value = v,
-              displayName = shown
+        // One value shown under another name and one with a comment, as an admin may give them.
+        val values =
+            Seq(("a", "a", None), ("b", "b", Some("the usual")), ("c", "Charlie", None)).map((v, shown, comment) =>
+                GameParameterValue(
+                  gameId = GameId.unassigned,
+                  gameParameterId = GameParameterId(0),
+                  value = v,
+                  displayName = shown,
+                  comment = comment
+                )
             )
-        )
         base.copy(
           roles = Seq(
             GameRole(
@@ -119,8 +121,8 @@ class GameRepoSpec extends PropertySuite {
         assertEquals(parameter.displayName, "Parameter")
         assertEquals(parameter.defaultValue, Some("a"))
         assertEquals(
-          parameter.values.map(v => v.value -> v.displayName).toSet,
-          Set("a" -> "a", "b" -> "b", "c" -> "Charlie")
+          parameter.values.map(v => (v.value, v.displayName, v.comment)).toSet,
+          Set[(String, String, Option[String])](("a", "a", None), ("b", "b", Some("the usual")), ("c", "Charlie", None))
         )
         assertEquals(parameter.values.size, 3)
     }
@@ -145,10 +147,10 @@ class GameRepoSpec extends PropertySuite {
         assertEquals(listed.parameters.map(_.displayName), read.parameters.map(_.displayName))
         assertEquals(
           listed.parameters
-              .map(_.asInstanceOf[GameParameter[String]].values.map(v => v.value -> v.displayName).toSet)
+              .map(_.asInstanceOf[GameParameter[String]].values.map(v => (v.value, v.displayName, v.comment)).toSet)
               .toSet,
           read.parameters
-              .map(_.asInstanceOf[GameParameter[String]].values.map(v => v.value -> v.displayName).toSet)
+              .map(_.asInstanceOf[GameParameter[String]].values.map(v => (v.value, v.displayName, v.comment)).toSet)
               .toSet
         )
     }

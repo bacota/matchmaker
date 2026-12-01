@@ -89,7 +89,14 @@ class WireFormatSpec extends FunSuite {
                   gameId = GameId(7),
                   gameParameterId = GameParameterId(2),
                   value = "10+0",
-                  displayName = "Rapid"
+                  displayName = "Rapid",
+                  comment = Some("ten minutes each")
+                ),
+                GameParameterValue(
+                  gameId = GameId(7),
+                  gameParameterId = GameParameterId(2),
+                  value = "5+3",
+                  displayName = "Blitz"
                 )
               ),
               displayName = "Clock"
@@ -105,13 +112,16 @@ class WireFormatSpec extends FunSuite {
         assertEquals(decoded.parameters.size, 1)
         assertEquals(decoded.parameters.head.asInstanceOf[GameParameter[String]].defaultValue, Some("5+3"))
         assertEquals(
-          decoded.parameters.head.values.map(v => v.value.toString -> v.displayName),
-          Seq("10+0" -> "Rapid")
+          decoded.parameters.head.values.map(v => (v.value.toString, v.displayName, v.comment)),
+          Seq(("10+0", "Rapid", Some("ten minutes each")), ("5+3", "Blitz", None))
         )
-        // The competition form offers a value under its display name and still sends the engine the value.
+        // The competition form offers a value under its display name, with its comment after it, and still sends the
+        // engine the value.
         val choice = GameSettingsFields.parameterChoices(decoded).head
-        assertEquals(choice.values, Seq("10+0"))
+        assertEquals(choice.values.toSet, Set("10+0", "5+3"))
         assertEquals(choice.labelOf("10+0"), "Rapid")
+        assertEquals(choice.optionText("10+0"), "Rapid — ten minutes each")
+        assertEquals(choice.optionText("5+3"), "Blitz")
         assertEquals(GameSettingsFields.shownValue(Some(decoded), "clock", "10+0"), "Rapid")
         assertEquals(GameSettingsFields.shownValue(Some(decoded), "clock", "gone"), "gone")
     }
