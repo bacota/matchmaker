@@ -1961,6 +1961,12 @@ object Store {
           running => active.set(running.matches)
         )
 
+    /* What `checkOwed` has been asked about and not yet sent, by the sign-in that asked: merged until the follow-up
+     * starts, and never carried over to the next player. A plain `var`, like `latestAsk`: nothing renders it. */
+    private var owedToAsk: Owed = Owed.none
+    private var owedAskedIn: Int = 0
+    private def owedFor(signIn: Int): Owed = if (owedAskedIn == signIn) owedToAsk else Owed.none
+
     /** The follow-up that asks the engines about the matches the lists just committed reported (`Owed`): `POST
       * /me/matches/check`, with the main page's lists as `include` (`homeListed`), since an ending changes those.
       *
@@ -1971,11 +1977,20 @@ object Store {
       * as a failed reload does. Only in the session that asked, as every commit is.
       */
     private def checkOwed(owed: Owed): Future[Unit] = {
+        val signIn = currentSignIn
+        // Added to what is still waiting to be asked, since of the asks queued behind one in flight only the last
+        // starts: the earlier ones' matches go with it rather than being dropped.
+        owedToAsk = owedFor(signIn) ++ owed
+        owedAskedIn = signIn
         val home = homeListed(isWithGames = false)
         loadScreen(
-          action = ApiClient
-              .checkMatches(running = owed.running, completed = owed.completed, include = Seq(home))
-              .map(_.lists),
+          action = {
+              val asked = owedFor(signIn)
+              owedToAsk = Owed.none
+              ApiClient
+                  .checkMatches(running = asked.running, completed = asked.completed, include = Seq(home))
+                  .map(_.lists)
+          },
           sections = listedSections(home),
           completed = completedOf(home),
           isFollowingUp = true
