@@ -166,8 +166,29 @@ object Router {
                     }
                 }
 
+            // From the database only, as every list is: the matches that may have ended are reported, and
+            // `POST /me/matches/check` asks their engines.
             case ("GET", "me" :: "matches" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.matches.active(caller, games)))
+                gameScope(services, request).flatMap(games => ok(services.matches.running(caller, games)))
+
+            /* The one follow-up a list's answer may set off (design/engine-checks-follow-up-plan.md): asks the engines
+             * about the running matches a list reported may have ended and the finished ones it reported owed their
+             * results, at most four of each. The service keeps only those the caller is seated in that still qualify,
+             * so a body cannot point an engine call at anybody else's match. An action, so `include` reads back the
+             * lists an ending changes. */
+            case ("POST", "me" :: "matches" :: "check" :: Nil) =>
+                body[Json.OwedRequest](request).flatMap(r =>
+                    gameScope(services, request).flatMap(games =>
+                        acting(asker, 200)(
+                          services.matches.checkOwed(
+                            callerExternalId = caller,
+                            games = games,
+                            running = r.running.toList,
+                            completed = r.completed.toList
+                          )
+                        )
+                    )
+                )
 
             case ("GET", "me" :: "matches" :: "due" :: Nil) =>
                 gameScope(services, request).flatMap(games => ok(services.matches.due(caller, games)))
@@ -187,8 +208,8 @@ object Router {
                     )
                 )
 
-            /* The main page's one request: every list it shows but `/me` and `/me/matches`, which stay
-             * apart (`HomeScreenService`). The query is `/me/matches/completed`'s, for the completed
+            /* The main page's one request: every list it shows but `/me`, which stays apart
+             * (`HomeScreenService`). The query is `/me/matches/completed`'s, for the completed
              * list, a `gameId` in it narrowing that list to one game; `endedFrame` is
              * `/me/tournaments/ended`'s `frame`, a day if not given. `completed=none` leaves the completed
              * list out, for a screen that shows none of the caller's, and `games=none` the games, for a
@@ -1229,6 +1250,7 @@ object Router {
             case ListedRead.TournamentScreen(asked, r) =>
                 ListedAnswer.TournamentScreen(asked, readOf(r)(tournamentScreenView))
             case ListedRead.Due(r)                       => ListedAnswer.Due(readOf(r)(identity))
+            case ListedRead.Running(r)                   => ListedAnswer.Running(readOf(r)(identity))
             case ListedRead.MyTournaments(r)             => ListedAnswer.MyTournaments(readOf(r)(identity))
             case ListedRead.MyEndedTournaments(asked, r) => ListedAnswer.MyEndedTournaments(asked, readOf(r)(identity))
             case ListedRead.TournamentChoices(r)         => ListedAnswer.TournamentChoices(readOf(r)(identity))
@@ -1246,6 +1268,7 @@ object Router {
     private def homeScreenView(home: HomeSections): TournamentJson.HomeScreen =
         TournamentJson.HomeScreen(
           due = home.due,
+          running = home.running,
           completed = home.history.map(myCompletedPage),
           myTournaments = home.myTournaments,
           myEndedTournaments = home.myEndedTournaments,
@@ -1386,7 +1409,11 @@ object Router {
     /* The caller's completed window and its result rows on their way out: `/me/matches/completed`'s answer, and the
      * game screen's `completed`. */
     private def myCompletedPage(answer: CompletedWithResults): Json.MyCompletedPage =
-        Json.MyCompletedPage(page = answer.page, results = answer.results.map(resultView))
+        Json.MyCompletedPage(
+          page = answer.page,
+          results = answer.results.map(resultView),
+          owedResults = answer.owedResults
+        )
 
     /* One line of a finished match's result table on its way out, for the caller's completed list and the game screen alike. */
     private def resultView(r: ParticipantResult): Json.ParticipantResultView =

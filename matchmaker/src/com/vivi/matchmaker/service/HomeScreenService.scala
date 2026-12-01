@@ -5,14 +5,16 @@ import cats.syntax.traverse._
 import com.vivi.matchmaker.model._
 
 /** Everything the main page shows from its lists, for [[HomeScreenService.home]], apart from the caller themselves
-  * (`/me`) and their running matches (`/me/matches`).
+  * (`/me`).
   *
-  * `history` is the caller's completed list, a window with its matches' result rows: every game's, or one game's when
-  * the query names it; none when none was asked for. `myEndedTournaments` are the competitions the caller owns that
-  * ended within the frame asked for. `games` are the active games, for the menu.
+  * `running` is the caller's running matches, with those that may have ended. `history` is the caller's completed list,
+  * a window with its matches' result rows: every game's, or one game's when the query names it; none when none was
+  * asked for. `myEndedTournaments` are the competitions the caller owns that ended within the frame asked for. `games`
+  * are the active games, for the menu.
   */
 case class HomeSections(
     due: List[MatchSummary],
+    running: RunningMatches,
     history: Option[CompletedWithResults],
     myTournaments: List[TournamentSummary],
     myEndedTournaments: List[TournamentSummary],
@@ -28,9 +30,10 @@ case class HomeSections(
   * route passes, so that what a list may show is decided in one place, theirs. Read-only, so no transaction; one call
   * after another, since each borrows a session of its own; all or nothing.
   *
-  * Two lists stay out. `/me`, because its 403 is how an unregistered player is recognised, and folded in here any
-  * section's failure would look like that. And `/me/matches`, because `MatchService.active` asks the engines about
-  * matches that may have ended, and an engine can take seconds that every other section would wait on.
+  * One list stays out: `/me`, because its 403 is how an unregistered player is recognised, and folded in here any
+  * section's failure would look like that. No section asks an engine, so none waits on one: the running matches and the
+  * history report the matches an engine should be asked about, and `POST /me/matches/check` asks
+  * (design/engine-checks-follow-up-plan.md).
   */
 class HomeScreenService[T](
     players: PlayerService,
@@ -59,6 +62,7 @@ class HomeScreenService[T](
         for {
             _ <- players.me(callerExternalId)
             due <- matches.due(callerExternalId, scope)
+            running <- matches.running(callerExternalId, scope)
             history <- query.traverse(window =>
                 matches.completedWithResults(callerExternalId = callerExternalId, games = scope, query = window)
             )
@@ -71,6 +75,7 @@ class HomeScreenService[T](
                 .sequence
         } yield HomeSections(
           due = due,
+          running = running,
           history = history,
           myTournaments = mine,
           myEndedTournaments = ended,

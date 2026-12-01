@@ -156,8 +156,48 @@ class GameScopeSpec extends FunSuite {
         check("due")(games => services.matches.due(fixture.player.externalId, games).map(_.map(_.gameId)))
     }
 
-    test("MatchService.active") {
-        check("active")(games => services.matches.active(fixture.player.externalId, games).map(_.map(_.gameId)))
+    test("MatchService.running") {
+        check("running")(games =>
+            services.matches.running(fixture.player.externalId, games).map(_.matches).map(_.map(_.gameId))
+        )
+    }
+
+    // The running side is read through `listActiveForPlayer`, the scoped query `running` uses; the finished side through
+    // a query of its own, checked here. A match named from a game outside the scope is not asked about.
+    test("MatchService.checkOwed") {
+        val f = fixture
+        val asked = new java.util.concurrent.ConcurrentLinkedQueue[GameId]()
+        val recording = new MatchService(
+          sessionPool = TestServices.pool,
+          recoverResults = owed => IO(owed.foreach(o => asked.add(o._1))).as(true),
+          recoverEndings = owed => IO(owed.foreach(o => asked.add(o._1))).as(true)
+        )
+        val finished = run(services.matches.completed(f.player.externalId, GameScope.All)).matches.toList
+        run(
+          TestSession.resource.use(session =>
+              finished.traverse_(m =>
+                  session.execute(sql"""UPDATE match SET status_url = 'https://engine/status', results_asked_at = NULL
+                    WHERE game_id = $int4 AND match_id = $int8""".command)((m.gameId.value, m.matchId.value))
+              )
+          )
+        )
+        val owed = finished.map(m => OwedMatch(gameId = m.gameId, matchId = m.matchId))
+        assertEquals(owed.map(_.gameId).toSet, f.both)
+        def check(scope: GameScope) = {
+            asked.clear()
+            run(
+              recording.checkOwed(
+                callerExternalId = f.player.externalId,
+                games = scope,
+                running = Nil,
+                completed = owed
+              )
+            )
+            asked.toArray.toList.map(_.asInstanceOf[GameId])
+        }
+        assertEquals(check(f.onlyFirst).toSet, Set(f.first.gameId))
+        assertEquals(check(GameScope.All).toSet, f.both)
+        assertEquals(check(f.noGames), Nil)
     }
 
     test("MatchService.completed") {

@@ -280,6 +280,10 @@ class JsonSpec extends FunSuite {
             )
         )
         assertEquals(read[Json.MyCompletedPage](write(withResults)), withResults)
+        val owed = withResults.copy(owedResults = Seq(OwedMatch(gameId = GameId(1), matchId = MatchId(3))))
+        assertEquals(read[Json.MyCompletedPage](write(owed)), owed)
+        // Left out when there are none, so an older reader's shape is unchanged.
+        assert(!ujson.read(write(withResults)).obj.contains("owedResults"))
     }
 
     test("a game screen round-trips, and leaves out the formats and the standing it does not have") {
@@ -356,6 +360,7 @@ class JsonSpec extends FunSuite {
         )
         val empty = TournamentJson.HomeScreen(
           due = Seq.empty,
+          running = RunningMatches.empty,
           completed = None,
           myTournaments = Seq.empty,
           myEndedTournaments = Seq.empty,
@@ -380,6 +385,10 @@ class JsonSpec extends FunSuite {
 
         val full = empty.copy(
           due = Seq(summary),
+          running = RunningMatches(
+            matches = List(summary),
+            mayHaveEnded = List(OwedMatch(gameId = summary.gameId, matchId = summary.matchId))
+          ),
           completed = Some(window),
           tournamentChoices = Seq(
             TournamentChoice(
@@ -511,6 +520,7 @@ class JsonSpec extends FunSuite {
           Listed.TournamentScreen(gameId = GameId(1), tournamentId = Some(TournamentId(2))),
           Listed.TournamentScreen(gameId = GameId(1), tournamentId = None),
           Listed.Due,
+          Listed.Running,
           Listed.MyTournaments,
           Listed.MyEndedTournaments(CompletedFrame.Week),
           Listed.TournamentChoices,
@@ -553,6 +563,7 @@ class JsonSpec extends FunSuite {
             Read.Got(
               TournamentJson.HomeScreen(
                 due = Seq.empty,
+                running = RunningMatches.empty,
                 myTournaments = Seq(summary),
                 myEndedTournaments = Seq.empty,
                 tournamentChoices = Seq.empty,
@@ -563,6 +574,7 @@ class JsonSpec extends FunSuite {
           ListedAnswer.GameScreen(Listed.GameScreen(gameId = GameId(1), frame = CompletedFrame.Day), failed),
           ListedAnswer.TournamentScreen(Listed.TournamentScreen(GameId(1), None), failed),
           ListedAnswer.Due(Read.Got(Seq.empty)),
+          ListedAnswer.Running(Read.Got(RunningMatches.empty)),
           ListedAnswer.MyTournaments(Read.Got(Seq(summary))),
           ListedAnswer.MyEndedTournaments(Listed.MyEndedTournaments(CompletedFrame.Day), Read.Got(Seq.empty)),
           ListedAnswer.TournamentChoices(failed),
@@ -589,5 +601,19 @@ class JsonSpec extends FunSuite {
         val without = Acted[Unit](lists = Seq.empty)
         assert(!ujson.read(write[Acted[Unit]](without)).obj.contains("result"))
         assertEquals(read[Acted[Unit]](write[Acted[Unit]](without)), without)
+    }
+
+    test("the follow-up's request and answer round-trip") {
+        val owed = Seq(OwedMatch(gameId = GameId(1), matchId = MatchId(2)))
+        val asked = Json.OwedRequest(running = owed, completed = Seq.empty)
+        assertEquals(read[Json.OwedRequest](write(asked)), asked)
+        assertEquals(
+          read[Json.OwedRequest]("""{"completed":[{"gameId":1,"matchId":2}]}"""),
+          Json.OwedRequest(completed = owed)
+        )
+        val checked = OwedChecked(isEnded = true, isRecovered = false)
+        assertEquals(read[OwedChecked](write(checked)), checked)
+        val running = RunningMatches(matches = Nil, mayHaveEnded = owed.toList)
+        assertEquals(read[RunningMatches](write(running)), running)
     }
 }

@@ -295,6 +295,7 @@ class RouterSpec extends FunSuite {
       ),
       ("GET", "/me/matches", "{}"),
       ("GET", "/me/matches/due", "{}"),
+      ("POST", "/me/matches/check", """{"running":[],"completed":[]}"""),
       ("GET", "/me/matches/completed", "{}"),
       ("GET", "/me/home", "{}"),
       // Its lists fail on the unusable pool, but the request does not: see `listsRoute`.
@@ -436,7 +437,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 88)
+        assertEquals(routed.size, 89)
         assertEquals(routed.distinct.size, routed.size)
     }
 
@@ -823,6 +824,15 @@ class RouterSpec extends FunSuite {
                   callerExternalId: String
               ): IO[Unit] = IO.raiseError(ValidationError("not like that"))
           },
+          matches = new MatchService(unusablePool) {
+              override def checkOwed(
+                  callerExternalId: String,
+                  games: GameScope,
+                  running: List[OwedMatch],
+                  completed: List[OwedMatch]
+              ): IO[OwedChecked] =
+                  IO { ran = "check" :: ran; OwedChecked(isEnded = true, isRecovered = false) }
+          },
           listed = new ListedService[String](
             matches = RouterSpec.this.services.matches,
             tournaments = RouterSpec.this.services.tournaments,
@@ -844,6 +854,7 @@ class RouterSpec extends FunSuite {
                   listsRead = Some((wanted, made))
                   wanted.map {
                       case Listed.BarredGames => ListedRead.BarredGames[String](scala.util.Success(List(GameId(3))))
+                      case asked: Listed.Home => ListedRead.Home[String](asked, scala.util.Success(emptyHome))
                       case Listed.Due => ListedRead.Due[String](scala.util.Failure(new IllegalStateException("down")))
                       case other      => fail(s"not stubbed: $other")
                   }
@@ -862,6 +873,17 @@ class RouterSpec extends FunSuite {
     }
 
     private val barred = """include=[{"list":"barredGames"}]"""
+
+    private val emptyHome = HomeSections(
+      due = Nil,
+      running = RunningMatches.empty,
+      history = None,
+      myTournaments = Nil,
+      myEndedTournaments = Nil,
+      tournamentChoices = Nil,
+      tournamentStandings = Nil,
+      games = None
+    )
 
     test("without include, an action answers as it always has: 200, 201 and 204") {
         val acting = Acting()
@@ -988,5 +1010,33 @@ class RouterSpec extends FunSuite {
           Acted[Unit](lists = Seq(ListedAnswer.BarredGames(Read.Got(Seq(GameId(3))))))
         )
         assertEquals(acting.answer("GET", "/me/lists").statusCode, 400)
+    }
+
+    // ---- the follow-up that asks the engines about the matches a list reported ----------------------------------
+
+    // Refused before the database is reached: these services' pool fails on use.
+    test("a check naming more matches than a list reports is a 400, before anything runs") {
+        val five = (1 to 5).map(n => s"""{"gameId":1,"matchId":$n}""").mkString("[", ",", "]")
+        Seq(s"""{"running":$five}""", s"""{"completed":$five}""").foreach { body =>
+            val response = dispatch(request(method = "POST", path = "/me/matches/check", body = body))
+            assertEquals(response.statusCode, 400, body)
+            assertEquals(response.body, Errors.badRequest(ErrorText.request.tooManyOwed(limit = "4")).body, body)
+        }
+    }
+
+    test("with include, a check answers what it found and Home's lists") {
+        val acting = Acting()
+        val response = acting.answer(
+          "POST",
+          """/me/matches/check?include=[{"list":"home","endedFrame":"day","isWithGames":false}]""",
+          """{"running":[{"gameId":1,"matchId":2}]}"""
+        )
+        assertEquals(response.statusCode, 200)
+        val home = Listed.Home(query = None, endedFrame = CompletedFrame.Day, isWithGames = false)
+        val answered = upickle.default.read[Acted[OwedChecked]](response.body)
+        assertEquals(answered.result, Some(OwedChecked(isEnded = true, isRecovered = false)))
+        assertEquals(answered.lists.map(_.listed), Seq(home))
+        assert(answered.lists.head.failure.isEmpty)
+        assertEquals(acting.ran, List("check"))
     }
 }

@@ -8,7 +8,7 @@ import org.scalacheck.Prop._
 import org.scalacheck.Gen
 import java.time.{Duration, Instant}
 import skunk.implicits._
-import skunk.codec.all.{int4, int8, text}
+import skunk.codec.all.{bool, int4, int8, text}
 import natchez.Trace.Implicits.noop
 import com.vivi.matchmaker.{PropertySuite, TestMigration}
 import com.vivi.matchmaker.model._
@@ -719,7 +719,7 @@ class MatchServiceSpec extends PropertySuite {
                 )
             } yield (game, matchId, ownerless)
         })
-        val listed = run(matchService.active(unique, GameScope.All)).filter(_.matchId == matchId)
+        val listed = run(matchService.running(unique, GameScope.All).map(_.matches)).filter(_.matchId == matchId)
         assertEquals(
           listed.map(_.opponents),
           List(
@@ -766,7 +766,7 @@ class MatchServiceSpec extends PropertySuite {
                         _ <- registrationService.register(nickname = watcherId, externalId = watcherId)
                         seen <- matchService.publicActive(watcherId, player.playerId, GameScope.All)
                         // And the player's own list is unchanged by any of it: they see both.
-                        mine <- matchService.active(externalId, GameScope.All)
+                        mine <- matchService.running(externalId, GameScope.All).map(_.matches)
                     } yield seen.map(_.matchId) == List(open) &&
                         mine.map(_.matchId).toSet == Set(open, hiddenId)
                 }
@@ -879,7 +879,7 @@ class MatchServiceSpec extends PropertySuite {
                           pending = false,
                           settings = """{"rounds":"6","venue":"moon"}"""
                         )
-                        running <- matchService.active(externalId, GameScope.All)
+                        running <- matchService.running(externalId, GameScope.All).map(_.matches)
                         over <- matchService.completed(externalId, GameScope.All).map(_.matches.toList)
                     } yield (running.map(_.parameters), over.map(_.parameters))
                 }
@@ -924,7 +924,7 @@ class MatchServiceSpec extends PropertySuite {
                         _ <- registrationService.register(nickname = watcherId, externalId = watcherId)
                         seen <- matchService.publicActive(watcherId, player.playerId, GameScope.All)
                         // And on the player's own list, which is the same summary read by its owner.
-                        mine <- matchService.active(externalId, GameScope.All)
+                        mine <- matchService.running(externalId, GameScope.All).map(_.matches)
                     } yield seen.find(_.matchId == watchableId).flatMap(_.publicUrl).contains(url) &&
                         seen.find(_.matchId == plainId).exists(_.publicUrl.isEmpty) &&
                         mine.find(_.matchId == watchableId).flatMap(_.publicUrl).contains(url)
@@ -1030,7 +1030,7 @@ class MatchServiceSpec extends PropertySuite {
                   pending = true
                 )
                 (_, game, matchId) = made
-                active <- matchService.active(externalId, GameScope.All)
+                active <- matchService.running(externalId, GameScope.All).map(_.matches)
                 completed <- matchService.completed(externalId, GameScope.All).map(_.matches.toList)
             } yield active.map(s => (s.gameId, s.matchId)) == List((game.gameId, matchId)) && completed.isEmpty
             result.timeout(10.seconds).unsafeRunSync()
@@ -1095,7 +1095,7 @@ class MatchServiceSpec extends PropertySuite {
                   pending = false
                 )
                 (_, game, matchId) = made
-                active <- matchService.active(externalId, GameScope.All)
+                active <- matchService.running(externalId, GameScope.All).map(_.matches)
                 completed <- matchService.completed(externalId, GameScope.All).map(_.matches.toList)
             } yield completed.map(s => (s.gameId, s.matchId)) == List((game.gameId, matchId)) && active.isEmpty
             result.timeout(10.seconds).unsafeRunSync()
@@ -1115,7 +1115,7 @@ class MatchServiceSpec extends PropertySuite {
                     )
                     _ <- registrationService.register(nickname = otherNickname, externalId = otherExternalId)
                     due <- matchService.due(otherExternalId, GameScope.All)
-                    active <- matchService.active(otherExternalId, GameScope.All)
+                    active <- matchService.running(otherExternalId, GameScope.All).map(_.matches)
                 } yield due.isEmpty && active.isEmpty
                 result.timeout(10.seconds).unsafeRunSync()
         }
@@ -1149,7 +1149,7 @@ class MatchServiceSpec extends PropertySuite {
                 (_, game, matchId) = made
                 cancelled <- matchService.cancel(gameId = game.gameId, matchId = matchId, callerExternalId = externalId)
                 due <- matchService.due(externalId, GameScope.All)
-                active <- matchService.active(externalId, GameScope.All)
+                active <- matchService.running(externalId, GameScope.All).map(_.matches)
                 over <- matchService.completed(externalId, GameScope.All).map(_.matches.toList)
             } yield cancelled.isCancelled &&
                 // Gone from the lists of things still to play, and not among the finished ones either: a
@@ -1215,7 +1215,7 @@ class MatchServiceSpec extends PropertySuite {
         }
         val (player, game, unbegun, waiting) = result.timeout(30.seconds).unsafeRunSync()
         val outcome = for {
-            active <- matchService.active(player.externalId, GameScope.All)
+            active <- matchService.running(player.externalId, GameScope.All).map(_.matches)
             due <- matchService.due(player.externalId, GameScope.All)
             completed <- matchService.completed(player.externalId, GameScope.All)
             results <- matchService.results(player.externalId, GameScope.All)
@@ -1284,8 +1284,8 @@ class MatchServiceSpec extends PropertySuite {
         }
         val (owner, game, ownerMatch, otherExternalId, seatedMatch) = result.unsafeRunSync()
         val outcome = for {
-            ownersList <- matchService.active(owner.externalId, GameScope.All)
-            othersList <- matchService.active(otherExternalId, GameScope.All)
+            ownersList <- matchService.running(owner.externalId, GameScope.All).map(_.matches)
+            othersList <- matchService.running(otherExternalId, GameScope.All).map(_.matches)
             refused <- matchService
                 .cancel(gameId = game.gameId, matchId = seatedMatch, callerExternalId = otherExternalId)
                 .attempt
@@ -1382,7 +1382,7 @@ class MatchServiceSpec extends PropertySuite {
                         .cancel(gameId = game.gameId, matchId = matchId, callerExternalId = otherExternalId)
                         .attempt
                     // And the refusal is a refusal, not a silent no-op.
-                    active <- matchService.active(externalId, GameScope.All)
+                    active <- matchService.running(externalId, GameScope.All).map(_.matches)
                 } yield (outcome match {
                     case Left(_: UnauthorizedError) => true
                     case _                          => false
@@ -1870,6 +1870,307 @@ class MatchServiceSpec extends PropertySuite {
         assert(!answer.results.exists(_.matchId == there))
     }
 
+    // ---------------------------------------------------------------------------
+    // The engine checks: the lists report, and only checkOwed asks
+    // ---------------------------------------------------------------------------
+
+    /* A match service whose recoveries record what they were asked about and answer that they found something. */
+    private class Recording {
+        val endings = new java.util.concurrent.ConcurrentLinkedQueue[List[MatchId]]()
+        val results = new java.util.concurrent.ConcurrentLinkedQueue[List[MatchId]]()
+        val service = new MatchService(
+          sessionPool = TestServices.pool,
+          recoverResults = owed => IO(results.add(owed.map(_._2))).as(true),
+          recoverEndings = owed => IO(endings.add(owed.map(_._2))).as(true)
+        )
+        def endingsAsked: List[List[MatchId]] = endings.toArray.toList.map(_.asInstanceOf[List[MatchId]])
+        def resultsAsked: List[List[MatchId]] = results.toArray.toList.map(_.asInstanceOf[List[MatchId]])
+    }
+
+    /* Where its engine is asked about a match, whether its engine runs its turns and clock, and whether it was asked
+     * about just now. */
+    private def engineFacts(
+        session: skunk.Session[IO],
+        gameId: GameId,
+        matchId: MatchId,
+        hasStatusUrl: Boolean = true,
+        isLive: Boolean = false,
+        isAskedJustNow: Boolean = false
+    ): IO[Unit] =
+        session
+            .execute(
+              // A live match has a time limit: the engine runs its clock.
+              sql"""UPDATE match SET status_url = CASE WHEN $bool THEN 'https://engine/status' END, is_live = $bool,
+                      time_limit = CASE WHEN $bool THEN interval '1 hour' ELSE time_limit END,
+                      results_asked_at = CASE WHEN $bool THEN now() END
+                WHERE game_id = $int4 AND match_id = $int8""".command
+            )((hasStatusUrl, isLive, isLive, isAskedJustNow, gameId.value, matchId.value))
+            .void
+
+    /* The seats of a match due a day from now: a turn that has not run out. */
+    private def dueTomorrow(session: skunk.Session[IO], gameId: GameId, matchId: MatchId): IO[Unit] =
+        session
+            .execute(
+              sql"""UPDATE participant SET due = now() + interval '1 day'
+                WHERE game_id = $int4 AND match_id = $int8""".command
+            )((gameId.value, matchId.value))
+            .void
+
+    /* A running match for the player: their turn when `pending`, its deadline long past unless `isDueTomorrow`. */
+    private def runningMatch(
+        session: skunk.Session[IO],
+        player: Player,
+        game: Game,
+        character: Character[String],
+        pending: Boolean,
+        isDueTomorrow: Boolean = false,
+        hasStatusUrl: Boolean = true,
+        isLive: Boolean = false,
+        isAskedJustNow: Boolean = false
+    ): IO[MatchId] =
+        for {
+            id <- addMatch(
+              session = session,
+              player = player,
+              game = game,
+              character = character,
+              mid = Generators.newMatchId(),
+              completedAt = None,
+              pending = pending
+            )
+            _ <- if (isDueTomorrow) dueTomorrow(session = session, gameId = game.gameId, matchId = id) else IO.unit
+            _ <- engineFacts(
+              session = session,
+              gameId = game.gameId,
+              matchId = id,
+              hasStatusUrl = hasStatusUrl,
+              isLive = isLive,
+              isAskedJustNow = isAskedJustNow
+            )
+        } yield id
+
+    test("the running list reports the matches that may have ended, and asks no engine") {
+        val unique = genUniqueString.sample.get
+        val recording = Recording()
+        val (overdue, waitingOnNobody, live, notYetDue, askedJustNow, noStatusUrl) =
+            run(TestSession.resource.use { session =>
+                setup(session = session, nickname = unique, externalId = unique).flatMap { (player, game, character) =>
+                    def one(
+                        pending: Boolean,
+                        isDueTomorrow: Boolean = false,
+                        hasStatusUrl: Boolean = true,
+                        isLive: Boolean = false,
+                        isAskedJustNow: Boolean = false
+                    ) = runningMatch(
+                      session = session,
+                      player = player,
+                      game = game,
+                      character = character,
+                      pending = pending,
+                      isDueTomorrow = isDueTomorrow,
+                      hasStatusUrl = hasStatusUrl,
+                      isLive = isLive,
+                      isAskedJustNow = isAskedJustNow
+                    )
+                    for {
+                        overdue <- one(pending = true)
+                        waitingOnNobody <- one(pending = false)
+                        live <- one(pending = true, isDueTomorrow = true, isLive = true)
+                        notYetDue <- one(pending = true, isDueTomorrow = true)
+                        askedJustNow <- one(pending = false, isAskedJustNow = true)
+                        noStatusUrl <- one(pending = false, hasStatusUrl = false)
+                    } yield (overdue, waitingOnNobody, live, notYetDue, askedJustNow, noStatusUrl)
+                }
+            })
+
+        val listed = run(recording.service.running(unique, GameScope.All))
+        assertEquals(
+          listed.matches.map(_.matchId).toSet,
+          Set(overdue, waitingOnNobody, live, notYetDue, askedJustNow, noStatusUrl)
+        )
+        assertEquals(listed.mayHaveEnded.map(_.matchId).toSet, Set(overdue, waitingOnNobody, live))
+        assertEquals(recording.endingsAsked, Nil)
+        assertEquals(recording.resultsAsked, Nil)
+    }
+
+    test("the running list reports four matches at most") {
+        val unique = genUniqueString.sample.get
+        run(TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = unique, externalId = unique)
+                (player, game, character) = prepared
+                _ <- (1 to 6).toList.traverse_(_ =>
+                    runningMatch(
+                      session = session,
+                      player = player,
+                      game = game,
+                      character = character,
+                      pending = false
+                    )
+                )
+            } yield ()
+        })
+        val listed = run(matchService.running(unique, GameScope.All))
+        assertEquals(listed.matches.size, 6)
+        assertEquals(listed.mayHaveEnded.size, matchService.OwedResultsLimit)
+    }
+
+    test("the history reports the finished matches owed their results, and asks no engine") {
+        val now = Instant.now()
+        val unique = genUniqueString.sample.get
+        val recording = Recording()
+        val (owed, withResults) = run(TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = unique, externalId = unique)
+                (player, game, character) = prepared
+                owed <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(1))
+                )
+                withResults <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(2))
+                )
+                called <- calledOff(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(3))
+                )
+                _ <- List(owed, withResults, called).traverse_(id =>
+                    engineFacts(session = session, gameId = game.gameId, matchId = id)
+                )
+                seats <- new ParticipantRepo(session).listForMatch(game.gameId, withResults)
+                _ <- seats.traverse_ { case (seat, _, _) =>
+                    new ResultRepo(session).create(
+                      com.vivi.matchmaker.model.Result(
+                        gameId = game.gameId,
+                        participantId = seat.participantId,
+                        rank = 1,
+                        Map.empty,
+                        isWinner = true,
+                        isForfeit = false
+                      )
+                    )
+                }
+            } yield (owed, withResults)
+        })
+
+        val history = run(recording.service.completedWithResults(unique, GameScope.All, CompletedQuery()))
+        assertEquals(history.page.matches.map(_.matchId).toSet, Set(owed, withResults))
+        assertEquals(history.owedResults.map(_.matchId), List(owed))
+        assertEquals(recording.endingsAsked, Nil)
+        assertEquals(recording.resultsAsked, Nil)
+    }
+
+    test("checkOwed asks only about the caller's matches that still qualify") {
+        val now = Instant.now()
+        val unique = genUniqueString.sample.get
+        val stranger = genUniqueString.sample.get
+        val recording = Recording()
+        val (game, overdue, notYetDue, theirs, owed, theirsOver) = run(TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = unique, externalId = unique)
+                (player, game, character) = prepared
+                other <- registrationService.register(nickname = stranger, externalId = stranger)
+                theirCharacter <- new CharacterRepo[String](session).create(
+                  Character(
+                    characterId = CharacterId(0),
+                    gameId = game.gameId,
+                    name = "theirs",
+                    description = "description",
+                    state = "",
+                    playerId = Some(other.playerId)
+                  )
+                )
+                overdue <- runningMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  pending = true
+                )
+                notYetDue <- runningMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  pending = true,
+                  isDueTomorrow = true
+                )
+                theirs <- runningMatch(
+                  session = session,
+                  player = other,
+                  game = game,
+                  character = theirCharacter,
+                  pending = true
+                )
+                owed <- finished(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  at = now.minus(Duration.ofHours(1))
+                )
+                theirsOver <- finished(
+                  session = session,
+                  player = other,
+                  game = game,
+                  character = theirCharacter,
+                  at = now.minus(Duration.ofHours(1))
+                )
+                _ <- List(owed, theirsOver).traverse_(id =>
+                    engineFacts(session = session, gameId = game.gameId, matchId = id)
+                )
+            } yield (game, overdue, notYetDue, theirs, owed, theirsOver)
+        })
+        def named(ids: MatchId*) = ids.toList.map(id => OwedMatch(gameId = game.gameId, matchId = id))
+
+        val checked = run(
+          recording.service.checkOwed(
+            callerExternalId = unique,
+            games = GameScope.All,
+            running = named(overdue, notYetDue, theirs),
+            completed = named(owed, theirsOver)
+          )
+        )
+        assertEquals(checked, OwedChecked(isEnded = true, isRecovered = true))
+        assertEquals(recording.endingsAsked, List(List(overdue)))
+        assertEquals(recording.resultsAsked, List(List(owed)))
+
+        // Nothing left to ask about: neither recovery is called.
+        val nothing = run(
+          recording.service.checkOwed(
+            callerExternalId = unique,
+            games = GameScope.All,
+            running = named(notYetDue, theirs),
+            completed = named(theirsOver)
+          )
+        )
+        assertEquals(nothing, OwedChecked(isEnded = false, isRecovered = false))
+        assertEquals(recording.endingsAsked.size, 1)
+        assertEquals(recording.resultsAsked.size, 1)
+    }
+
+    test("checkOwed refuses more matches than a list reports") {
+        val unique = genUniqueString.sample.get
+        run(registrationService.register(nickname = unique, externalId = unique))
+        val five = (1 to 5).toList.map(_ => OwedMatch(gameId = GameId(1), matchId = Generators.newMatchId()))
+        val refused = run(
+          matchService
+              .checkOwed(callerExternalId = unique, games = GameScope.All, running = five, completed = Nil)
+              .attempt
+        )
+        assert(refused.left.exists(_.isInstanceOf[ValidationError]), refused)
+    }
+
     property("the owner is told apart from a mere participant on every summary") {
         forAll(genUniqueString, genUniqueString, Generators.genMatchId) { (nickname, externalId, mid) =>
             val result = for {
@@ -1880,7 +2181,7 @@ class MatchServiceSpec extends PropertySuite {
                   completed = false,
                   pending = true
                 )
-                active <- matchService.active(externalId, GameScope.All)
+                active <- matchService.running(externalId, GameScope.All).map(_.matches)
             } yield active.forall(_.isOwner)
             result.timeout(10.seconds).unsafeRunSync()
         }

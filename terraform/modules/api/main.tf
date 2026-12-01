@@ -327,6 +327,8 @@ locals {
     "PUT /me/notifications/games/{gameId}",
     "GET /me/matches",
     "GET /me/matches/due",
+    # Asks the engines about the matches a list reported may have ended or are owed results.
+    "POST /me/matches/check",
     # The caller's finished matches, a window at a time, with every seat's result of each one.
     "GET /me/matches/completed",
     "GET /me/home",

@@ -143,6 +143,7 @@ class HomeScreenServiceSpec extends FunSuite {
         val id = caller.externalId
         for {
             due <- services.matches.due(id, scope)
+            running <- services.matches.running(id, scope)
             history <- query.traverse(window =>
                 services.matches.completedWithResults(callerExternalId = id, games = scope, query = window)
             )
@@ -153,6 +154,7 @@ class HomeScreenServiceSpec extends FunSuite {
             games <- services.games.list(callerExternalId = id, games = scope, activeOnly = true)
         } yield HomeSections(
           due = due,
+          running = running,
           history = history,
           myTournaments = mine,
           myEndedTournaments = ended,
@@ -178,6 +180,7 @@ class HomeScreenServiceSpec extends FunSuite {
         assertEquals(home, expected)
         // And the fixture is what it says, so that the comparison above is of something.
         assertEquals(home.due.map(_.gameId).toSet, Set(f.first.gameId, f.second.gameId))
+        assertEquals(home.running.matches.map(_.gameId).toSet, Set(f.first.gameId, f.second.gameId))
         assertEquals(home.history.map(_.page.matches.map(_.gameId).toSet), Some(Set(f.first.gameId, f.second.gameId)))
         assert(home.myTournaments.nonEmpty)
         assertEquals(home.myEndedTournaments.size, 1)

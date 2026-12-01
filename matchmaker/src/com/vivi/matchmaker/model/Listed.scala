@@ -25,6 +25,9 @@ enum Listed {
     /** `/me/matches/due`. */
     case Due
 
+    /** `/me/matches`: the running matches, with those that may have ended. */
+    case Running
+
     /** `/me/tournaments`. */
     case MyTournaments
 
