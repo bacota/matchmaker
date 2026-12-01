@@ -12,12 +12,18 @@ import com.vivi.matchmaker.api.Json
 import com.vivi.matchmaker.api.Json.given
 import com.vivi.matchmaker.api.TournamentJson
 import com.vivi.matchmaker.api.TournamentJson.given
+import com.vivi.matchmaker.api.{Acted, ListedAnswer}
+import com.vivi.matchmaker.api.ListsJson.given
 import com.vivi.matchmaker.model._
 
 /** A failed request, carrying the status so callers can distinguish the cases that mean something: 403 on `/me` means
   * "signed in but not registered", 401 means the token is no good.
+  *
+  * `lists` are those a refused action read back for its `include` (`Store.act`), apart from the status and message so
+  * that a match on those two goes on meaning what it did.
   */
-case class ApiError(status: Int, message: String) extends RuntimeException(s"$status: $message")
+case class ApiError(status: Int, message: String)(val lists: Seq[ListedAnswer] = Nil)
+    extends RuntimeException(s"$status: $message")
 
 /** The HTTP API, as the browser sees it.
   *
@@ -39,8 +45,13 @@ object ApiClient {
     /** Creates the caller's player. Their address is not sent: the server takes it from the verified claim of the ID
       * token this request carries, so a new player can be written to from the moment they exist.
       */
-    def register(nickname: String): Future[Player] =
-        send[Player](method = HttpMethod.POST, path = "/register", body = Some(write(Json.RegisterRequest(nickname))))
+    def register(nickname: String, include: Seq[Listed]): Future[Acted[Player]] =
+        acting[Player](
+          method = HttpMethod.POST,
+          path = "/register",
+          body = Some(write(Json.RegisterRequest(nickname))),
+          include = include
+        )
 
     /** Renames the caller. The server takes the player from the token, so there is no id to send and no way to rename
       * anyone else.
@@ -143,8 +154,8 @@ object ApiClient {
       * the button when [[com.vivi.matchmaker.model.EmailSuppression.Notice.canRetry]] is false gets a 400 rather than a
       * surprise.
       */
-    def retryNotifications(): Future[Unit] =
-        sendUnit(method = HttpMethod.POST, path = "/me/notifications/retry", body = None)
+    def retryNotifications(include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](method = HttpMethod.POST, path = "/me/notifications/retry", body = None, include = include)
 
     /** Saves the caller's defaults. `applyToGames` copies them into every game they have answered separately;
       * `applyToMatches` carries the result into the matches they are still playing. Both are the offers the form makes
@@ -227,51 +238,61 @@ object ApiClient {
         get[EngineAccessCodePage](s"/games/${gameId.value}/access/codes?before=${before.value}")
 
     /** Restricts a game's engine to its listed players, or opens it to everybody. */
-    def setRestricted(gameId: GameId, isRestricted: Boolean): Future[Unit] =
-        sendUnit(
+    def setRestricted(gameId: GameId, isRestricted: Boolean, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.PUT,
           path = s"/games/${gameId.value}/access",
-          body = Some(write(Json.RestrictRequest(isRestricted)))
+          body = Some(write(Json.RestrictRequest(isRestricted))),
+          include = include
         )
 
     /** Lets the player of this nickname play a game's engine. */
-    def grantEngineAccess(gameId: GameId, nickname: String): Future[Unit] =
-        sendUnit(
+    def grantEngineAccess(gameId: GameId, nickname: String, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.POST,
           path = s"/games/${gameId.value}/access/players",
-          body = Some(write(Json.EngineGrantRequest(nickname)))
+          body = Some(write(Json.EngineGrantRequest(nickname))),
+          include = include
         )
 
     /** Takes a player off a game's engine's list. */
-    def revokeEngineAccess(gameId: GameId, playerId: PlayerId): Future[Unit] =
-        sendUnit(
+    def revokeEngineAccess(gameId: GameId, playerId: PlayerId, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.DELETE,
           path = s"/games/${gameId.value}/access/players/${playerId.value}",
-          body = None
+          body = None,
+          include = include
         )
 
     /** Makes an access code for a game's engine: the answer carries the code itself, which is never shown again. */
-    def createAccessCode(gameId: GameId, request: Json.AccessCodeRequest): Future[NewEngineAccessCode] =
-        send[NewEngineAccessCode](
+    def createAccessCode(
+        gameId: GameId,
+        request: Json.AccessCodeRequest,
+        include: Seq[Listed]
+    ): Future[Acted[NewEngineAccessCode]] =
+        acting[NewEngineAccessCode](
           method = HttpMethod.POST,
           path = s"/games/${gameId.value}/access/codes",
-          body = Some(write(request))
+          body = Some(write(request)),
+          include = include
         )
 
     /** Revokes one of a game's engine's access codes. */
-    def revokeAccessCode(gameId: GameId, codeId: EngineAccessCodeId): Future[Unit] =
-        sendUnit(
+    def revokeAccessCode(gameId: GameId, codeId: EngineAccessCodeId, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.DELETE,
           path = s"/games/${gameId.value}/access/codes/${codeId.value}",
-          body = None
+          body = None,
+          include = include
         )
 
     /** Redeems an access code: answered with the names of the games it opened. */
-    def redeemAccessCode(code: String): Future[RedeemedAccess] =
-        send[RedeemedAccess](
+    def redeemAccessCode(code: String, include: Seq[Listed]): Future[Acted[RedeemedAccess]] =
+        acting[RedeemedAccess](
           method = HttpMethod.POST,
           path = "/access/redeem",
-          body = Some(write(Json.RedeemRequest(code)))
+          body = Some(write(Json.RedeemRequest(code))),
+          include = include
         )
 
     /** The games the caller may not play until they are let in. */
@@ -329,10 +350,15 @@ object ApiClient {
       * `apiKey` is the game engine's key, sent in the same object as the game's fields — the server reads it apart from
       * the game, stores it, and never sends it back. `None` leaves the stored key as it is.
       */
-    def createGame(game: Game, apiKey: Option[String] = None): Future[Game] = {
+    def createGame(game: Game, apiKey: Option[String], include: Seq[Listed]): Future[Acted[Game]] = {
         val body = upickle.default.writeJs(game).obj
         apiKey.foreach(key => body("apiKey") = ujson.Str(key))
-        send[Game](method = HttpMethod.POST, path = "/games", body = Some(ujson.write(ujson.Obj(body))))
+        acting[Game](
+          method = HttpMethod.POST,
+          path = "/games",
+          body = Some(ujson.write(ujson.Obj(body))),
+          include = include
+        )
     }
 
     def matchDetail(gameId: GameId, matchId: MatchId): Future[Match] =
@@ -341,21 +367,23 @@ object ApiClient {
     /** Asks the server to re-check the match with the game engine, for when a callback has gone missing and
       * matchmaker's idea of whose turn it is has fallen behind.
       */
-    def refreshMatch(gameId: GameId, matchId: MatchId): Future[Match] =
-        send[Match](
+    def refreshMatch(gameId: GameId, matchId: MatchId, include: Seq[Listed]): Future[Acted[Match]] =
+        acting[Match](
           method = HttpMethod.POST,
           path = s"/games/${gameId.value}/matches/${matchId.value}/refresh",
-          body = None
+          body = None,
+          include = include
         )
 
     /** Calls a match off. Only its tournament's owner may, which the server checks — the button that leads here is
       * shown only to them, but that is a courtesy, not the rule.
       */
-    def cancelMatch(gameId: GameId, matchId: MatchId): Future[Match] =
-        send[Match](
+    def cancelMatch(gameId: GameId, matchId: MatchId, include: Seq[Listed]): Future[Acted[Match]] =
+        acting[Match](
           method = HttpMethod.POST,
           path = s"/games/${gameId.value}/matches/${matchId.value}/cancel",
-          body = None
+          body = None,
+          include = include
         )
 
     // ---- tournaments ------------------------------------------------------------------------
@@ -551,8 +579,13 @@ object ApiClient {
         send[Seq[TournamentModel]](method = HttpMethod.DELETE, path = modelPath(gameId, modelId), body = None)
 
     /** A site admin's sync of the stored models with those the code defines: what it did. */
-    def syncTournamentModels(): Future[TournamentModelSync] =
-        send[TournamentModelSync](method = HttpMethod.POST, path = "/tournament-models/sync", body = None)
+    def syncTournamentModels(include: Seq[Listed]): Future[Acted[TournamentModelSync]] =
+        acting[TournamentModelSync](
+          method = HttpMethod.POST,
+          path = "/tournament-models/sync",
+          body = None,
+          include = include
+        )
 
     private def modelPath(gameId: GameId, modelId: TournamentModelId): String =
         s"/games/${gameId.value}/tournament-models/${scalajs.js.URIUtils.encodeURIComponent(modelId.value)}"
@@ -574,7 +607,7 @@ object ApiClient {
         Try(read[A](text)).recover { case error =>
             // A body that will not parse is not a transport failure; saying which call produced it is
             // the difference between a one-line fix and a hunt.
-            throw ApiError(status, s"could not read the response to $path: ${error.getMessage}")
+            throw ApiError(status, s"could not read the response to $path: ${error.getMessage}")()
         }
 
     /** Performs the request and turns a non-2xx into a failed `Future`.
@@ -630,7 +663,7 @@ object ApiClient {
                     // A 401 to a request from before a sign-out is about that session, not whoever is here now.
                     if (status == 401 && !Config.current.isHeaderAuth && Store.isStillSignedInAs(signIn))
                         Store.sessionExpired()
-                    Future.failed(ApiError(status, messageOf(text)))
+                    Future.failed(ApiError(status, messageOf(text))(listsOf(text)))
             }
     }
 
@@ -639,4 +672,20 @@ object ApiClient {
       */
     private def messageOf(body: String): String =
         Try(ujson.read(body)("error").str).getOrElse(if (body.isEmpty) ErrorText.request.noBody else body)
+
+    /* The lists a refused action read back, beside its error; none when it named none. */
+    private def listsOf(body: String): Seq[ListedAnswer] =
+        Try(upickle.default.read[Seq[ListedAnswer]](ujson.read(body)("lists"))).getOrElse(Nil)
+
+    /* An action whose answer carries the lists `include` names (`Store.act`): its path with them as its query. */
+    private def acting[A: ReadWriter](method: HttpMethod, path: String, body: Option[String], include: Seq[Listed]) =
+        send[Acted[A]](
+          method = method,
+          path = s"$path?include=${js.URIUtils.encodeURIComponent(write(include))}",
+          body = body
+        )
+
+    /** Several lists in one request, for a click that changes nothing but reloads them. */
+    def lists(include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](method = HttpMethod.GET, path = "/me/lists", body = None, include = include)
 }

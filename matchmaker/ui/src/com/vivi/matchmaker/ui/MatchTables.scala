@@ -382,10 +382,22 @@ object MatchTables {
           },
           // Step 4 of the engine flow: any participant may ask matchmaker to re-check with the
           // engine, which is what recovers from a callback that never arrived.
+          // Its answer carries the main page's lists as they stand after it; the running matches are asked apart, as the
+          // engines are asked about them there.
           busyButton(label = Buttons.matches.refresh, classes = Some("link")) { busy =>
-              Store.run(ApiClient.refreshMatch(summary.gameId, summary.matchId), busy)(
-                MatchSections.reloadAfterMatchRefresh
-              )
+              Store.runSignedIn(
+                Store.act(
+                  action = ApiClient.refreshMatch(summary.gameId, summary.matchId, _),
+                  lists = Seq(Store.homeListed(isWithGames = false))
+                ),
+                busy
+              ) { refreshed =>
+                  // A match the refresh found over is taken off the running lists before they are read again, as a
+                  // cancelled one is, so that its leaving them is not read as news calling for the main page again.
+                  if (refreshed.exists(m => m.isCompleted || m.isCancelled))
+                      Store.refreshMatchesAfterEnding(gameId = summary.gameId, matchId = summary.matchId)
+                  else Store.reloadActive()
+              }
           },
           // Only the owner's. Every player forfeits and the match turns friendly, so the
           // confirmation says what actually happens.
@@ -396,7 +408,13 @@ object MatchTables {
                       "Cancel this match? Every player forfeits, and it won't change anyone's rating."
                     )
                   )
-                      Store.runSignedIn(ApiClient.cancelMatch(summary.gameId, summary.matchId), busy) { _ =>
+                      Store.runSignedIn(
+                        Store.act(
+                          action = ApiClient.cancelMatch(summary.gameId, summary.matchId, _),
+                          lists = Seq(Store.homeListed(isWithGames = false))
+                        ),
+                        busy
+                      ) { _ =>
                           Views.announce("Match cancelled.")
                           Store.refreshMatchesAfterEnding(gameId = summary.gameId, matchId = summary.matchId)
                       }

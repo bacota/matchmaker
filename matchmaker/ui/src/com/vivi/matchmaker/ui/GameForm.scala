@@ -1,6 +1,7 @@
 package com.vivi.matchmaker.ui
 
 import com.vivi.matchmaker.ErrorText
+import scala.concurrent.ExecutionContext.Implicits.global
 import com.raquo.laminar.api.L.{*, given}
 import com.vivi.matchmaker.model._
 
@@ -837,8 +838,14 @@ object GameForm {
                       // A save can be answered after a sign-out, and by then the dialog open may be the next
                       // player's: an answer from an earlier session closes nothing, opens nothing, writes
                       // nothing into the store and leaves the banner alone. See `Store.runSignedIn`.
+                      // The active games come back with it, for the menu; the save's own answer is written over them.
                       Store.runSignedIn(
-                        ApiClient.createGame(game, Option(apiKey.now().trim).filter(_.nonEmpty)),
+                        Store
+                            .act(
+                              action = ApiClient.createGame(game, Option(apiKey.now().trim).filter(_.nonEmpty), _),
+                              lists = Seq(Listed.Games)
+                            )
+                            .collect { case Some(saved) => saved },
                         busy
                       ) { saved =>
                           // Cleared either way: it has been sent, and an edit saved again should not resend it.

@@ -40,7 +40,7 @@ private[ui] object Fetching {
         dom.fetch(url, init).toFuture.flatMap(read).transform { outcome =>
             js.timers.clearTimeout(timer)
             // Only a failure is the abort's doing: an answer that finished as the timer fired stands.
-            if (isTimedOut && outcome.isFailure) Failure(ApiError(0, ErrorText.request.timedOut)) else outcome
+            if (isTimedOut && outcome.isFailure) Failure(ApiError(0, ErrorText.request.timedOut)()) else outcome
         }
     }
 }

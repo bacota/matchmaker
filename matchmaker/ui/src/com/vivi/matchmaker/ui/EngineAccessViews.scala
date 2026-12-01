@@ -62,7 +62,12 @@ object EngineAccessViews {
           busyButton(label = Buttons.access.redeem)(busy =>
               if (!busy.now()) {
                   val sent = code.now()
-                  Store.runSignedIn(ApiClient.redeemAccessCode(sent), busy) { opened =>
+                  // The barred games come back with it, so what the code opened is shown as it is said.
+                  Store.runSignedIn(
+                    Store.act(action = ApiClient.redeemAccessCode(sent, _), lists = Seq(Listed.BarredGames)),
+                    busy
+                  ) { answer =>
+                      val opened = answer.getOrElse(RedeemedAccess(Nil))
                       // Cleared only if it still holds what was sent, not what was typed meanwhile.
                       if (code.now() == sent) code.set("")
                       if (Store.linkedAccessCode.now() == sent) Store.linkedAccessCode.set("")
@@ -70,10 +75,10 @@ object EngineAccessViews {
                           if (opened.games.isEmpty) "You have been let in."
                           else s"You can now play ${opened.games.mkString(", ")}."
                       replacedBy match {
-                          case None => said.set(confirmation); Store.refreshBarredGames()
+                          case None => said.set(confirmation)
                           case Some(moveFocus) =>
                               Views.announce(confirmation)
-                              Store.refreshBarredGames().foreach(_ => moveFocus())
+                              moveFocus()
                       }
                   }
               }
@@ -90,20 +95,19 @@ object EngineAccessViews {
         val tip = freshTipId("access-tip")
         val panelId = freshTipId("access-panel")
         val held: Signal[Option[EngineAccess]] = Store.engineAccessByGame.signal.map(_.get(gameId)).distinct
-        def refresh(): Unit = { Store.refreshEngineAccess(gameId); () }
-        val letIn = letInForm(gameId, said, () => refresh())
-        val makeCode = makeCodeForm(gameId, said, () => refresh())
+        val letIn = letInForm(gameId, said)
+        val makeCode = makeCodeForm(gameId, said)
         lazy val players: HtmlElement = div(child <-- held.map {
             case None => p(cls := "empty", "Loading…")
             case Some(a) =>
-                playerList(gameId, a.players, said, refocusing(gameId, list = players, fallback = letIn))
+                playerList(gameId, a.players, said, refocusing(list = players, fallback = letIn))
         })
         // The live codes and the button for older ones, in one box, so that Revoke's refocusing counts that button too.
         lazy val codes: HtmlElement = div(child <-- held.map(_.map(_.liveCodes)).distinct.map {
             case None => emptyNode
             case Some(page) =>
                 div(
-                  liveCodeList(gameId, page.codes, said, refocusing(gameId, list = codes, fallback = makeCode)),
+                  liveCodeList(gameId, page.codes, said, refocusing(list = codes, fallback = makeCode)),
                   if (page.hasMore) moreCodesButton(gameId, list = codes, shown = page.codes.size) else emptyNode
                 )
         })
@@ -160,13 +164,14 @@ object EngineAccessViews {
         s"${count(a.players.size, "player", "players")} let in, $codes that can be used."
     }
 
-    /* A refresh for a button in `list` that the refresh takes away, as Remove and Revoke are: once the list is
-     * redrawn, if the focus fell with the button, it goes to the button now in that place (the next row's), else the
-     * last, else the first field of `fallback`. */
-    private def refocusing(gameId: GameId, list: => HtmlElement, fallback: HtmlElement): () => Unit = () => {
+    /* For a button in `list` that its action's answer takes away, as Remove and Revoke are: called at the click, where
+     * the focus is, and what it gives back called once the answer has redrawn the list -- then, if the focus fell with
+     * the button, it goes to the button now in that place (the next row's), else the last, else the first field of
+     * `fallback`. */
+    private def refocusing(list: => HtmlElement, fallback: HtmlElement): () => () => Unit = () => {
         def buttons = list.ref.querySelectorAll("button").toList.map(_.asInstanceOf[dom.html.Element])
         val place = buttons.indexWhere(_ == dom.document.activeElement)
-        Store.refreshEngineAccess(gameId).foreach { _ =>
+        () =>
             if (place >= 0 && Views.hasFocusFallen) {
                 val now = buttons
                 now.lift(place)
@@ -174,7 +179,6 @@ object EngineAccessViews {
                     .orElse(Option(fallback.ref.querySelector("input")).map(_.asInstanceOf[dom.html.Element]))
                     .foreach(_.focus())
             }
-        }
     }
 
     private def restrictedBox(gameId: GameId, held: Signal[Option[EngineAccess]], said: Var[String]): HtmlElement = {
@@ -191,11 +195,16 @@ object EngineAccessViews {
                 checked <-- held.map(_.exists(_.isRestricted)),
                 onClick.mapToChecked --> { on =>
                     if (!busy.now())
-                        Store.runSignedIn(ApiClient.setRestricted(gameId, on), busy) { _ =>
+                        Store.runSignedIn(
+                          Store.act(
+                            action = ApiClient.setRestricted(gameId, on, _),
+                            lists = Seq(Store.engineAccessListed(gameId))
+                          ),
+                          busy
+                        ) { _ =>
                             said.set(
                               if (on) "Only players let in may enter now." else "Every player may enter now."
                             )
-                            Store.refreshEngineAccess(gameId)
                         }
                 }
               )
@@ -209,7 +218,7 @@ object EngineAccessViews {
         gameId: GameId,
         players: List[EngineListedPlayer],
         said: Var[String],
-        refresh: () => Unit
+        refocus: () => () => Unit
     ): HtmlElement =
         if (players.isEmpty) p(cls := "empty", "Nobody has been let in yet.")
         else
@@ -225,17 +234,25 @@ object EngineAccessViews {
                     span(listed.player.nickname),
                     span(cls := "detail", s" — $how"),
                     busyButton(label = Buttons.access.revoke)(busy =>
-                        if (!busy.now())
-                            Store.runSignedIn(ApiClient.revokeEngineAccess(gameId, listed.player.playerId), busy) { _ =>
+                        if (!busy.now()) {
+                            val refocused = refocus()
+                            Store.runSignedIn(
+                              Store.act(
+                                action = ApiClient.revokeEngineAccess(gameId, listed.player.playerId, _),
+                                lists = Seq(Store.engineAccessListed(gameId))
+                              ),
+                              busy
+                            ) { _ =>
                                 said.set(s"${listed.player.nickname} removed.")
-                                refresh()
+                                refocused()
                             }
+                        }
                     ).amend(aria.label := Buttons.access.revokeNamed(nickname = listed.player.nickname))
                   )
               }
             )
 
-    private def letInForm(gameId: GameId, said: Var[String], refresh: () => Unit): HtmlElement = {
+    private def letInForm(gameId: GameId, said: Var[String]): HtmlElement = {
         val nickname = Var("")
         val tip = freshTipId("access-nickname-tip")
         div(
@@ -250,10 +267,15 @@ object EngineAccessViews {
           busyButton(label = Buttons.access.letIn)(busy =>
               if (!busy.now()) {
                   val sent = nickname.now()
-                  Store.runSignedIn(ApiClient.grantEngineAccess(gameId, sent), busy) { _ =>
+                  Store.runSignedIn(
+                    Store.act(
+                      action = ApiClient.grantEngineAccess(gameId, sent, _),
+                      lists = Seq(Store.engineAccessListed(gameId))
+                    ),
+                    busy
+                  ) { _ =>
                       said.set(s"${sent.trim} let in.")
                       if (nickname.now() == sent) nickname.set("")
-                      refresh()
                   }
               }
           )
@@ -264,7 +286,7 @@ object EngineAccessViews {
         gameId: GameId,
         codes: List[EngineAccessCode],
         said: Var[String],
-        refresh: () => Unit
+        refocus: () => () => Unit
     ): HtmlElement =
         if (codes.isEmpty) p(cls := "empty", "No codes that can be used.")
         else
@@ -276,11 +298,19 @@ object EngineAccessViews {
                     span(c.label),
                     span(cls := "detail", s" — ${usesOf(c)}, ${stateOf(c)}"),
                     busyButton(label = Buttons.access.revokeCode)(busy =>
-                        if (!busy.now())
-                            Store.runSignedIn(ApiClient.revokeAccessCode(gameId, c.codeId), busy) { _ =>
+                        if (!busy.now()) {
+                            val refocused = refocus()
+                            Store.runSignedIn(
+                              Store.act(
+                                action = ApiClient.revokeAccessCode(gameId, c.codeId, _),
+                                lists = Seq(Store.engineAccessListed(gameId))
+                              ),
+                              busy
+                            ) { _ =>
                                 said.set(s"Code “${c.label}” revoked.")
-                                refresh()
+                                refocused()
                             }
+                        }
                     ).amend(aria.label := Buttons.access.revokeCodeNamed(label = c.label))
                   )
               }
@@ -332,7 +362,7 @@ object EngineAccessViews {
                 .onComplete(outcome => said.set(if (outcome.isSuccess) "Code copied." else byHand))
     }
 
-    private def makeCodeForm(gameId: GameId, said: Var[String], refresh: () => Unit): HtmlElement = {
+    private def makeCodeForm(gameId: GameId, said: Var[String]): HtmlElement = {
         val labelText = Var("")
         val maxUses = Var("")
         val days = Var("")
@@ -368,16 +398,23 @@ object EngineAccessViews {
                     expiresAt =
                         sentDays.trim.toIntOption.map(d => java.time.Instant.now().plusSeconds(d.toLong * 86400))
                   )
-                  Store.runSignedIn(ApiClient.createAccessCode(gameId, request), busy) { answer =>
-                      Store.freshAccessCodes.update(_.updated(gameId, answer.code))
-                      said.set(
-                        s"Code “${answer.access.label}” made. Copy it now: it is shown only until you make another or sign out."
-                      )
-                      // Each cleared only if it still holds what was sent, not what was typed meanwhile.
-                      if (labelText.now() == sentLabel) labelText.set("")
-                      if (maxUses.now() == sentUses) maxUses.set("")
-                      if (days.now() == sentDays) days.set("")
-                      refresh()
+                  Store.runSignedIn(
+                    Store.act(
+                      action = ApiClient.createAccessCode(gameId, request, _),
+                      lists = Seq(Store.engineAccessListed(gameId))
+                    ),
+                    busy
+                  ) { made =>
+                      made.foreach { answer =>
+                          Store.freshAccessCodes.update(_.updated(gameId, answer.code))
+                          said.set(
+                            s"Code “${answer.access.label}” made. Copy it now: it is shown only until you make another or sign out."
+                          )
+                          // Each cleared only if it still holds what was sent, not what was typed meanwhile.
+                          if (labelText.now() == sentLabel) labelText.set("")
+                          if (maxUses.now() == sentUses) maxUses.set("")
+                          if (days.now() == sentDays) days.set("")
+                      }
                   }
               }
           ),

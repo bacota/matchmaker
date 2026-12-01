@@ -194,7 +194,7 @@ class HandOffSpec extends FunSuite {
           current = Some("id-1"),
           refresh = () => Some("r-1"),
           fresh = noRefresh,
-          create = _ => Future.failed(ApiError(503, "unavailable"))
+          create = _ => Future.failed(ApiError(503, "unavailable")())
         ).map(assertEquals(_, url))
     }
 

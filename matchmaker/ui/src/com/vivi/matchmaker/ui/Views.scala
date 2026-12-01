@@ -345,10 +345,17 @@ object Views {
             input(controlled(value <-- nickname.signal, onInput.mapToValue --> nickname))
           ),
           busyButton(label = Buttons.register.create, disabledWhen = nickname.signal.map(_.trim.isEmpty)) { busy =>
-              Store.run(ApiClient.register(nickname.now().trim), busy) { player =>
-                  if (Store.isStillSignedInAs(signIn)) {
+              // The main page's lists come back with the new player; the running matches are asked apart.
+              Store.run(
+                Store.act(
+                  action = ApiClient.register(nickname.now().trim, _),
+                  lists = Seq(Store.homeListed(isWithGames = true))
+                ),
+                busy
+              ) { registered =>
+                  if (Store.isStillSignedInAs(signIn)) registered.foreach { player =>
                       Store.player.set(Store.PlayerState.Registered(player))
-                      Store.refreshMatches()
+                      Store.reloadActive()
                   }
               }
           }
@@ -469,9 +476,15 @@ object Views {
           )
         )
 
+    /* The game's screen and the due matches in one request, moving to the screen at once; the running matches apart,
+     * as the engines are asked about them there. Each section dims while its part is out. */
     private def reloadGamePage(gameId: GameId): Unit = {
-        refresh(MatchSections.refreshingCompleted, () => Store.show(Store.Page.OneGame(gameId)))
-        refresh(MatchSections.refreshingDue, () => Store.reloadDue())
+        Store.show(Store.Page.OneGame(gameId), isAsked = true)
+        val listed = Store.reloadListed(
+          Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now()), Listed.Due)
+        )
+        refresh(MatchSections.refreshingCompleted, () => listed)
+        refresh(MatchSections.refreshingDue, () => listed)
         refresh(MatchSections.refreshingActive, () => Store.reloadActive())
     }
 

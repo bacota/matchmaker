@@ -2748,7 +2748,15 @@ object Tournaments {
                 text = Tips.competition.syncFormats
               )(
                 busyButton(label = Buttons.tournaments.syncFormats)(busy =>
-                    Store.run(ApiClient.syncTournamentModels(), busy) { done =>
+                    Store.run(
+                      Store
+                          .act(
+                            action = ApiClient.syncTournamentModels(_),
+                            lists = Seq(Listed.AllTournamentModels, Listed.TournamentModels(game.gameId))
+                          )
+                          .collect { case Some(done) => done },
+                      busy
+                    ) { done =>
                         def count(n: Int, what: String) = Option.when(n > 0)(s"$n $what")
                         val parts = List(
                           count(done.added.size, "added"),
@@ -2760,8 +2768,6 @@ object Tournaments {
                           if (parts.isEmpty) "The formats were already up to date."
                           else s"Formats synced: ${parts.mkString(", ")}."
                         )
-                        Store.reloadAllTournamentModels()
-                        Store.reloadTournamentModels(game.gameId)
                     }
                 ).amend(aria.describedBy := syncTip)
               )

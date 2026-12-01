@@ -38,4 +38,15 @@ class StampsSpec extends FunSuite {
           Seq("completed", "characters")
         )
     }
+
+    test("a withdrawn ask restores the previous stamp only for a list whose newest stamp it still is") {
+        // An action asked under 9 for three lists: "tournaments" had been asked under 5, "choices" never, and
+        // "completed" has been asked again under 10 since.
+        val previous = Map("tournaments" -> Some(5), "choices" -> None, "completed" -> Some(6))
+        val latest = Map("tournaments" -> 9, "choices" -> 9, "completed" -> 10)
+        assertEquals(
+          Stamps.withdrawn(stamp = 9, previous = previous, latest = latest.get),
+          Map("tournaments" -> Some(5), "choices" -> None)
+        )
+    }
 }

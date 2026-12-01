@@ -24,27 +24,6 @@ object MatchSections {
      * one list, only one of them is ever on screen, and `reloadCompleted` fills both. */
     private[ui] val refreshingCompleted: Var[Boolean] = Var(false)
 
-    /** Reloads the sections a re-check with the engine may have changed.
-      *
-      * Asking the engine is how a finish that never reached matchmaker — a callback that was lost, a game that simply
-      * ends without saying so — is discovered, so the answer can be that the match is over. When it is, the row the
-      * player clicked belongs in "Recently Completed" and nowhere else, and leaving it in "Current Matches" with a Play
-      * button on it is worse than stale: it offers a turn in a match that has none.
-      *
-      * The completed list is reloaded only when the match actually finished. Every refresh could reload it, but the
-      * usual answer is "still being played" — that is the whole point of the button — and two extra requests to be told
-      * nothing changed is what the per-section reloads exist to avoid. `reloadCompleted` brings the result rows with
-      * it, which the completed rows are drawn from.
-      *
-      * Due and active are reloaded either way: the news may be that the match is over, but it may equally be that the
-      * turn has moved, which is what moves a row between those two.
-      */
-    private[ui] def reloadAfterMatchRefresh(refreshed: Match): Unit = {
-        refresh(refreshingDue, () => Store.reloadDue())
-        refresh(refreshingActive, () => Store.reloadActive())
-        if (refreshed.isCompleted || refreshed.isCancelled) refresh(refreshingCompleted, () => Store.reloadCompleted())
-    }
-
     /** "List of all matches a player has a turn due" — the first thing in `ui.txt`, and the only list shown expanded
       * from the start, because it is the one that needs acting on.
       */

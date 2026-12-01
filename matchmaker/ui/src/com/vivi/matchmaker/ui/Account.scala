@@ -9,6 +9,7 @@ import org.scalajs.dom
 import com.vivi.matchmaker.model.{
     EmailSuppression,
     GameId,
+    Listed,
     NotificationPreferences,
     NotificationSettings,
     SuppressionReason
@@ -834,8 +835,11 @@ object Account {
           onClick --> { _ =>
               if (!busy.now()) {
                   busy.set(true)
-                  Store
-                      .run(ApiClient.retryNotifications(), busy)(_ => Store.reloadNotifications())
+                  // The settings come back with it, the suppression it cleared gone from them.
+                  Store.run(
+                    Store.act(action = ApiClient.retryNotifications(_), lists = Seq(Listed.NotificationSettings)),
+                    busy
+                  )(_ => ())
               }
           }
         )
