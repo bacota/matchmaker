@@ -289,9 +289,16 @@ object GameForm {
           withTip(id = s"$key-values-tip", subject = Labels.game.parameterValues, text = Tips.game.parameterValues)(
             span(cls := "group-caption", idAttr := captionId, Labels.game.parameterValues)
           ),
-          children <-- parameter.values.signal.map(_.map { row =>
+          children <-- parameter.values.signal.map(_.zipWithIndex.map { (row, position) =>
               div(
                 cls := "value-row",
+                // Every row repeats the same captions, so each is a group named for its value: a screen reader tabbing
+                // to "Default" hears which value it would make the default.
+                role := "group",
+                aria.label <-- row.value.signal.map(typed =>
+                    if (typed.trim.isEmpty) Labels.game.valueRowNumbered(number = (position + 1).toString)
+                    else Labels.game.valueRowNamed(value = typed.trim)
+                ),
                 part(row = row, caption = Labels.game.value, typed = row.value, isFirst = true),
                 part(row = row, caption = Labels.game.valueDisplayName, typed = row.displayName, isFirst = false),
                 part(row = row, caption = Labels.game.valueNote, typed = row.comment, isFirst = false),
