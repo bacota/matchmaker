@@ -96,6 +96,28 @@ class CharacterRepo[T](session: Session[IO])(using codec: TextCodec[T]) {
                 )
             })
 
+    private val selectCharactersForShare: Query[Arr[Long], (CharacterId, GameId, String, String, T, Option[PlayerId])] =
+        sql"""SELECT character_id, game_id, name, description, state, player_id FROM character
+          WHERE character_id = ANY(${_int8})
+          FOR SHARE""".query(characterId *: characterRow)
+
+    /** As [[readForShare]], for several characters in one query: those that no longer exist are left out. */
+    def readAllForShare(ids: List[CharacterId]): IO[List[Character[T]]] =
+        if (ids.isEmpty) IO.pure(Nil)
+        else
+            session
+                .execute(selectCharactersForShare)(Arr.fromFoldable(ids.map(_.value)))
+                .map(_.map { case (id, gameId, name, description, state, playerId) =>
+                    Character(
+                      characterId = id,
+                      gameId = gameId,
+                      name = name,
+                      description = description,
+                      state = state,
+                      playerId = playerId
+                    )
+                })
+
     private val selectCharacterNamesForPlayerAndGame: Query[(PlayerId, GameId), (CharacterId, String)] =
         sql"""SELECT character_id, name FROM character
           WHERE player_id = $playerId AND game_id = $gameId

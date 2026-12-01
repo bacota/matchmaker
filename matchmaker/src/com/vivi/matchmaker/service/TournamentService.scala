@@ -580,10 +580,17 @@ class TournamentService[T](
                           player = caller.playerId
                         )
                         invited <- repos.characterInvitations.list(gameId, tournamentId)
-                        // Each held, as `revokeCharacter` holds it, so that its owner -- who may answer for it --
-                        // cannot change before the delete; whose it is is read again under that hold.
-                        held <- invited.traverse(inv => repos.characters[T].readForShare(inv.character.characterId))
-                        mine = held.flatten.filter(c => c.gameId == gameId && c.playerId.contains(caller.playerId))
+                        // The caller's own, held in one read as `revokeCharacter` holds one, so that its owner -- who
+                        // may answer for it -- cannot change before the delete; whose it is is read again under that
+                        // hold. Other players' characters are neither read nor held.
+                        held <- repos
+                            .characters[T]
+                            .readAllForShare(
+                              invited
+                                  .filter(_.owner.exists(_.playerId == caller.playerId))
+                                  .map(_.character.characterId)
+                            )
+                        mine = held.filter(c => c.gameId == gameId && c.playerId.contains(caller.playerId))
                         _ <- IO.raiseWhen(!isInvited && mine.isEmpty)(
                           NotFoundError(ErrorText.tournament.noInvitationToDecline)
                         )
