@@ -35,7 +35,8 @@ object Tournaments {
     // ---- lists -------------------------------------------------------------------------------
 
     /** A game's open competitions that the caller could enter, each with its Join button -- their own, then everybody
-      * else's -- with the button that opens the New Competition dialog.
+      * else's -- its challenges under one heading and its tournaments under another, with the buttons that open the New
+      * Competition dialogs.
       */
     def gameSection(game: Game): HtmlElement =
         div(
@@ -63,17 +64,17 @@ object Tournaments {
             newCompetitionButton(kind = NewCompetition.Challenge, caption = Headings.tournaments.issueChallenge),
             newCompetitionButton(kind = NewCompetition.Tournament, caption = Headings.tournaments.createTournament)
           ),
-          Views.refreshableSection(
-            heading = Headings.tournaments.open,
-            reload = () => Store.reloadTournaments(game.gameId),
-            subsection = false
-          )(
-            listing(
-              Store.tournamentsByGame.signal.map(_.getOrElse(game.gameId, Seq.empty)),
-              Store.loading(Store.Fetch.Tournaments(game.gameId))
-            )(p(cls := "empty", "No open competitions in this game."))(rows =>
-                summaryList(rows, showGame = false, joinIn = Some(game))
-            )
+          openSection(
+            game = game,
+            heading = Headings.tournaments.openChallenges,
+            empty = "No open challenges in this game.",
+            isWanted = isChallenge
+          ),
+          openSection(
+            game = game,
+            heading = Headings.tournaments.openTournaments,
+            empty = "No open tournaments in this game.",
+            isWanted = s => !isChallenge(s)
           ),
           // The formats the game offers, for whoever administers it: nothing at all for anybody else.
           child <-- Store.currentPlayer.flatMapSwitch {
@@ -90,6 +91,25 @@ object Tournaments {
                       .map(if (_) EngineAccessViews.adminSection(game) else emptyNode)
               case None => Val(emptyNode)
           }
+        )
+
+    /* One of a game's two lists of open competitions -- its challenges, or its tournaments -- each with a refresh of
+     * its own, which re-fetches the game's open competitions for both. */
+    private def openSection(
+        game: Game,
+        heading: String,
+        empty: String,
+        isWanted: TournamentSummary => Boolean
+    ): HtmlElement =
+        Views.refreshableSection(
+          heading = heading,
+          reload = () => Store.reloadTournaments(game.gameId),
+          subsection = false
+        )(
+          listing(
+            Store.tournamentsByGame.signal.map(_.getOrElse(game.gameId, Seq.empty).filter(isWanted)).distinct,
+            Store.loading(Store.Fetch.Tournaments(game.gameId))
+          )(p(cls := "empty", empty))(rows => summaryList(rows, showGame = false, joinIn = Some(game)))
         )
 
     /* The buttons the new competition dialogs are opened from, so closing one can put focus back on its own. */
