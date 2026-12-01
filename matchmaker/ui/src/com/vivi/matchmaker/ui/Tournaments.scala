@@ -2120,6 +2120,11 @@ object Tournaments {
         }
 
         def int(v: Var[String]) = v.now().trim.toIntOption
+        /* Whether the match and turn time limits have to be given: in a competition of one match they may be left
+         * blank for none, there being no rounds to keep to time; in any other they are asked for. */
+        val isTimeLimitRequired: Signal[Boolean] = chosen.signal.map(!_.exists(_.isOneMatch)).distinct
+        // Typed, but not a positive number: what `durationOf` reads as none.
+        def isBadLimit(typed: String): Boolean = typed.trim.nonEmpty && !typed.trim.toDoubleOption.exists(_ > 0)
         def durationOf(limit: Var[String], unit: Var[String]): Option[java.time.Duration] =
             limit.now().trim.toDoubleOption.filter(_ > 0).map { n =>
                 val size = timeUnits.toMap.getOrElse(unit.now(), 60L)
@@ -2321,7 +2326,8 @@ object Tournaments {
             limit: Var[String],
             unitKey: String,
             unitCaption: String,
-            unit: Var[String]
+            unit: Var[String],
+            isRequired: Signal[Boolean]
         ) =
             Views.tipField(id = freshTipId(s"$key-tip"), caption = labelOf(field, caption), text = tipOf(field, tip))(
               span(
@@ -2330,11 +2336,14 @@ object Tournaments {
                   tpe := "number",
                   inputMode := "decimal",
                   minAttr := "0",
-                  required := true,
-                  // Wrong, once a save has been tried, while it holds no positive number: what `durationOf` reads.
-                  aria.invalid <-- hasTriedSaving.signal.combineWithFn(limit.signal)((hasTried, typed) =>
-                      (hasTried && !typed.trim.toDoubleOption.exists(_ > 0)).toString
-                  ),
+                  required <-- isRequired,
+                  /* Wrong, once a save has been tried, while it holds no positive number -- what `durationOf` reads --
+                   * where one is required, and while it holds something else than one or blank where it is not. */
+                  aria.invalid <-- hasTriedSaving.signal
+                      .combineWithFn(limit.signal, isRequired)((hasTried, typed, isReq) =>
+                          hasTried && (isBadLimit(typed) || (isReq && typed.trim.isEmpty))
+                      )
+                      .map(_.toString),
                   controlled(value <-- limit.signal, onInput.mapToValue --> limit)
                 ),
                 select(
@@ -2612,7 +2621,8 @@ object Tournaments {
             limit = timeLimit,
             unitKey = "competition.timeUnit",
             unitCaption = Labels.competition.timeUnit,
-            unit = timeUnit
+            unit = timeUnit,
+            isRequired = isTimeLimitRequired
           ),
           if (isSimultaneous)
               timeField(
@@ -2622,7 +2632,8 @@ object Tournaments {
                 limit = turnLimit,
                 unitKey = "competition.turnUnit",
                 unitCaption = Labels.competition.turnUnit,
-                unit = turnUnit
+                unit = turnUnit,
+                isRequired = isTimeLimitRequired
               )
           else emptyNode,
           number(
@@ -2672,8 +2683,19 @@ object Tournaments {
                 val errors = problems.now().filterNot(_.isWarning)
                 // Asked for where it is shown; a format that leaves it out saves the default. A blank name is
                 // the server's to fill in: the creator's nickname and the day.
-                if (duration.isEmpty && !isLeftOut("competition.timeLimit"))
+                val isOneMatch = chosen.now().exists(_.isOneMatch)
+                val isTurnLimitShown = isSimultaneous && !isLeftOut("competition.turnLimit")
+                if (duration.isEmpty && !isLeftOut("competition.timeLimit") && !isOneMatch)
                     raiseNotice(ErrorText.competitionForm.noTimeLimit)
+                // One match may be played without a time limit, but not a mistyped one, nor live, which the engine
+                // plays against the clock.
+                else if (
+                  !isLeftOut("competition.timeLimit") && isBadLimit(timeLimit.now()) ||
+                  isTurnLimitShown && isBadLimit(turnLimit.now())
+                )
+                    raiseNotice(ErrorText.competitionForm.badTimeLimit)
+                else if (settings.isLive && duration.isEmpty)
+                    raiseNotice(ErrorText.competitionForm.liveNoTimeLimit)
                 else if (isSimultaneous && duration.isDefined && turnDuration.isEmpty)
                     raiseNotice(ErrorText.competitionForm.noTurnLimit)
                 else if (errors.nonEmpty) raiseNotice(errors.map(_.describe).mkString("; "))
