@@ -218,8 +218,9 @@ object Tournaments {
                 .map(names => if (names.isEmpty) "" else names.mkString("A round is ready to start in ", ", ", "."))
           ),
           runningSection(None),
-          // Those the caller runs are listed above, under their own headings.
-          child <-- Store.myTournaments.signal.map(_.filterNot(_.isOwner)).map { mine =>
+          // Those the caller runs are listed above, under their own headings, and challenges they entered are left out:
+          // the section lists tournaments only.
+          child <-- Store.myTournaments.signal.map(_.filterNot(s => s.isOwner || isChallenge(s))).map { mine =>
               if (mine.isEmpty) emptyNode
               else
                   Views.refreshableSection(

@@ -1603,6 +1603,36 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assertEquals(lowered, (TournamentStatus.Running, 1))
     }
 
+    test("a player's standings leave out the Single Matches they entered") {
+        val (standings, tournament) = run(for {
+            f <- fixture(2)
+            entrant = f.players.head
+            settings = TournamentSettings(isInvitational = false, maxEntrants = Some(10))
+            single <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f, standard = SingleMatch.id, settings = settings),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            t <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            _ <- List(single, t).traverse(made =>
+                tournaments.enter(
+                  gameId = f.game.gameId,
+                  tournamentId = made.tournamentId,
+                  characterId = None,
+                  callerExternalId = entrant.externalId
+                )
+            )
+            standings <- tournaments.standings(entrant.externalId, GameScope.All)
+        } yield (standings.map(_.tournamentId), t.tournamentId))
+        assertEquals(standings, List(tournament))
+    }
+
     test("a player's standings say where they stand in each tournament they entered, by their seed while it runs") {
         val (before, after, entrants) = run(for {
             f <- fixture(2)

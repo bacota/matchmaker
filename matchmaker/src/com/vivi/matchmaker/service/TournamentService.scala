@@ -51,9 +51,9 @@ class TournamentService[T](
             requireCaller(repos, callerExternalId).flatMap(p => repos.tournaments.openForGame(gameId, p.playerId))
         }
 
-    /** Where the caller stands in every tournament they have entered, bar the challenges that are over, those under way
-      * first: their seed and stratum as they stand, and their final place once one is over. A ladder that runs for ever
-      * is one of these, always under way. In the games `games` allows.
+    /** Where the caller stands in every tournament they have entered, bar Single Matches and the challenges that are
+      * over, those under way first: their seed and stratum as they stand, and their final place once one is over. A
+      * ladder that runs for ever is one of these, always under way. In the games `games` allows.
       */
     def standings(callerExternalId: String, games: GameScope): IO[List[TournamentStanding]] =
         sessionPool.use { session =>

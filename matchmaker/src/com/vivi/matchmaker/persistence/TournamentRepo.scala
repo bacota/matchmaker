@@ -510,6 +510,9 @@ class TournamentRepo(session: Session[IO]) {
 
     // Every entry a player plays now -- theirs, or a character's they own -- with its seed and stratum as its latest
     // SEED row in the tournament's root pool says, and how many are still in.
+    // A Single Match is one match, with no seed or place to stand in: a player's standings leave it out.
+    private val singleMatch = com.vivi.matchmaker.model.tournament.standard.SingleMatch.id
+
     private val selectStandings: Query[(PlayerId, GameScope), TournamentStandingRow] =
         sql"""SELECT t.game_id, t.tournament_id, t.name, g.display_name, t.status, e.entrant_id, ch.name,
                  s.seed, s.stratum, s.eliminated IS NOT NULL,
@@ -531,7 +534,8 @@ class TournamentRepo(session: Session[IO]) {
                 AND p.kind = 'R'
               ORDER BY sd.round DESC LIMIT 1
           ) s ON true
-          WHERE ep.player_id = $playerId AND $isListed AND ${SkunkCodecs.inGameScope("t.game_id")}
+          WHERE ep.player_id = $playerId AND $isListed AND t.tournament_model_id <> '#$singleMatch'
+            AND ${SkunkCodecs.inGameScope("t.game_id")}
           ORDER BY t.status = 'running' DESC, t.create_date DESC, e.entrant_id"""
             .query(
               gameId *: tournamentId *: text *: text *: status *: int8 *: text.opt *: int4.opt *: int4.opt *: bool *:
@@ -554,8 +558,8 @@ class TournamentRepo(session: Session[IO]) {
             Option[Int]
         )
 
-    /** Where a player stands in every tournament they have entered, bar the challenges that are over: those under way
-      * first and then the newest.
+    /** Where a player stands in every tournament they have entered, bar Single Matches and the challenges that are
+      * over: those under way first and then the newest.
       */
     def standingsForPlayer(player: PlayerId, games: GameScope): IO[List[TournamentStanding]] =
         session
