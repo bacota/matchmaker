@@ -472,6 +472,9 @@ object Views {
             cls := "refresh",
             tpe := "button",
             aria.label := Buttons.menu.reloadGameNamed(game = game.displayName),
+            // Busy while its reload is out, as `busyButton` is: `reloadListed` is sent at once rather than spaced by
+            // the store's coalescer, so a press meanwhile is refused here rather than sent again.
+            aria.disabled <-- reloadingGame(game.gameId).signal,
             span(aria.hidden := true, "\u21bb"),
             onClick --> (_ => reloadGamePage(game.gameId))
           )
@@ -480,14 +483,22 @@ object Views {
     /* The game's screen and the due and running matches in one request, moving to the screen at once. Each section dims
      * while its part is out. */
     private def reloadGamePage(gameId: GameId): Unit = {
-        Store.show(Store.Page.OneGame(gameId), isAsked = true)
-        val listed = Store.reloadListed(
-          Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now()), Listed.Due, Listed.Running)
-        )
-        refresh(MatchSections.refreshingCompleted, () => listed)
-        refresh(MatchSections.refreshingDue, () => listed)
-        refresh(MatchSections.refreshingActive, () => listed)
+        val busy = reloadingGame(gameId)
+        if (!busy.now()) {
+            busy.set(true)
+            Store.show(Store.Page.OneGame(gameId), isAsked = true)
+            val listed = Store.reloadListed(
+              Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now()), Listed.Due, Listed.Running)
+            )
+            listed.onComplete(_ => busy.set(false))
+            refresh(MatchSections.refreshingCompleted, () => listed)
+            refresh(MatchSections.refreshingDue, () => listed)
+            refresh(MatchSections.refreshingActive, () => listed)
+        }
     }
+
+    /* Whether the menu's reload of a game's screen is out: held by game and session, as every busy flag is. */
+    private def reloadingGame(gameId: GameId): Var[Boolean] = heldBusy(s"reload game ${gameId.value}")
 
     private def menuItem(caption: String, target: Store.Page): HtmlElement = {
         val isCurrent = Store.page.signal.map(_ == target)
