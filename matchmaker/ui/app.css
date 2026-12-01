@@ -1585,6 +1585,11 @@ h3[tabindex="-1"]:focus-visible {
     color: var(--muted);
   }
 
+  /* What the hidden caption below is placed against, so that it stays inside its own label. */
+  .value-row > label.value-part {
+    position: relative;
+  }
+
   .value-row > label.value-part > .value-caption {
     position: absolute;
     width: 1px;
