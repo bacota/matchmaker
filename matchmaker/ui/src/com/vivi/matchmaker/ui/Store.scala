@@ -2100,9 +2100,15 @@ object Store {
     /* A completed list the viewer has left for another since asking for it: `showWindow`'s test, for a failure. Its
      * failure is still its own list's newest answer, since each list is stamped for itself, but it is not news on the
      * screen the viewer is on now: a late failure of the main page's list, asked before a game was opened, would
-     * otherwise put up a banner on the game's screen, where nothing has failed. The list is asked again on return. */
+     * otherwise put up a banner on the game's screen, where nothing has failed. The list is asked again on return.
+     *
+     * The same goes for a competition's page once the viewer is on another screen. Cancelling a competition asks for
+     * its page with the action and goes to the game's screen before the answer is committed; the competition is
+     * deleted, so its page reads "not found", which `noticeMissing` notes, but is no failure to show on the game's
+     * screen. Opening a competition clears the failure (`arrived`). */
     private def isLeftBehind(fetch: Fetch): Boolean = fetch match {
         case Fetch.Completed(list) => !completedAsked.now().contains(list)
+        case Fetch.OneTournament   => !page.now().isInstanceOf[Page.OneTournament]
         case _                     => false
     }
 
