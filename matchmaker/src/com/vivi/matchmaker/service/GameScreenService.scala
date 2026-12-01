@@ -2,6 +2,7 @@ package com.vivi.matchmaker.service
 
 import com.vivi.matchmaker.ErrorText
 import cats.effect.IO
+import cats.syntax.all.*
 import com.vivi.matchmaker.model._
 
 /** Everything a game's screen shows when it is opened, for [[GameScreenService.screen]].
@@ -37,8 +38,12 @@ case class GameScreenSections[T](
   *
   * Composed from the services each section's own route calls, so that what a section is allowed to see is decided in
   * one place, theirs. Read-only, so no transaction: the sections may see slightly different moments, as the separate
-  * requests did. One after another rather than in parallel, since each borrows a session of its own from a pool of
-  * four, and they are a few milliseconds each. All or nothing: a section that fails fails the call.
+  * requests did. One after another, since each borrows a session of its own from a pool of four, and they are a few
+  * milliseconds each -- but for the main page's four lists, which are read at once: they are what arriving at a game
+  * added to the screen, every game's rather than this one's, and read in turn they lengthened every load by four reads.
+  * Four at once is the whole pool, which is sized for a container serving one request at a time: nothing else is
+  * waiting on it, and a borrow past it opens an overflow session rather than waiting. All or nothing: a section that
+  * fails fails the call.
   */
 class GameScreenService[T](
     players: PlayerService,
@@ -67,10 +72,14 @@ class GameScreenService[T](
         for {
             caller <- players.me(callerExternalId)
             admins <- gameAdmins.list(gameId, callerExternalId)
-            due <- matches.due(callerExternalId, games)
-            running <- matches.running(callerExternalId, games)
-            mine <- tournaments.mine(callerExternalId, games)
-            choices <- rounds.choicesFor(callerExternalId, games)
+            // The main page's four lists, at once: see the class's note.
+            mainLists <- (
+              matches.due(callerExternalId, games),
+              matches.running(callerExternalId, games),
+              tournaments.mine(callerExternalId, games),
+              rounds.choicesFor(callerExternalId, games)
+            ).parTupled
+            (due, running, mine, choices) = mainLists
             history <- matches.completedWithResults(callerExternalId = callerExternalId, games = games, query = inGame)
             open <- tournaments.listForGame(gameId, callerExternalId)
             offered <- tournamentModels.list(gameId, callerExternalId)
