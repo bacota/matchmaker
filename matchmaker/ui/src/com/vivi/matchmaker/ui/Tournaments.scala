@@ -720,9 +720,10 @@ object Tournaments {
                     Store.games.now().exists(g => g.gameId == t.gameId && g.isSeatedWithoutRoles) && entered > size
             )
             .map(size =>
+                // Plain text, not a status region: it is drawn with the card, text and all, which a screen reader does
+                // not announce as a change, and it is there to be read with the card.
                 p(
                   cls := "detail",
-                  role := "status",
                   s"$entered have entered and pools hold $size, so this will start as more than one pool. " +
                       "Edit the competition to change the pool size."
                 )
