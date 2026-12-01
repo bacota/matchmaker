@@ -238,6 +238,11 @@ object Store {
     private var requests: Int = 0
     private val latestAsk = scala.collection.mutable.Map.empty[Fetch, Int]
 
+    /* The changes of each game's formats still out, and whether the list has been asked for by anything else -- another
+     * change, or a reload -- while one was out, since the last of them settled: see `changingFormats`. Beside
+     * `latestAsk` because `ask` keeps it. A plain `Map`, like `latestAsk`: nothing renders it. */
+    private val formatChanges = scala.collection.mutable.Map.empty[GameId, (Int, Boolean)]
+
     /** Stamps a request as the newest for every list it will answer for, and says what its stamp is. An answer is
       * committed for a list only while its stamp is still that list's newest (`Stamps.stillNewest`).
       *
@@ -251,6 +256,14 @@ object Store {
     private def ask(fetches: Seq[Fetch]): Int = {
         requests += 1
         fetches.foreach(what => latestAsk.update(what, requests))
+        // A game's formats asked for while a change of them is out overtakes that change, whose answer is then dropped,
+        // and may itself be answered with the list as it stood before the change: so the list is asked again once the
+        // changes have settled.
+        fetches.foreach {
+            case Fetch.TournamentModels(gameId) =>
+                formatChanges.get(gameId).foreach((out, _) => formatChanges.update(gameId, (out, true)))
+            case _ => ()
+        }
         requests
     }
 
@@ -1297,8 +1310,10 @@ object Store {
       * Each box has its own change, so two can be out at once. The server may apply them in either order, and each
       * answers the whole list as it stood after its own, so the newest stamp's answer is not necessarily the last
       * written: once changes of one game's formats have overlapped, the list is asked again when the last of them has
-      * settled (`formatChanges`). A change that fails gives the list back the stamp it had, as `act`'s withdrawn ask
-      * does, and asks again if an answer it overtook has landed meanwhile and so was dropped.
+      * settled (`formatChanges`). A reload of the list asked while a change is out -- the game's screen reloaded, say
+      * -- counts as an overlap too: it overtakes the change, and the server may answer it from before the change
+      * landed. A change that fails gives the list back the stamp it had, as `act`'s withdrawn ask does, and asks again
+      * if an answer it overtook has landed meanwhile and so was dropped.
       *
       * Given back, as `actOn` is, once no newer answer for the list is still out.
       */
@@ -1337,10 +1352,6 @@ object Store {
         newestReload.update(fetch, settled.transform(_ => Success(())))
         settled.transformWith(outcome => answered(Seq(fetch)).transform(_ => outcome))
     }
-
-    /* The changes of each game's formats still out, and whether any two of them have been out at once since the list
-     * was last asked for alone: see `changingFormats`. A plain `Map`, like `latestAsk`: nothing renders it. */
-    private val formatChanges = scala.collection.mutable.Map.empty[GameId, (Int, Boolean)]
 
     def reloadAllTournamentModels(): Future[Unit] =
         reload(ApiClient.allTournamentModels(), Fetch.AllTournamentModels)(allTournamentModels.set)
