@@ -64,11 +64,13 @@ class GameEngineService[T](
     tournamentEnding: (GameId, MatchId) => IO[Unit] = (_, _) => IO.unit
 )(using codec: TextCodec[T]) {
 
-    /* A match this call ended -- open before it, over after -- recorded in its tournament before the call answers, so
-     * that the lists read for the answer show the competition as the ending left it rather than as it was before the
-     * ending queue got to it. With the call's session given back: recording takes one of its own. */
-    private def recordedInTournament(before: Match, after: Match): IO[Unit] =
-        IO.whenA(!isOver(before) && isOver(after))(tournamentEnding(after.gameId, after.matchId))
+    /* A match this call ended -- open before it, over after -- or gave its results to (`isResultsGiven`), recorded in
+     * its tournament before the call answers, so that the lists read for the answer show the competition as the ending
+     * left it rather than as it was before the ending queue got to it. Results count as an ending does: a round is
+     * complete only once every seat has one, so a match over without them leaves its competition going until they
+     * come. With the call's session given back: recording takes one of its own. */
+    private def recordedInTournament(before: Match, after: Match, isResultsGiven: Boolean = false): IO[Unit] =
+        IO.whenA((!isOver(before) && isOver(after)) || isResultsGiven)(tournamentEnding(after.gameId, after.matchId))
 
     private def isOver(m: Match): Boolean = m.isCompleted || m.isCancelled
 
@@ -873,9 +875,13 @@ class GameEngineService[T](
                             // matchmaker's copy may have been taken since, and the status call is what says so.
                             applyEngineStatus(repos = repos, gameId = gameId, matchId = matchId, statusUrl = statusUrl)
                                 .flatMap(enforceTimeouts(repos, gameId, matchId, _, recheck = false))
-                } yield (existing, result)
+                    isResultsGiven <-
+                        if (isResultless) repos.results.existsForMatch(gameId, matchId) else IO.pure(false)
+                } yield (existing, result, isResultsGiven)
             }
-            .flatMap((existing, result) => recordedInTournament(before = existing, after = result).as(result))
+            .flatMap((existing, result, isResultsGiven) =>
+                recordedInTournament(before = existing, after = result, isResultsGiven = isResultsGiven).as(result)
+            )
 
     /** Asks the engines for the results of finished matches that have none: the ones the caller's history reported owed
       * them, and `POST /me/matches/check` kept (`MatchService.checkOwed`). Answers whether any of them has results now,
@@ -890,15 +896,22 @@ class GameEngineService[T](
       * `owed` is each match's game, id and status url. The check passes a few at most.
       */
     def recoverResults(owed: List[(GameId, MatchId, String)]): IO[Boolean] =
-        askEngines(owed = owed, what = "results", window = MatchRepo.CompletedResultsAskWindow) {
-            (repos, gameId, matchId, statusUrl) =>
-                applyEngineStatus(
-                  repos = repos,
-                  gameId = gameId,
-                  matchId = matchId,
-                  statusUrl = statusUrl,
-                  engineTimeout = Some(ResultsRecoveryTimeout)
-                ) *> repos.results.existsForMatch(gameId, matchId)
+        askEngines(
+          owed = owed,
+          what = "results",
+          window = MatchRepo.CompletedResultsAskWindow,
+          // A match given its results, recorded in its tournament before the check answers: see `recordedInTournament`.
+          // One the history reported owed them, so without them before the check, unless another call brought them
+          // meanwhile -- and recording an ending twice changes nothing.
+          afterwards = tournamentEnding
+        ) { (repos, gameId, matchId, statusUrl) =>
+            applyEngineStatus(
+              repos = repos,
+              gameId = gameId,
+              matchId = matchId,
+              statusUrl = statusUrl,
+              engineTimeout = Some(ResultsRecoveryTimeout)
+            ) *> repos.results.existsForMatch(gameId, matchId)
         }
 
     /** Asks the engines whether matches the caller's running list still shows have ended: the ones it reported may have

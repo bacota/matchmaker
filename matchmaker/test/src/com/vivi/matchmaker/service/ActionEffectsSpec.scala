@@ -833,12 +833,52 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
             completed = Nil
           )
         )
+        assertEnded(o, changed)
+    }
+
+    /* The competition out of the owner's running ones and in their ended ones, in the answer that `changed` is what
+     * moved in. */
+    private def assertEnded(o: Open, changed: Set[ListKind]): Unit = {
         assert(
           Set(ListKind.MyTournaments, ListKind.MyEndedTournaments).subsetOf(changed),
           s"the competition did not move from running to ended; changed: $changed"
         )
         val mine = run(o.w.services.tournaments.mine(o.owner.externalId, GameScope.All))
         assert(!mine.exists(_.tournament.tournamentId == o.t.tournamentId), "the competition is still running")
+    }
+
+    /* A cup's only match over without its results, as an engine that answered status without them leaves it: its
+     * round is not complete, and the cup goes on, until the results come. The engine has them now. */
+    private def overWithoutResults(): (Open, MatchId) = {
+        val (o, m) = run(begun())
+        o.w.engine.status = run(overStatus(o, m, isWithResults = false))
+        run(o.w.services.engine.refresh(gameId = o.game.gameId, matchId = m, callerExternalId = o.owner.externalId))
+        val mine = run(o.w.services.tournaments.mine(o.owner.externalId, GameScope.All))
+        assert(mine.exists(_.tournament.tournamentId == o.t.tournamentId), "the cup ended with no results")
+        run(waitingOnNobody(m))
+        o.w.engine.status = run(overStatus(o, m, isWithResults = true))
+        (o, m)
+    }
+
+    cases("a match's results recovered by the check: its cup over in the check's answer") {
+        val (o, m) = overWithoutResults()
+        val changed = check(o.w, ActionKind.CheckOwedMatches, o.owner, o.scope)(
+          o.w.services.matches.checkOwed(
+            callerExternalId = o.owner.externalId,
+            games = GameScope.All,
+            running = Nil,
+            completed = List(OwedMatch(gameId = o.game.gameId, matchId = m))
+          )
+        )
+        assertEnded(o, changed)
+    }
+
+    cases("a match's results recovered by Refresh: its cup over in the answer") {
+        val (o, m) = overWithoutResults()
+        val changed = check(o.w, ActionKind.RefreshMatch, o.owner, o.scope)(
+          o.w.services.engine.refresh(gameId = o.game.gameId, matchId = m, callerExternalId = o.owner.externalId)
+        )
+        assertEnded(o, changed)
     }
 
     cases("a challenge whose clock ran out, found by the check: over in its answer, not once the queue gets to it") {
