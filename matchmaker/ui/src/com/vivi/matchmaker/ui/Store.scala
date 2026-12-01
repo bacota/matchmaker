@@ -1286,14 +1286,32 @@ object Store {
             tournamentModelsByGame.update(_.updated(gameId, found))
         )
 
-    /** A game's offered formats as an offer's or a withdrawal's own answer gives them: the newest answer for that list,
-      * so a reload of it still out is dropped when it lands.
+    /** An offer or a withdrawal of one of a game's formats, `change` -- answered with the formats the game then offers
+      * -- and its answer committed as that list's. Stamped as it is asked, not as it answers, so that of two changes
+      * out at once (two boxes ticked in turn) the later one's answer is the one that stands, whichever lands last; a
+      * reload of the list asked before either is dropped. A change that fails gives the list back the stamp it had, as
+      * `act`'s withdrawn ask does. Committed only in the session that asked.
       */
-    def formatsOffered(gameId: GameId, offered: Seq[TournamentModel]): Unit = {
+    def changingFormats(gameId: GameId, change: Future[Seq[TournamentModel]]): Future[Seq[TournamentModel]] = {
         val fetch = Fetch.TournamentModels(gameId)
-        ask(Seq(fetch))
-        tournamentModelsByGame.update(_.updated(gameId, offered))
-        outcomes.update(_.updated(fetch, true))
+        val signIn = currentSignIn
+        val previous = Map(fetch -> latestAsk.get(fetch))
+        val stamp = ask(Seq(fetch))
+        change.transform { outcome =>
+            if (isStillSignedInAs(signIn)) outcome match {
+                case Success(offered) =>
+                    if (Stamps.stillNewest(stamp = stamp, fetches = Seq(fetch), latest = latestAsk.get).nonEmpty) {
+                        tournamentModelsByGame.update(_.updated(gameId, offered))
+                        outcomes.update(_.updated(fetch, true))
+                    }
+                case Failure(_) =>
+                    Stamps.withdrawn(stamp = stamp, previous = previous, latest = latestAsk.get).foreach {
+                        case (what, Some(earlier)) => latestAsk.update(what, earlier)
+                        case (what, None)          => latestAsk.remove(what)
+                    }
+            }
+            outcome
+        }
     }
 
     def reloadAllTournamentModels(): Future[Unit] =

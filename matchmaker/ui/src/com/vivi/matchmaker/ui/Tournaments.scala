@@ -2824,10 +2824,10 @@ object Tournaments {
                         val call =
                             if (on) ApiClient.offerTournamentModel(game.gameId, m.tournamentModelId)
                             else ApiClient.withdrawTournamentModel(game.gameId, m.tournamentModelId)
-                        // Answered with the formats the game now offers, which is the list it changed.
-                        Store.runSignedIn(call, busy) { offered =>
+                        // Answered with the formats the game now offers, which is the list it changed: committed by
+                        // the store, the newest change's answer standing.
+                        Store.runSignedIn(Store.changingFormats(game.gameId, call), busy) { _ =>
                             said.set(if (on) s"${m.name} is offered." else s"${m.name} is no longer offered.")
-                            Store.formatsOffered(game.gameId, offered)
                         }
                     }
                     li(
