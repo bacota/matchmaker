@@ -1630,7 +1630,8 @@ object Store {
         )
     }
 
-    /* An action and the lists named for it, as `act` and `reloadListed` send them: each once, as the API requires. */
+    /* An action and the lists named for it, as `act` and `reloadListed` send them: each once. The API takes one of
+     * each kind of list, whatever its parameters; nothing here names two of a kind, so a copy is all there is to drop. */
     private def actOn[A](
         action: Seq[Listed] => Future[Acted[A]],
         named: Seq[Listed],

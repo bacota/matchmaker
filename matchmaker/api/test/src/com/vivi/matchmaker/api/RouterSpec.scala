@@ -978,15 +978,18 @@ class RouterSpec extends FunSuite {
         assertEquals(acting.listsRead, None)
     }
 
-    test("an include that names a list twice is a 400, and the action does not run") {
+    test("an include that names a kind of list twice, with the same parameters or not, is a 400, and nothing runs") {
         val acting = Acting()
-        val response = acting.answer(
-          "POST",
-          """/games/1/tournaments/2/invitations?include=[{"list":"barredGames"},{"list":"barredGames"}]""",
-          """{"playerId":3}"""
+        Seq(
+          """include=[{"list":"barredGames"},{"list":"barredGames"}]""",
+          """include=[{"list":"myEndedTournaments","frame":"day"},{"list":"myEndedTournaments","frame":"week"}]"""
         )
-        assertEquals(response.statusCode, 400)
-        assertEquals(response.body, Errors.badRequest(ErrorText.request.repeatedInclude).body)
+            .foreach { include =>
+                val response =
+                    acting.answer("POST", s"/games/1/tournaments/2/invitations?$include", """{"playerId":3}""")
+                assertEquals(response.statusCode, 400, include)
+                assertEquals(response.body, Errors.badRequest(ErrorText.request.repeatedInclude).body, include)
+            }
         assertEquals(acting.ran, Nil)
         assertEquals(acting.listsRead, None)
     }
