@@ -1589,8 +1589,8 @@ object Tournaments {
                     _.flatMap(roleName.get).fold(Labels.competition.unchosenBid + " ")(name => s"$name: ")
                   )
                 ),
-                // The game's own caption for a bid: data, so it stays here.
-                bids.displayName,
+                // The game's own name for a bid is data, put into the caption.
+                Labels.competition.bidIn(unit = bids.displayName),
                 input(
                   tpe := "number",
                   inputMode := "numeric",
