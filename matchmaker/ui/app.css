@@ -1536,11 +1536,11 @@ h3[tabindex="-1"]:focus-visible {
 }
 
 /* The game form's fields, two to a line where there is room. `.field-pairs` fills its grid a line at a time: a
-   parameter's name beside its display, moves beside maximum turns. `.field-columns` fills it a column at a time, two
+   parameter's name beside its display. `.field-columns` fills it a column at a time, two
    fields to a column: a role's name over its display and its type over its preference, which bid wins over its caption
    and the lowest bid over the highest. In `.field-pairs`, whatever is not a field (a parameter's values, its buttons)
    goes across the whole row. The caption column is narrower than the form's own 11rem, which would leave each half's
-   box little room; it is wide enough for the longest caption here, "Maximum turns". */
+   box little room; it is wide enough for the longest caption here, "Preference". */
 @media (min-width: 48rem) {
   .field-pairs,
   .field-columns {

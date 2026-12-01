@@ -834,9 +834,9 @@ object GameForm {
                 )
               )
           else emptyNode,
-          // Moves beside the maximum turns where there is room.
+          // Moves, then the maximum turns, each on a line of its own.
           div(
-            cls := "field-pairs", {
+            {
                 val tipId = s"$formKey-move-type-tip"
                 withTip(
                   id = tipId,
