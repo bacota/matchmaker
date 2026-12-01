@@ -834,6 +834,50 @@ object GameForm {
                 )
               )
           else emptyNode,
+          // Moves beside the maximum turns where there is room.
+          div(
+            cls := "field-pairs", {
+                val tipId = s"$formKey-move-type-tip"
+                withTip(
+                  id = tipId,
+                  subject = Labels.game.moveType,
+                  text = Tips.game.moveType
+                )(
+                  label(
+                    cls := "field",
+                    Labels.game.moveType,
+                    select(
+                      aria.describedBy := tipId,
+                      // A game without roles is always simultaneous.
+                      // Qualified: `disabled` here is the Var that disables the game.
+                      com.raquo.laminar.api.L.disabled <-- roleless.signal,
+                      onChange.mapToValue --> (code => moveType.set(MoveType.fromCode(code))),
+                      value <-- moveType.signal.map(_.code),
+                      MoveType.values.toSeq.map(mt => option(value := mt.code, mt.label))
+                    )
+                  )
+                )
+            }, {
+                val tipId = s"$formKey-max-turns-tip"
+                withTip(
+                  id = tipId,
+                  subject = Labels.game.maxTurns,
+                  text = Tips.game.maxTurns
+                )(
+                  label(
+                    cls := "field",
+                    Labels.game.maxTurns,
+                    input(
+                      tpe := "number",
+                      inputMode := "numeric",
+                      minAttr := "1",
+                      aria.describedBy := tipId,
+                      controlled(value <-- maxTurns.signal, onInput.mapToValue --> maxTurns)
+                    )
+                  )
+                )
+            }
+          ),
           // Before the roles, because it decides whether there are any.
           {
               val tipId = s"$formKey-seats-tip"
@@ -890,50 +934,6 @@ object GameForm {
                     )
                   )
           },
-          // Moves beside the maximum turns where there is room.
-          div(
-            cls := "field-pairs", {
-                val tipId = s"$formKey-move-type-tip"
-                withTip(
-                  id = tipId,
-                  subject = Labels.game.moveType,
-                  text = Tips.game.moveType
-                )(
-                  label(
-                    cls := "field",
-                    Labels.game.moveType,
-                    select(
-                      aria.describedBy := tipId,
-                      // A game without roles is always simultaneous.
-                      // Qualified: `disabled` here is the Var that disables the game.
-                      com.raquo.laminar.api.L.disabled <-- roleless.signal,
-                      onChange.mapToValue --> (code => moveType.set(MoveType.fromCode(code))),
-                      value <-- moveType.signal.map(_.code),
-                      MoveType.values.toSeq.map(mt => option(value := mt.code, mt.label))
-                    )
-                  )
-                )
-            }, {
-                val tipId = s"$formKey-max-turns-tip"
-                withTip(
-                  id = tipId,
-                  subject = Labels.game.maxTurns,
-                  text = Tips.game.maxTurns
-                )(
-                  label(
-                    cls := "field",
-                    Labels.game.maxTurns,
-                    input(
-                      tpe := "number",
-                      inputMode := "numeric",
-                      minAttr := "1",
-                      aria.describedBy := tipId,
-                      controlled(value <-- maxTurns.signal, onInput.mapToValue --> maxTurns)
-                    )
-                  )
-                )
-            }
-          ),
           // Only for a game whose players take roles: kept in their Vars while hidden.
           child <-- roleless.signal.map(open =>
               if (open) emptyNode else roleBidsEditor(formKey, bidWins, bidCaption, minBid, maxBid)
