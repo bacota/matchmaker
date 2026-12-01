@@ -1075,8 +1075,9 @@ object Store {
             bannerOwner = owner
     }
 
-    /** Loads everything the signed-in user's home screen needs, in three requests: `/me`, and once it has answered,
-      * `/me/home` and `/me/matches` together (`refreshMatches`).
+    /** Loads everything the signed-in user's home screen needs, in two requests: `/me`, and once it has answered,
+      * `/me/home` (`loadHome`), which carries the running matches too. A third, the follow-up that asks the engines
+      * (`checkOwed`), only when a list it brought reports a match one should be asked about.
       *
       * A 403 from `/me` is not an error: it is how the API says this Cognito identity has no player yet, which is the
       * case self-registration exists for.
@@ -1094,7 +1095,7 @@ object Store {
                 error.set(None)
                 player.set(PlayerState.Registered(p))
                 if (justSignedIn) syncEmail(p)
-                refreshMatches()
+                loadHome(page = 0, asOf = None)
 
             // The one failure that is not a failure: 403 is how the API says this Cognito identity has
             // no player yet, which is what self-registration exists for.
@@ -1177,34 +1178,10 @@ object Store {
             }
     }
 
-    /** Reads the running matches again after a match has ended by the caller's own hand, whose action's answer has
-      * already brought the main page's lists (`act`): the match is taken off the running lists first, so that its
-      * absence from the fresh active list is not mistaken for an ending the server has just found, which would ask for
-      * the main page a second time. See `setActive`.
-      */
-    def refreshMatchesAfterEnding(gameId: GameId, matchId: MatchId): Unit = {
-        val isEnded = (m: MatchSummary) => m.gameId == gameId && m.matchId == matchId
-        active.update(_.filterNot(isEnded))
-        due.update(_.filterNot(isEnded))
-        reloadActive()
-        ()
-    }
-
-    /** Reloads every list of the caller's own: the main page's in one request (`loadHome`), with the completed window
-      * the screen shows from its most recent, and the running matches in another.
-      *
-      * Two because `/me/matches` asks the engines about matches that may have ended (`MatchService.active`), which can
-      * take seconds every other list would wait on; and when it finds one, `setActive` reads the main page again.
-      */
-    def refreshMatches(): Unit = {
-        loadHome(page = 0, asOf = None)
-        load(ApiClient.activeMatches(), Fetch.Active)(setActive)
-    }
-
-    /** The main page's lists in one request, through `loadScreen`: the due matches, the caller's competitions open and
-      * ended, their role choices and standings, the active games, and the completed window `page` back from `asOf` of
-      * the list the screen shows, if it shows one of the caller's (`completedFor`): every game's on the main page, a
-      * game's on its screen.
+    /** The main page's lists in one request, through `loadScreen`: the due and running matches, the caller's
+      * competitions open and ended, their role choices and standings, the active games, and the completed window `page`
+      * back from `asOf` of the list the screen shows, if it shows one of the caller's (`completedFor`): every game's on
+      * the main page, a game's on its screen.
       *
       * On a screen that shows none of those, the window is left out of the request, and without `withGames` the games
       * are, for a reload because a match has ended, which cannot change them. The ended competitions are asked for the
@@ -1231,11 +1208,17 @@ object Store {
         withGames: Boolean
     ): Seq[Section[TournamentJson.HomeScreen]] =
         Seq[Section[TournamentJson.HomeScreen]](
-          Section(fetch = Fetch.Due, commit = home => due.set(home.due))
+          Section(fetch = Fetch.Due, commit = home => due.set(home.due)),
+          Section(
+            fetch = Fetch.Active,
+            commit = home => active.set(home.running.matches),
+            owed = home => Owed(running = home.running.mayHaveEnded)
+          )
         ) ++ list.map(shown =>
             Section[TournamentJson.HomeScreen](
               fetch = Fetch.Completed(shown),
-              commit = home => home.completed.foreach(answer => showWindow(list = shown, answer = answer))
+              commit = home => home.completed.foreach(answer => showWindow(list = shown, answer = answer)),
+              owed = home => Owed(completed = home.completed.toSeq.flatMap(_.owedResults))
             )
         ) ++ Seq[Section[TournamentJson.HomeScreen]](
           Section(fetch = Fetch.MyTournaments, commit = home => myTournaments.set(home.myTournaments)),
@@ -1421,11 +1404,17 @@ object Store {
       * Settled once the list holds an answer asked for no earlier than this, which a section's refresh dims through. An
       * answer dropped as superseded is not that: the list still shows what it did before, until the newer answer lands.
       */
-    private def reload[A](action: => Future[A], fetch: Fetch)(onSuccess: A => Unit): Future[Unit] = {
+    private def reload[A](action: => Future[A], fetch: Fetch, owed: A => Owed = (_: A) => Owed.none)(
+        onSuccess: A => Unit
+    ): Future[Unit] = {
         val fetches = Seq(fetch)
         val stamp = ask(fetches)
         val settled = gated(fetches)(() =>
-            reloadEachAs(action = action, stamp = stamp, sections = Seq(Section(fetch = fetch, commit = onSuccess)))
+            reloadEachAs(
+              action = action,
+              stamp = stamp,
+              sections = Seq(Section(fetch = fetch, commit = onSuccess, owed = owed))
+            )
         )
         newestReload.update(fetch, settled)
         settled.flatMap(_ => answered(fetches))
@@ -1446,13 +1435,18 @@ object Store {
       * it, and what is known about it, as it was. `failedIn` says the answer reports this list could not be read -- an
       * action's answer, whose lists fail one by one (`act`) -- which marks it failed as a failed request would.
       *
+      * `owed` is what the answer reports about this list's matches that an engine should be asked about: the running
+      * matches' `mayHaveEnded`, the caller's history's `owedResults`. Gathered from the sections committed, it is what
+      * `reloadEachAs` follows up on (`checkOwed`).
+      *
       * Every screen that opens in one request goes through `loadScreen` with a section per list it carries.
       */
     private case class Section[A](
         fetch: Fetch,
         commit: A => Unit,
         hasAnswer: A => Boolean = (_: A) => true,
-        failedIn: A => Option[ApiError] = (_: A) => None
+        failedIn: A => Option[ApiError] = (_: A) => None,
+        owed: A => Owed = (_: A) => Owed.none
     )
 
     /* A section of one list, moved into an answer that carries it as a part that may have failed: committed from the
@@ -1471,7 +1465,13 @@ object Store {
                   case Some(_: Read.Failed)  => true
                   case None                  => false
               },
-          failedIn = answer => part(answer).collect { case Read.Failed(status, message) => ApiError(status, message)() }
+          failedIn =
+              answer => part(answer).collect { case Read.Failed(status, message) => ApiError(status, message)() },
+          owed = answer =>
+              part(answer) match {
+                  case Some(Read.Got(value)) => section.owed(value)
+                  case _                     => Owed.none
+              }
         )
 
     /** The commit of one request's answer, which may speak for several lists, committed a part at a time rather than
@@ -1482,9 +1482,18 @@ object Store {
       * written. A failure marks failed only the lists still waiting on this answer, and raises the banner once, for
       * them. Nothing is touched after the session that asked has ended.
       *
+      * Once committed, what the committed sections report as owed (`Section.owed`) is followed up once, through
+      * `checkOwed`: only those, since a superseded answer's matches are not this screen's. Not when this is itself the
+      * answer to a follow-up (`isFollowingUp`), so a failed engine call cannot become a loop.
+      *
       * Every screen that opens in one request reaches this through `loadScreen`.
       */
-    private def reloadEachAs[A](action: Future[A], stamp: Int, sections: Seq[Section[A]]): Future[Unit] = {
+    private def reloadEachAs[A](
+        action: Future[A],
+        stamp: Int,
+        sections: Seq[Section[A]],
+        isFollowingUp: Boolean = false
+    ): Future[Unit] = {
         val signIn = currentSignIn
         def latest(what: Fetch) = latestAsk.get(what)
         action.transform { outcome =>
@@ -1512,6 +1521,8 @@ object Store {
                             if (shown.nonEmpty) settle(Failure(problem), Banner.Answered(shown.toSet))(_ => ())
                             outcomes.update(_ ++ unread.map(_.fetch -> false))
                         }
+                        val owed = read.map(_.owed(answer)).foldLeft(Owed.none)(_ ++ _)
+                        if (!isFollowingUp && !owed.isEmpty) checkOwed(owed)
                     case Failure(_) =>
                         val live =
                             Stamps.stillNewest(stamp = stamp, fetches = sections.map(_.fetch), latest = latest)
@@ -1612,6 +1623,7 @@ object Store {
         case Listed.TournamentScreen(gameId, Some(id)) => loadTournamentScreen(gameId, id)
         case Listed.TournamentScreen(_, None)          => ()
         case Listed.Due                                => reloadDue()
+        case Listed.Running                            => reloadActive()
         case Listed.MyTournaments         => reload(ApiClient.myTournaments(), Fetch.MyTournaments)(myTournaments.set)
         case Listed.MyEndedTournaments(_) => reloadMyEndedTournaments()
         case Listed.TournamentChoices     => reloadTournamentChoices()
@@ -1657,6 +1669,16 @@ object Store {
             case Listed.TournamentScreen(gameId, _) =>
                 tournamentScreenSections(gameId).map(within(part { case ListedAnswer.TournamentScreen(_, r) => r }))
             case Listed.Due => one(Fetch.Due) { case ListedAnswer.Due(r) => r }(due.set)
+            case Listed.Running =>
+                Seq(
+                  within(part { case ListedAnswer.Running(r) => r })(
+                    Section[RunningMatches](
+                      fetch = Fetch.Active,
+                      commit = running => active.set(running.matches),
+                      owed = running => Owed(running = running.mayHaveEnded)
+                    )
+                  )
+                )
             case Listed.MyTournaments =>
                 one(Fetch.MyTournaments) { case ListedAnswer.MyTournaments(r) => r }(myTournaments.set)
             case Listed.MyEndedTournaments(frame) =>
@@ -1723,7 +1745,8 @@ object Store {
         Seq[Section[TournamentJson.GameScreen]](
           Section(
             fetch = Fetch.Completed(list),
-            commit = screen => showWindow(list = list, answer = screen.completed)
+            commit = screen => showWindow(list = list, answer = screen.completed),
+            owed = screen => Owed(completed = screen.completed.owedResults)
           ),
           Section(
             fetch = Fetch.Tournaments(gameId),
@@ -1769,14 +1792,17 @@ object Store {
     private def loadScreen[A](
         action: => Future[A],
         sections: Seq[Section[A]],
-        completed: Option[CompletedList]
+        completed: Option[CompletedList],
+        isFollowingUp: Boolean = false
     ): Future[Unit] = {
         val signIn = currentSignIn
         // Asked for now, as `showCompleted` asks: the history section shows this list as loading from here.
         completed.foreach(beginCompleted)
         val fetches = sections.map(_.fetch)
         val stamp = ask(fetches)
-        val settled = gated(fetches)(() => reloadEachAs(action = action, stamp = stamp, sections = sections))
+        val settled = gated(fetches)(() =>
+            reloadEachAs(action = action, stamp = stamp, sections = sections, isFollowingUp = isFollowingUp)
+        )
         // So that a section's refresh asked before this waits for it, as it would for another `reload` of its list.
         fetches.foreach(newestReload.update(_, settled))
         completed match {
@@ -1791,28 +1817,39 @@ object Store {
 
     /** One list at a time, for the refresh button each section carries.
       *
-      * `refreshMatches` reloads all of them because an action in one list usually changes another. These exist for the
-      * other case: the user asking a single section whether it is still true, which should not cost four requests or
-      * blank out the rest of the page.
+      * The main page's request (`loadHome`) reads all of them, and an action reads back those it changes. These exist
+      * for the other case: the user asking a single section whether it is still true, which should not cost four
+      * requests or blank out the rest of the page.
       */
     def reloadDue(): Future[Unit] = reload(ApiClient.dueMatches(), Fetch.Due)(due.set)
 
-    def reloadActive(): Future[Unit] = reload(ApiClient.activeMatches(), Fetch.Active)(setActive)
+    /** The running matches alone, for Current Matches' ↻: `/me/matches`, followed up (`checkOwed`) when it reports a
+      * match that may have ended.
+      */
+    def reloadActive(): Future[Unit] =
+        reload(ApiClient.activeMatches(), Fetch.Active, owed = running => Owed(running = running.mayHaveEnded))(
+          running => active.set(running.matches)
+        )
 
-    /* The running matches, as the server answered. Asking for them is also how a match that ended without matchmaker
-     * hearing is found and completed (`MatchService.active`), so one that has left the list since it was last read --
-     * or is still on the "Your Turn" list -- may be over, and the lists and tournaments it would now be in are read
-     * again. Nothing reloads this list in turn, so it cannot go round. A match the caller has just ended is taken off
-     * these lists before they are asked for (`refreshMatchesAfterEnding`), since the round that follows reads the
-     * others already. */
-    private def setActive(found: Seq[MatchSummary]): Unit = {
-        val running = found.map(m => (m.gameId, m.matchId)).toSet
-        val shown = (active.now() ++ due.now()).map(m => (m.gameId, m.matchId)).toSet
-        active.set(found)
-        if (!shown.subsetOf(running)) {
-            val (page, asOf) = shownWindow()
-            loadHome(page = page, asOf = asOf, withGames = false)
-        }
+    /** The follow-up that asks the engines about the matches the lists just committed reported (`Owed`): `POST
+      * /me/matches/check`, with the main page's lists as `include` (`homeListed`), since an ending changes those.
+      *
+      * The one request a list's answer may set off, made by `reloadEachAs` at most once per answer. Through
+      * `loadScreen`: stamped at the ask, so a section's refresh asked meanwhile wins, and let go through `gated`, keyed
+      * on the main page's lists, so follow-ups asked close together are merged. Its answer is committed with
+      * `isFollowingUp`, so it never follows up on itself. A failure raises the banner for the lists it was to reload,
+      * as a failed reload does. Only in the session that asked, as every commit is.
+      */
+    private def checkOwed(owed: Owed): Future[Unit] = {
+        val home = homeListed(isWithGames = false)
+        loadScreen(
+          action = ApiClient
+              .checkMatches(running = owed.running, completed = owed.completed, include = Seq(home))
+              .map(_.lists),
+          sections = listedSections(home),
+          completed = completedOf(home),
+          isFollowingUp = true
+        )
     }
 
     /** The finished matches and their results together: `showCompleted` brings a window's result tables with it. */
@@ -1868,7 +1905,9 @@ object Store {
                     .map(page => Json.MyCompletedPage(page = page, results = Seq.empty))
         }
         // `reload` settles once no newer ask of this list is out, so an older ask cannot end a newer one's busy.
-        reload(fetch, Fetch.Completed(list))(answer => showWindow(list = list, answer = answer))
+        reload(fetch, Fetch.Completed(list), owed = answer => Owed(completed = answer.owedResults))(answer =>
+            showWindow(list = list, answer = answer)
+        )
             .map(_ => endCompleted(list = list, signIn = signIn))
     }
 
@@ -2051,4 +2090,30 @@ private[ui] object Stamps {
       */
     def withdrawn[K](stamp: Int, previous: Map[K, Option[Int]], latest: K => Option[Int]): Map[K, Option[Int]] =
         previous.filter((what, _) => latest(what).contains(stamp))
+}
+
+/** What the lists in one answer report as owed a word with an engine (design/engine-checks-follow-up-plan.md): the
+  * running matches that may have ended, and the finished ones owed their results. `Store.checkOwed` asks about them in
+  * one follow-up.
+  *
+  * Combined without repeats, and each kept to the most the server asks about at once, so that two lists reporting the
+  * same match ask about it once and a follow-up is never refused for its size.
+  *
+  * Apart from `Store` so that it can be tested without one.
+  */
+private[ui] case class Owed(running: Seq[OwedMatch] = Seq.empty, completed: Seq[OwedMatch] = Seq.empty) {
+    def isEmpty: Boolean = running.isEmpty && completed.isEmpty
+
+    def ++(other: Owed): Owed =
+        Owed(
+          running = (running ++ other.running).distinct.take(Owed.Limit),
+          completed = (completed ++ other.completed).distinct.take(Owed.Limit)
+        )
+}
+
+private[ui] object Owed {
+    val none: Owed = Owed()
+
+    /** The most of either kind `POST /me/matches/check` takes, as `MatchService.OwedResultsLimit` says. */
+    val Limit = 4
 }

@@ -71,7 +71,7 @@ object ApiClient {
 
     def dueMatches(): Future[Seq[MatchSummary]] = get[Seq[MatchSummary]]("/me/matches/due")
 
-    def activeMatches(): Future[Seq[MatchSummary]] = get[Seq[MatchSummary]]("/me/matches")
+    def activeMatches(): Future[RunningMatches] = get[RunningMatches]("/me/matches")
 
     /** One window of the caller's finished matches — see `CompletedQuery` — with the result rows of its matches,
       * measured from the same `asOf`.
@@ -372,6 +372,22 @@ object ApiClient {
           method = HttpMethod.POST,
           path = s"/games/${gameId.value}/matches/${matchId.value}/refresh",
           body = None,
+          include = include
+        )
+
+    /** Asks the engines about the matches the caller's lists reported: running ones that may have ended, and finished
+      * ones owed their results. The answer carries the lists `include` names, read after the engines have answered
+      * (`Store.checkOwed`).
+      */
+    def checkMatches(
+        running: Seq[OwedMatch],
+        completed: Seq[OwedMatch],
+        include: Seq[Listed]
+    ): Future[Acted[OwedChecked]] =
+        acting[OwedChecked](
+          method = HttpMethod.POST,
+          path = "/me/matches/check",
+          body = Some(write(Json.OwedRequest(running = running, completed = completed))),
           include = include
         )
 
