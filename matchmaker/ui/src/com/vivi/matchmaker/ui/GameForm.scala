@@ -122,69 +122,72 @@ object GameForm {
               val typeTip = s"$formKey-role-$i-type-tip"
               val preferenceTip = s"$formKey-role-$i-preference-tip"
               div(
-                // Two fields to a line where there is room: the name beside its display, the type beside its preference.
-                cls := "row field-pairs",
+                cls := "row",
                 // A caption on each field, with what it means in a tip beside it rather than under it:
                 // the explanation is the same on every row, and repeated in full it would bury the rows.
-                withTip(
-                  id = nameTip,
-                  subject = "Role name",
-                  text = Tips.game.roleName
-                )(
-                  label(
-                    cls := "field",
-                    Labels.game.roleName,
-                    input(
-                      aria.describedBy := nameTip,
-                      controlled(value <-- draft.name.signal, onInput.mapToValue --> draft.name)
+                // Two columns where there is room: the name over its display, the type over its preference.
+                div(
+                  cls := "field-columns",
+                  withTip(
+                    id = nameTip,
+                    subject = "Role name",
+                    text = Tips.game.roleName
+                  )(
+                    label(
+                      cls := "field",
+                      Labels.game.roleName,
+                      input(
+                        aria.describedBy := nameTip,
+                        controlled(value <-- draft.name.signal, onInput.mapToValue --> draft.name)
+                      )
                     )
-                  )
-                ),
-                withTip(
-                  id = displayTip,
-                  subject = "Role display name",
-                  text = Tips.game.roleDisplayName
-                )(
-                  label(
-                    cls := "field",
-                    Labels.game.roleDisplayName,
-                    input(
-                      aria.describedBy := displayTip,
-                      controlled(value <-- draft.displayName.signal, onInput.mapToValue --> draft.displayName)
+                  ),
+                  withTip(
+                    id = displayTip,
+                    subject = "Role display name",
+                    text = Tips.game.roleDisplayName
+                  )(
+                    label(
+                      cls := "field",
+                      Labels.game.roleDisplayName,
+                      input(
+                        aria.describedBy := displayTip,
+                        controlled(value <-- draft.displayName.signal, onInput.mapToValue --> draft.displayName)
+                      )
                     )
-                  )
-                ),
-                withTip(
-                  id = typeTip,
-                  subject = "Role type",
-                  text = Tips.game.roleType
-                )(
-                  label(
-                    cls := "field",
-                    Labels.game.roleType,
-                    select(
-                      aria.describedBy := typeTip,
-                      onChange.mapToValue --> (code => draft.roleType.set(RoleType.fromCode(code))),
-                      value <-- draft.roleType.signal.map(_.code),
-                      RoleType.values.toSeq.map(rt => option(value := rt.code, rt.label))
+                  ),
+                  withTip(
+                    id = typeTip,
+                    subject = "Role type",
+                    text = Tips.game.roleType
+                  )(
+                    label(
+                      cls := "field",
+                      Labels.game.roleType,
+                      select(
+                        aria.describedBy := typeTip,
+                        onChange.mapToValue --> (code => draft.roleType.set(RoleType.fromCode(code))),
+                        value <-- draft.roleType.signal.map(_.code),
+                        RoleType.values.toSeq.map(rt => option(value := rt.code, rt.label))
+                      )
                     )
-                  )
-                ),
-                withTip(
-                  id = preferenceTip,
-                  subject = "Role preference level",
-                  text = Tips.game.rolePreference
-                )(
-                  label(
-                    cls := "field",
-                    Labels.game.rolePreference,
-                    input(
-                      tpe := "number",
-                      inputMode := "numeric",
-                      aria.describedBy := preferenceTip,
-                      controlled(
-                        value <-- draft.preferenceLevel.signal,
-                        onInput.mapToValue --> draft.preferenceLevel
+                  ),
+                  withTip(
+                    id = preferenceTip,
+                    subject = "Role preference level",
+                    text = Tips.game.rolePreference
+                  )(
+                    label(
+                      cls := "field",
+                      Labels.game.rolePreference,
+                      input(
+                        tpe := "number",
+                        inputMode := "numeric",
+                        aria.describedBy := preferenceTip,
+                        controlled(
+                          value <-- draft.preferenceLevel.signal,
+                          onInput.mapToValue --> draft.preferenceLevel
+                        )
                       )
                     )
                   )
@@ -285,7 +288,8 @@ object GameForm {
         def part(row: ValueDraft, caption: String, typed: Var[String], isFirst: Boolean): HtmlElement =
             label(
               cls := "value-part",
-              caption,
+              // Hidden where the rows line up under the header, which shows the same words once for every row.
+              span(cls := "value-caption", caption),
               input(
                 controlled(value <-- typed.signal, onInput.mapToValue --> typed),
                 onMountCallback { ctx =>
@@ -301,6 +305,15 @@ object GameForm {
           role := "group",
           // No caption on the screen: the rows' own captions say what they hold.
           aria.label := Labels.game.parameterValues,
+          // A header over the boxes, where there is room for them to line up as a table. Hidden from a screen reader,
+          // which hears each box's own caption.
+          div(
+            cls := "value-header",
+            aria.hidden := true,
+            span(Labels.game.value),
+            span(Labels.game.valueDisplayName),
+            span(Labels.game.valueNote)
+          ),
           children <-- parameter.values.signal.map(_.zipWithIndex.map { (row, position) =>
               div(
                 cls := "value-row",
@@ -430,10 +443,10 @@ object GameForm {
     ): HtmlElement =
         div(
           h4(Headings.gameForm.roleBids),
-          // Which bid wins beside the caption, and the lowest beside the highest, where there is room. The caption and
-          // the range are asked only once bids are on.
+          // Two columns where there is room: which bid wins over the caption, the lowest bid over the highest. The
+          // caption and the range are asked only once bids are on.
           div(
-            cls := "field-pairs",
+            cls := "field-columns",
             tipField(id = s"$formKey-bid-wins-tip", caption = Labels.game.bidWins, text = Tips.game.bidWins)(
               select(
                 onChange.mapToValue --> { code =>
@@ -467,15 +480,12 @@ object GameForm {
                         input(tpe := "text", controlled(value <-- bidCaption.signal, onInput.mapToValue --> bidCaption))
                       )
                     )
-                )
-          ),
-          child.maybe <-- bidWins.signal
-              .map(_.isDefined)
-              .distinct
-              .map(isOn =>
-                  Option.when(isOn)(
-                    div(
-                      cls := "field-pairs",
+                ),
+            child.maybe <-- bidWins.signal
+                .map(_.isDefined)
+                .distinct
+                .map(isOn =>
+                    Option.when(isOn)(
                       tipField(id = s"$formKey-min-bid-tip", caption = Labels.game.minBid, text = Tips.game.minBid)(
                         input(
                           tpe := "number",
@@ -483,7 +493,14 @@ object GameForm {
                           minAttr <-- bidWins.signal.map(w => leastBidFor(w.getOrElse(BidWins.High))),
                           controlled(value <-- minBid.signal, onInput.mapToValue --> minBid)
                         )
-                      ),
+                      )
+                    )
+                ),
+            child.maybe <-- bidWins.signal
+                .map(_.isDefined)
+                .distinct
+                .map(isOn =>
+                    Option.when(isOn)(
                       tipField(id = s"$formKey-max-bid-tip", caption = Labels.game.maxBid, text = Tips.game.maxBid)(
                         input(
                           tpe := "number",
@@ -493,8 +510,8 @@ object GameForm {
                         )
                       )
                     )
-                  )
-              )
+                )
+          )
         )
 
     /** The role bids as typed: none unless a winning bid is chosen, and then a caption, a lowest bid of 1 or more when
