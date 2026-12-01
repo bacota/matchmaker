@@ -597,6 +597,79 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assertEquals(afterDecline.size, 1)
     }
 
+    test("declining takes back every invitation that is the caller's to answer, and only those") {
+        val (invitedAfter, stillInvited, again, uninvited) = run(for {
+            f <- fixture(3)
+            t <- invitational(f)
+            _ <- f.players
+                .take(2)
+                .traverse_(p =>
+                    tournaments.invite(
+                      gameId = f.game.gameId,
+                      tournamentId = t.tournamentId,
+                      playerId = p.playerId,
+                      callerExternalId = f.owner.externalId
+                    )
+                )
+            _ <- tournaments.decline(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.players.head.externalId
+            )
+            d <- tournaments.detail(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+            again <- tournaments
+                .decline(
+                  gameId = f.game.gameId,
+                  tournamentId = t.tournamentId,
+                  callerExternalId = f.players.head.externalId
+                )
+                .attempt
+            uninvited <- tournaments
+                .decline(
+                  gameId = f.game.gameId,
+                  tournamentId = t.tournamentId,
+                  callerExternalId = f.players(2).externalId
+                )
+                .attempt
+        } yield (d.invited.map(_.playerId), f.players(1).playerId, again, uninvited))
+        assertEquals(invitedAfter, List(stillInvited))
+        assert(again.left.exists(_.isInstanceOf[NotFoundError]), again)
+        assert(uninvited.left.exists(_.isInstanceOf[NotFoundError]), uninvited)
+    }
+
+    test("in a character game, declining takes back every invitation of the caller's characters, and nobody else's") {
+        val (left, declinedBy) = run(for {
+            f <- fixture(2, GameType.Character)
+            t <- invitational(f)
+            first <- characterOf(f, f.players.head)
+            second <- characterOf(f, f.players.head)
+            others <- characterOf(f, f.players(1))
+            _ <- List(first, second, others).traverse_(c =>
+                tournaments.inviteCharacter(
+                  gameId = f.game.gameId,
+                  tournamentId = t.tournamentId,
+                  characterId = c.characterId,
+                  callerExternalId = f.owner.externalId
+                )
+            )
+            _ <- tournaments.decline(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.players.head.externalId
+            )
+            d <- tournaments.detail(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+        } yield (d.invitedCharacters.map(_.character.characterId), others.characterId))
+        assertEquals(left, List(declinedBy))
+    }
+
     test("a rating outside the tournament's limits is refused") {
         val refused = refusal(for {
             f <- fixture(1)

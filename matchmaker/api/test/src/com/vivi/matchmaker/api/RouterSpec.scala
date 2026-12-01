@@ -14,6 +14,7 @@ import com.vivi.matchmaker.service._
 import ApiGateway.Request
 import Json.given
 import TournamentJson.given
+import ListsJson.given
 
 /** Routing, authentication and error mapping, none of which need a database.
   *
@@ -265,6 +266,9 @@ class RouterSpec extends FunSuite {
         part("""{"alg":"none"}""") + "." + part(s"""{"sub":"$sub"}""") + ".sig"
     }
 
+    /** `/me/lists` with one list to read. */
+    private val listsRoute = s"""/me/lists?include=[{"list":"due"}]"""
+
     /** Every route in `Router`. Keep in step with it: a route missing from here is a route no test would notice
       * breaking.
       */
@@ -293,6 +297,8 @@ class RouterSpec extends FunSuite {
       ("GET", "/me/matches/due", "{}"),
       ("GET", "/me/matches/completed", "{}"),
       ("GET", "/me/home", "{}"),
+      // Its lists fail on the unusable pool, but the request does not: see `listsRoute`.
+      ("GET", listsRoute, "{}"),
       // With a prefix, because a blank one is a 400 from the service and these tests are about the
       // route reaching it at all. `request` splits the query string off the path.
       ("GET", "/players?prefix=a", "{}"),
@@ -365,6 +371,7 @@ class RouterSpec extends FunSuite {
       ("POST", "/games/1/tournaments/2/stop", "{}"),
       ("POST", "/games/1/tournaments/2/invitations", """{"playerId":3}"""),
       ("DELETE", "/games/1/tournaments/2/invitations/3", "{}"),
+      ("POST", "/games/1/tournaments/2/invitations/decline", "{}"),
       ("POST", "/games/1/tournaments/2/character-invitations", """{"characterId":4}"""),
       ("DELETE", "/games/1/tournaments/2/character-invitations/4", "{}"),
       // An Option field is the bare value, and absent when there is none.
@@ -408,16 +415,20 @@ class RouterSpec extends FunSuite {
         // header is for `PUT /me/email`, which refuses with 400 a caller with no verified address.
         quietly {
             routed.foreach { case (method, path, body) =>
-                assertEquals(
-                  statusOf(
+                val response = dispatch(
+                  request(
                     method = method,
                     path = path,
                     headers = Map("x-external-id" -> "sub-1", "x-email" -> "player@example.com"),
                     body = body
-                  ),
-                  500,
-                  s"$method $path"
+                  )
                 )
+                // `/me/lists` reaches its service too, but a list that fails fails only its own answer.
+                if (path == listsRoute) {
+                    assertEquals(response.statusCode, 200, s"$method $path")
+                    val failed = upickle.default.read[Acted[Unit]](response.body).lists.flatMap(_.failure)
+                    assertEquals(failed.map(_.status), Seq(500), s"$method $path")
+                } else assertEquals(response.statusCode, 500, s"$method $path")
             }
         }
     }
@@ -425,7 +436,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 86)
+        assertEquals(routed.size, 88)
         assertEquals(routed.distinct.size, routed.size)
     }
 
@@ -770,5 +781,212 @@ class RouterSpec extends FunSuite {
         assertEquals(upickle.default.read[Json.HandedOff](redeemed.body), Json.HandedOff("id-1", Some("r-1")))
         // And the gateway is told so.
         assert(ApiGateway.encodeResponse(redeemed).contains("\"cache-control\":\"no-store\""))
+    }
+
+    // ---- include: an action's answer carrying the lists it changed ----------------------------------------------
+
+    /* Services whose actions answer without a database, and whose lists are read by a stub that records what it was
+     * asked for. `BarredGames` reads, and `Due` fails as an infrastructure failure does. */
+    private class Acting {
+        @volatile var ran: List[String] = Nil
+        @volatile var listsRead: Option[(Seq[Listed], Option[TournamentId])] = None
+
+        val services: Services[String] = RouterSpec.this.services.copy(
+          engineAccess = new EngineAccessService[String](unusablePool) {
+              override def redeem(code: String, callerExternalId: String): IO[RedeemedAccess] =
+                  IO { ran = "redeem" :: ran; RedeemedAccess(List("Chess")) }
+          },
+          registration = new RegistrationService(unusablePool) {
+              override def register(nickname: String, externalId: String, email: Option[String]): IO[Player] =
+                  IO {
+                      ran = "register" :: ran
+                      Player(playerId = PlayerId(9), nickname = nickname, isAdmin = false, externalId = externalId)
+                  }
+          },
+          tournaments = new TournamentService[String](unusablePool) {
+              override def invite(
+                  gameId: GameId,
+                  tournamentId: TournamentId,
+                  playerId: PlayerId,
+                  callerExternalId: String
+              ): IO[Unit] = IO { ran = "invite" :: ran }
+              override def revoke(
+                  gameId: GameId,
+                  tournamentId: TournamentId,
+                  playerId: PlayerId,
+                  callerExternalId: String
+              ): IO[Unit] = IO.raiseError(ConflictError("already settled"))
+              override def withdraw(
+                  gameId: GameId,
+                  tournamentId: TournamentId,
+                  entrantId: EntrantId,
+                  callerExternalId: String
+              ): IO[Unit] = IO.raiseError(ValidationError("not like that"))
+          },
+          listed = new ListedService[String](
+            matches = RouterSpec.this.services.matches,
+            tournaments = RouterSpec.this.services.tournaments,
+            tournamentModels = RouterSpec.this.services.tournamentModels,
+            rounds = RouterSpec.this.services.rounds,
+            engineAccess = RouterSpec.this.services.engineAccess,
+            games = RouterSpec.this.services.games,
+            notifications = RouterSpec.this.services.notifications,
+            homeScreen = RouterSpec.this.services.homeScreen,
+            gameScreen = RouterSpec.this.services.gameScreen,
+            tournamentScreen = RouterSpec.this.services.tournamentScreen
+          ) {
+              override def read(
+                  callerExternalId: String,
+                  scope: GameScope,
+                  wanted: Seq[Listed],
+                  made: Option[TournamentId]
+              ): IO[Seq[ListedRead[String]]] = IO {
+                  listsRead = Some((wanted, made))
+                  wanted.map {
+                      case Listed.BarredGames => ListedRead.BarredGames[String](scala.util.Success(List(GameId(3))))
+                      case Listed.Due => ListedRead.Due[String](scala.util.Failure(new IllegalStateException("down")))
+                      case other      => fail(s"not stubbed: $other")
+                  }
+              }
+          }
+        )
+
+        def answer(method: String, path: String, body: String = "{}"): ApiGateway.Response =
+            Router
+                .dispatch(
+                  services = services,
+                  request = request(method = method, path = path, body = body),
+                  authenticator = Authenticator.TrustedHeader
+                )
+                .unsafeRunSync()
+    }
+
+    private val barred = """include=[{"list":"barredGames"}]"""
+
+    test("without include, an action answers as it always has: 200, 201 and 204") {
+        val acting = Acting()
+        val redeemed = acting.answer("POST", "/access/redeem", """{"code":"ABCDE-FGHIJ"}""")
+        assertEquals(redeemed.statusCode, 200)
+        assertEquals(redeemed.body, write(RedeemedAccess(List("Chess"))))
+
+        val registered = acting.answer("POST", "/register", """{"nickname":"ann"}""")
+        assertEquals(registered.statusCode, 201)
+        assertEquals(
+          registered.body,
+          write(Player(playerId = PlayerId(9), nickname = "ann", isAdmin = false, externalId = "sub-1"))
+        )
+
+        val invited = acting.answer("POST", "/games/1/tournaments/2/invitations", """{"playerId":3}""")
+        assertEquals(invited.statusCode, 204)
+        assertEquals(invited.body, "")
+        assertEquals(acting.listsRead, None)
+    }
+
+    test("with include, an action answers its result and the lists it named, read after it") {
+        val acting = Acting()
+        val redeemed = acting.answer("POST", s"/access/redeem?$barred", """{"code":"ABCDE-FGHIJ"}""")
+        assertEquals(redeemed.statusCode, 200)
+        assertEquals(
+          upickle.default.read[Acted[RedeemedAccess]](redeemed.body),
+          Acted(
+            result = Some(RedeemedAccess(List("Chess"))),
+            lists = Seq(ListedAnswer.BarredGames(Read.Got(Seq(GameId(3)))))
+          )
+        )
+
+        val registered = acting.answer("POST", s"/register?$barred", """{"nickname":"ann"}""")
+        assertEquals(registered.statusCode, 201)
+        assertEquals(upickle.default.read[Acted[Player]](registered.body).result.map(_.nickname), Some("ann"))
+    }
+
+    test("with include, an action that answers 204 without it answers 200 with no result") {
+        val acting = Acting()
+        val invited = acting.answer("POST", s"/games/1/tournaments/2/invitations?$barred", """{"playerId":3}""")
+        assertEquals(invited.statusCode, 200)
+        assertEquals(
+          upickle.default.read[Acted[Unit]](invited.body),
+          Acted[Unit](lists = Seq(ListedAnswer.BarredGames(Read.Got(Seq(GameId(3))))))
+        )
+        assertEquals(acting.ran, List("invite"))
+        assertEquals(acting.listsRead, Some((Seq(Listed.BarredGames), None)))
+    }
+
+    test("a malformed include is a 400, and the action does not run") {
+        val acting = Acting()
+        Seq(
+          "include=not-json",
+          """include=[{"list":"nothing"}]""",
+          """include=[{"list":"myEndedTournaments","frame":"aeon"}]"""
+        )
+            .foreach { include =>
+                val response =
+                    acting.answer("POST", s"/games/1/tournaments/2/invitations?$include", """{"playerId":3}""")
+                assertEquals(response.statusCode, 400, include)
+                assertEquals(response.body, Errors.badRequest(ErrorText.request.badInclude).body, include)
+            }
+        assertEquals(acting.ran, Nil)
+        assertEquals(acting.listsRead, None)
+    }
+
+    test("only the route that makes a competition may include the competition it made") {
+        val acting = Acting()
+        val response = acting.answer(
+          "POST",
+          """/games/1/tournaments/2/invitations?include=[{"list":"tournamentScreen","gameId":1}]""",
+          """{"playerId":3}"""
+        )
+        assertEquals(response.statusCode, 400)
+        assertEquals(response.body, Errors.badRequest(ErrorText.request.includeMadeElsewhere).body)
+        assertEquals(acting.ran, Nil)
+    }
+
+    test("a refused action carries its lists in the error body") {
+        val acting = Acting()
+        val response = acting.answer("DELETE", s"/games/1/tournaments/2/invitations/3?$barred")
+        assertEquals(response.statusCode, 409)
+        val body = ujson.read(response.body)
+        assertEquals(body("error").str, "already settled")
+        assertEquals(
+          upickle.default.read[Seq[ListedAnswer]](body("lists")),
+          Seq(ListedAnswer.BarredGames(Read.Got(Seq(GameId(3)))))
+        )
+    }
+
+    test("a request the caller got wrong carries no lists") {
+        val acting = Acting()
+        val response = acting.answer("DELETE", s"/games/1/tournaments/2/entries/5?$barred")
+        assertEquals(response.statusCode, 400)
+        assertEquals(response.body, Errors.badRequest("not like that").body)
+        assertEquals(acting.listsRead, None)
+    }
+
+    test("a list that fails after the action leaves the action's success standing") {
+        val acting = Acting()
+        val response = quietly(
+          acting.answer(
+            "POST",
+            """/games/1/tournaments/2/invitations?include=[{"list":"due"},{"list":"barredGames"}]""",
+            """{"playerId":3}"""
+          )
+        )
+        assertEquals(response.statusCode, 200)
+        assertEquals(
+          upickle.default.read[Acted[Unit]](response.body).lists,
+          Seq(
+            ListedAnswer.Due(Read.Failed(status = 500, message = ErrorText.request.internal)),
+            ListedAnswer.BarredGames(Read.Got(Seq(GameId(3))))
+          )
+        )
+    }
+
+    test("/me/lists reads the lists named, and needs some named") {
+        val acting = Acting()
+        val response = acting.answer("GET", s"/me/lists?$barred")
+        assertEquals(response.statusCode, 200)
+        assertEquals(
+          upickle.default.read[Acted[Unit]](response.body),
+          Acted[Unit](lists = Seq(ListedAnswer.BarredGames(Read.Got(Seq(GameId(3))))))
+        )
+        assertEquals(acting.answer("GET", "/me/lists").statusCode, 400)
     }
 }

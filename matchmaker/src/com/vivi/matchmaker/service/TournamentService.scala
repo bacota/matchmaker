@@ -562,6 +562,50 @@ class TournamentService[T](
                 )
         }
 
+    /** The caller turning down every invitation to the tournament that is theirs to answer -- their own, and in a
+      * character game each of their characters' -- in one transaction, as [[revoke]] and [[revokeCharacter]] each take
+      * back one. The owner is mailed once, unless the caller is the owner. A caller with none to decline is refused.
+      */
+    def decline(gameId: GameId, tournamentId: TournamentId, callerExternalId: String): IO[Unit] =
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            session.transaction
+                .use { _ =>
+                    for {
+                        caller <- requireCaller(repos, callerExternalId)
+                        t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
+                        isInvited <- repos.invitations.isInvited(
+                          game = gameId,
+                          tournament = tournamentId,
+                          player = caller.playerId
+                        )
+                        invited <- repos.characterInvitations.list(gameId, tournamentId)
+                        // Each held, as `revokeCharacter` holds it, so that its owner -- who may answer for it --
+                        // cannot change before the delete; whose it is is read again under that hold.
+                        held <- invited.traverse(inv => repos.characters[T].readForShare(inv.character.characterId))
+                        mine = held.flatten.filter(c => c.gameId == gameId && c.playerId.contains(caller.playerId))
+                        _ <- IO.raiseWhen(!isInvited && mine.isEmpty)(
+                          NotFoundError(ErrorText.tournament.noInvitationToDecline)
+                        )
+                        _ <- IO.whenA(isInvited)(
+                          repos.invitations.revoke(game = gameId, tournament = tournamentId, player = caller.playerId)
+                        )
+                        _ <- mine.traverse_(c =>
+                            repos.characterInvitations.revoke(
+                              game = gameId,
+                              tournament = tournamentId,
+                              character = c.characterId
+                            )
+                        )
+                    } yield Option.when(t.owner != caller.playerId)((t, caller))
+                }
+                .flatMap(
+                  _.traverse_((t, declined) =>
+                      notifications.invitationRejected(repos = repos, tournament = t, rejector = declined)
+                  )
+                )
+        }
+
     // ---- entries ---------------------------------------------------------------------------
 
     /** The caller entering a tournament — with a character of theirs, in a character game — or coming back to one they

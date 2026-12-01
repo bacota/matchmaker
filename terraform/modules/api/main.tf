@@ -330,6 +330,8 @@ locals {
     # The caller's finished matches, a window at a time, with every seat's result of each one.
     "GET /me/matches/completed",
     "GET /me/home",
+    # Several lists in one request, named in `include`, for a click that reloads them.
+    "GET /me/lists",
 
     # Finding another player by a prefix of their nickname, and their page: the matches they marked
     # public, running and finished, in one request, and the finished ones a window at a time. The
@@ -400,6 +402,8 @@ locals {
     "POST /games/{gameId}/tournaments/{tournamentId}/stop",
     "POST /games/{gameId}/tournaments/{tournamentId}/invitations",
     "DELETE /games/{gameId}/tournaments/{tournamentId}/invitations/{playerId}",
+    # Turning down every invitation of the caller's, and of their characters', at once.
+    "POST /games/{gameId}/tournaments/{tournamentId}/invitations/decline",
     # A character game's invitations name characters.
     "POST /games/{gameId}/tournaments/{tournamentId}/character-invitations",
     "DELETE /games/{gameId}/tournaments/{tournamentId}/character-invitations/{characterId}",

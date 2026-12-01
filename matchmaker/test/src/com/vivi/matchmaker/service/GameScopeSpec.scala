@@ -351,4 +351,55 @@ class GameScopeSpec extends FunSuite {
             services.notifications.mine(fixture.player.externalId, games).map(_.games.map(_.gameId).toList)
         )
     }
+
+    test("ListedService.read") {
+        val f = fixture
+        run(TestSession.resource.use { session =>
+            val repo = new EngineAccessRepo(session)
+            List(f.first, f.second).traverse_(g =>
+                repo.unrestrict(EngineId(g.externalId)) *> repo.restrict(EngineId(g.externalId), f.watcher.playerId)
+            )
+        })
+        def one(listed: Listed)(games: GameScope): IO[ListedRead[String]] =
+            services.listed
+                .read(callerExternalId = f.player.externalId, scope = games, wanted = Seq(listed), made = None)
+                .map(_.head)
+        check("listed due")(one(Listed.Due)(_).map { case ListedRead.Due(r) => r.get.map(_.gameId); case _ => Nil })
+        check("listed myTournaments")(one(Listed.MyTournaments)(_).map {
+            case ListedRead.MyTournaments(r) => r.get.map(_.tournament.gameId); case _ => Nil
+        })
+        check("listed myEndedTournaments")(one(Listed.MyEndedTournaments(CompletedFrame.Day))(_).map {
+            case ListedRead.MyEndedTournaments(_, r) => r.get.map(_.tournament.gameId); case _ => Nil
+        })
+        check("listed tournamentChoices")(one(Listed.TournamentChoices)(_).map {
+            case ListedRead.TournamentChoices(r) => r.get.map(_.gameId); case _ => Nil
+        })
+        check("listed barredGames")(one(Listed.BarredGames)(_).map {
+            case ListedRead.BarredGames(r) => r.get; case _ => Nil
+        })
+        check("listed notificationSettings")(one(Listed.NotificationSettings)(_).map {
+            case ListedRead.NotificationSettings(r) => r.get.games.map(_.gameId).toList; case _ => Nil
+        })
+        check("listed home")(
+          one(Listed.Home(query = Some(CompletedQuery()), endedFrame = CompletedFrame.Day, isWithGames = false))(_)
+              .map {
+                  case ListedRead.Home(_, r) =>
+                      r.get.due.map(_.gameId) ++ r.get.history.toList.flatMap(_.results.map(_.gameId))
+                  case _ => Nil
+              }
+        )
+        // The fixture's games are active or not at random, so only that nothing outside the scope is listed.
+        val games = run(one(Listed.Games)(f.onlyFirst))
+        games match {
+            case ListedRead.Games(r) => assert(r.get.forall(_.gameId == f.first.gameId))
+            case other               => fail(s"not the games: $other")
+        }
+        val screen = run(one(Listed.GameScreen(gameId = f.second.gameId, frame = CompletedFrame.Day))(f.onlyFirst))
+        screen match {
+            case ListedRead.GameScreen(_, r) =>
+                assertEquals(r.get.history.page.matches.toList, Nil)
+                assertEquals(r.get.barredGames, List(f.first.gameId))
+            case other => fail(s"not the game's screen: $other")
+        }
+    }
 }

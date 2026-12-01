@@ -35,7 +35,8 @@ case class Services[T](
     gameScreen: GameScreenService[T],
     homeScreen: HomeScreenService[T],
     tournamentScreen: TournamentScreenService[T],
-    publicScreens: PublicScreenService[T]
+    publicScreens: PublicScreenService[T],
+    listed: ListedService[T]
 )
 
 object Services {
@@ -167,6 +168,31 @@ object Services {
         )
         val tournamentModels = new TournamentModelService[T](pool)
         val games = new GameService[T](pool)
+        val notificationSettings = new NotificationService(pool)
+        val gameScreen = new GameScreenService[T](
+          players = players,
+          matches = matches,
+          tournaments = tournaments,
+          tournamentModels = tournamentModels,
+          characters = characters,
+          gameAdmins = gameAdmins,
+          engineAccess = engineAccess,
+          ratings = ratings
+        )
+        val homeScreen = new HomeScreenService[T](
+          players = players,
+          matches = matches,
+          tournaments = tournaments,
+          rounds = rounds,
+          games = games
+        )
+        val tournamentScreen = new TournamentScreenService[T](
+          tournaments = tournaments,
+          tournamentModels = tournamentModels,
+          characters = characters,
+          gameAdmins = gameAdmins,
+          engineAccess = engineAccess
+        )
 
         Services(
           registration = new RegistrationService(pool),
@@ -180,37 +206,28 @@ object Services {
           engine = engine,
           archives = archives,
           ending = ending,
-          notifications = new NotificationService(pool),
+          notifications = notificationSettings,
           suppression = new SuppressionService(pool),
           tournaments = tournaments,
           tournamentModels = tournamentModels,
           rounds = rounds,
           handOffs = new HandOffService(pool),
-          gameScreen = new GameScreenService[T](
-            players = players,
+          gameScreen = gameScreen,
+          homeScreen = homeScreen,
+          tournamentScreen = tournamentScreen,
+          publicScreens = new PublicScreenService[T](matches = matches, characters = characters),
+          listed = new ListedService[T](
             matches = matches,
             tournaments = tournaments,
             tournamentModels = tournamentModels,
-            characters = characters,
-            gameAdmins = gameAdmins,
-            engineAccess = engineAccess,
-            ratings = ratings
-          ),
-          homeScreen = new HomeScreenService[T](
-            players = players,
-            matches = matches,
-            tournaments = tournaments,
             rounds = rounds,
-            games = games
-          ),
-          tournamentScreen = new TournamentScreenService[T](
-            tournaments = tournaments,
-            tournamentModels = tournamentModels,
-            characters = characters,
-            gameAdmins = gameAdmins,
-            engineAccess = engineAccess
-          ),
-          publicScreens = new PublicScreenService[T](matches = matches, characters = characters)
+            engineAccess = engineAccess,
+            games = games,
+            notifications = notificationSettings,
+            homeScreen = homeScreen,
+            gameScreen = gameScreen,
+            tournamentScreen = tournamentScreen
+          )
         )
     }
 }

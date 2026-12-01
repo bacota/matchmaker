@@ -6,6 +6,7 @@ import upickle.default.{read, write}
 import com.vivi.matchmaker.model._
 import Json.given
 import TournamentJson.given
+import ListsJson.given
 
 class JsonSpec extends FunSuite {
 
@@ -493,5 +494,95 @@ class JsonSpec extends FunSuite {
           completed = window
         )
         assertEquals(read[Json.CharacterScreen](write(character)), character)
+    }
+
+    test("every list an action can name, and every answer to one, round-trips; so does an action's answer") {
+        val home: Listed.Home = Listed.Home(
+          query = Some(
+            CompletedQuery(frame = CompletedFrame.Week, page = 1, asOf = Some(Instant.parse("2030-01-08T00:00:00Z")))
+          ),
+          endedFrame = CompletedFrame.Month,
+          isWithGames = false
+        )
+        val listed = Seq[Listed](
+          home,
+          home.copy(query = None, isWithGames = true),
+          Listed.GameScreen(gameId = GameId(1), frame = CompletedFrame.Year),
+          Listed.TournamentScreen(gameId = GameId(1), tournamentId = Some(TournamentId(2))),
+          Listed.TournamentScreen(gameId = GameId(1), tournamentId = None),
+          Listed.Due,
+          Listed.MyTournaments,
+          Listed.MyEndedTournaments(CompletedFrame.Week),
+          Listed.TournamentChoices,
+          Listed.Tournaments(GameId(1)),
+          Listed.OneTournament(gameId = GameId(1), tournamentId = TournamentId(2)),
+          Listed.TournamentModels(GameId(1)),
+          Listed.AllTournamentModels,
+          Listed.BarredGames,
+          Listed.EngineAccess(gameId = GameId(1), codesThrough = Some(EngineAccessCodeId(4))),
+          Listed.EngineAccess(gameId = GameId(1), codesThrough = None),
+          Listed.Games,
+          Listed.NotificationSettings
+        )
+        assertEquals(read[Seq[Listed]](write[Seq[Listed]](listed)), listed)
+        intercept[Exception](read[Listed]("""{"list":"myEndedTournaments","frame":"aeon"}"""))
+        intercept[Exception](read[Listed]("""{"list":"nothing"}"""))
+
+        val failed = Read.Failed(status = 404, message = "there is no such competition")
+        val summary = TournamentSummary(
+          tournament = Tournament(
+            gameId = GameId(1),
+            tournamentId = TournamentId(2),
+            name = "cup",
+            description = "",
+            owner = PlayerId(3),
+            tournamentModelId = TournamentModelId("SM"),
+            defaultPoolSize = Some(2),
+            settings = TournamentSettings()
+          ),
+          gameName = "game",
+          ownerNickname = "ann",
+          entrants = 0,
+          isOwner = true,
+          isEntered = false,
+          isInvited = false
+        )
+        val answers = Seq[ListedAnswer](
+          ListedAnswer.Home(
+            home,
+            Read.Got(
+              TournamentJson.HomeScreen(
+                due = Seq.empty,
+                myTournaments = Seq(summary),
+                myEndedTournaments = Seq.empty,
+                tournamentChoices = Seq.empty,
+                tournamentStandings = Seq.empty
+              )
+            )
+          ),
+          ListedAnswer.GameScreen(Listed.GameScreen(gameId = GameId(1), frame = CompletedFrame.Day), failed),
+          ListedAnswer.TournamentScreen(Listed.TournamentScreen(GameId(1), None), failed),
+          ListedAnswer.Due(Read.Got(Seq.empty)),
+          ListedAnswer.MyTournaments(Read.Got(Seq(summary))),
+          ListedAnswer.MyEndedTournaments(Listed.MyEndedTournaments(CompletedFrame.Day), Read.Got(Seq.empty)),
+          ListedAnswer.TournamentChoices(failed),
+          ListedAnswer.Tournaments(Listed.Tournaments(GameId(1)), Read.Got(Seq(summary))),
+          ListedAnswer.OneTournament(Listed.OneTournament(GameId(1), TournamentId(2)), failed),
+          ListedAnswer.TournamentModels(Listed.TournamentModels(GameId(1)), Read.Got(Seq.empty)),
+          ListedAnswer.AllTournamentModels(failed),
+          ListedAnswer.BarredGames(Read.Got(Seq(GameId(5)))),
+          ListedAnswer.EngineAccess(Listed.EngineAccess(GameId(1), None), failed),
+          ListedAnswer.Games(Read.Got(Seq.empty)),
+          ListedAnswer.NotificationSettings(failed)
+        )
+        assertEquals(read[Seq[ListedAnswer]](write[Seq[ListedAnswer]](answers)), answers)
+        assertEquals(answers.map(_.listed).distinct.size, answers.size)
+        assertEquals(read[Read[Int]](write[Read[Int]](failed)), failed)
+
+        val withResult = Acted(result = Some(GameId(7)), lists = answers.take(2))
+        assertEquals(read[Acted[GameId]](write[Acted[GameId]](withResult)), withResult)
+        val without = Acted[Unit](lists = Seq.empty)
+        assert(!ujson.read(write[Acted[Unit]](without)).obj.contains("result"))
+        assertEquals(read[Acted[Unit]](write[Acted[Unit]](without)), without)
     }
 }
