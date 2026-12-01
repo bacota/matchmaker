@@ -2338,7 +2338,8 @@ object Tournaments {
               )
             ).amend(Views.shownWhen(caption))
         }
-        /* A time limit: a number, in the unit chosen beside it. `field` is its key in the captions and tips. */
+        /* A time limit: a number, in the unit chosen beside it. `field` is its key in the captions and tips. Its
+         * caption says it is optional while it is not required, since nothing else on the field shows that. */
         def timeField(
             field: String,
             caption: String,
@@ -2349,7 +2350,13 @@ object Tournaments {
             unit: Var[String],
             isRequired: Signal[Boolean]
         ) =
-            Views.tipField(id = freshTipId(s"$key-tip"), caption = labelOf(field, caption), text = tipOf(field, tip))(
+            Views.tipField(
+              id = freshTipId(s"$key-tip"),
+              caption = labelOf(field, caption).combineWithFn(isRequired)((words, isReq) =>
+                  words.map(w => if (isReq) w else Labels.competition.optionalLimit(caption = w))
+              ),
+              text = tipOf(field, tip)
+            )(
               span(
                 cls := "time-limit",
                 input(
