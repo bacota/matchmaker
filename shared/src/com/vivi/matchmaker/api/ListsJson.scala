@@ -176,7 +176,11 @@ object ListsJson {
 
     given ReadWriter[Listed] = readwriter[ujson.Value].bimap(listedJs, listedOf)
 
-    given ReadWriter[Read.Failed] = macroRW
+    /* Untagged: a case of an enum is otherwise written with upickle's `$type`, which is no part of this format. */
+    given ReadWriter[Read.Failed] = readwriter[ujson.Value].bimap(
+      failed => ujson.Obj("status" -> ujson.Num(failed.status), "message" -> ujson.Str(failed.message)),
+      json => Read.Failed(status = json("status").num.toInt, message = json("message").str)
+    )
 
     private def readFields[A: Writer](r: Read[A]): Seq[(String, ujson.Value)] = r match {
         case Read.Got(value)     => Seq("value" -> writeJs(value))

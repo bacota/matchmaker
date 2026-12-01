@@ -817,9 +817,10 @@ object Account {
           }
         )
 
-    /* Releases the suppression, then re-fetches the settings rather than assuming what they became.
+    /* Releases the suppression, and takes the settings as they became from its answer (`Store.act`)
+     * rather than assuming what they became.
      *
-     * `reloadNotifications` rather than editing the held copy: whether the release actually cleared
+     * The server's copy rather than editing the held one: whether the release actually cleared
      * anything is the server's to say, and a screen that cleared its own banner would claim success
      * for a release that found nothing to release. */
     private def retryButton(notice: EmailSuppression.Notice): HtmlElement = {

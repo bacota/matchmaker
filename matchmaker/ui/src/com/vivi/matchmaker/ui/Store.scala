@@ -883,6 +883,12 @@ object Store {
 
         /** A list that failed to arrive, named by the lists that request spoke for. */
         case Background(lists: Set[Fetch])
+
+        /** A list an action's answer could not read (`act`), though the action itself went through: not cleared by that
+          * action's success, which comes a moment later and says nothing about the list, nor by another's; only by the
+          * list arriving.
+          */
+        case Answered(lists: Set[Fetch])
     }
 
     /* Which of those raised the banner now showing.
@@ -920,6 +926,8 @@ object Store {
       */
     private def canClear(owner: Banner): Boolean = (owner, bannerOwner) match {
         case (_, Banner.Nobody)                                    => true
+        case (Banner.Background(mine), Banner.Answered(showing))   => showing.subsetOf(mine)
+        case (_, Banner.Answered(_))                               => false
         case (Banner.Action, _)                                    => true
         case (Banner.Background(mine), Banner.Background(showing)) => showing.subsetOf(mine)
         case _                                                     => false
@@ -1292,6 +1300,16 @@ object Store {
             tournamentModelsByGame.update(_.updated(gameId, found))
         )
 
+    /** A game's offered formats as an offer's or a withdrawal's own answer gives them: the newest answer for that list,
+      * so a reload of it still out is dropped when it lands.
+      */
+    def formatsOffered(gameId: GameId, offered: Seq[TournamentModel]): Unit = {
+        val fetch = Fetch.TournamentModels(gameId)
+        ask(Seq(fetch))
+        tournamentModelsByGame.update(_.updated(gameId, offered))
+        outcomes.update(_.updated(fetch, true))
+    }
+
     def reloadAllTournamentModels(): Future[Unit] =
         reload(ApiClient.allTournamentModels(), Fetch.AllTournamentModels)(allTournamentModels.set)
 
@@ -1351,7 +1369,7 @@ object Store {
       * may make it rated; for its Enter row, the games the caller is barred from and their characters in the game.
       *
       * The competition is committed only while it is still the one on screen, as `reloadTournament` commits it: an
-      * answer about one opened before is not this page's. `reloadTournament` stays for the page's actions.
+      * answer about one opened before is not this page's. Its actions read it back in their own answers (`act`).
       */
     private def loadTournamentScreen(gameId: GameId, tournamentId: TournamentId): Future[Unit] =
         loadScreen(
@@ -1400,9 +1418,8 @@ object Store {
       * and the result is always a success, because the only caller is a section waiting to stop showing that it is
       * reloading. A failure there is not a second thing to handle; it is a banner that has already been raised.
       *
-      * Settled once the list holds an answer asked for no earlier than this, which a button held busy through it relies
-      * on (`Tournaments.thenShown`). An answer dropped as superseded is not that: the list still shows what it did
-      * before, and the button would be offered again for the second or so until the newer answer lands.
+      * Settled once the list holds an answer asked for no earlier than this, which a section's refresh dims through. An
+      * answer dropped as superseded is not that: the list still shows what it did before, until the newer answer lands.
       */
     private def reload[A](action: => Future[A], fetch: Fetch)(onSuccess: A => Unit): Future[Unit] = {
         val fetches = Seq(fetch)
@@ -1492,7 +1509,7 @@ object Store {
                         // and the banner raised once, for those still on screen.
                         unread.headOption.flatMap(_.failedIn(answer)).foreach { problem =>
                             val shown = unread.map(_.fetch).filterNot(isLeftBehind)
-                            if (shown.nonEmpty) settle(Failure(problem), Banner.Background(shown.toSet))(_ => ())
+                            if (shown.nonEmpty) settle(Failure(problem), Banner.Answered(shown.toSet))(_ => ())
                             outcomes.update(_ ++ unread.map(_.fetch -> false))
                         }
                     case Failure(_) =>
@@ -1525,12 +1542,17 @@ object Store {
       * asked before this is committed as it would have been, and a list left with no answer at all is asked again
       * through its own route.
       *
+      * `beforeCommit` is told how the action went just before its lists are committed -- a success, or a refusal that
+      * carries lists -- for a screen that has to be ready for the redraw they bring, as a form that takes the focus as
+      * it is drawn again is.
+      *
       * Only in the session that asked, as every commit is.
       */
     def act[A](
         action: Seq[Listed] => Future[Acted[A]],
         lists: Seq[Listed],
-        goTo: Option[A] => Option[Page] = (_: Option[A]) => None
+        goTo: Option[A] => Option[Page] = (_: Option[A]) => None,
+        beforeCommit: Try[Option[A]] => Unit = (_: Try[Option[A]]) => ()
     ): Future[Option[A]] = {
         val signIn = currentSignIn
         val from = page.now()
@@ -1546,10 +1568,13 @@ object Store {
             )
         val settled: Future[Option[A]] = action(lists).transformWith {
             case Success(acted) =>
-                if (isStillSignedInAs(signIn))
+                if (isStillSignedInAs(signIn)) {
                     goTo(acted.result).foreach(next => if (page.now() == from) show(next, isAsked = true))
+                    beforeCommit(Success(acted.result))
+                }
                 commit(acted.lists).map(_ => acted.result)
             case Failure(refused: ApiError) if refused.lists.nonEmpty =>
+                if (isStillSignedInAs(signIn)) beforeCommit(Failure(refused))
                 commit(refused.lists).flatMap(_ => Future.failed(refused))
             case Failure(problem) =>
                 if (isStillSignedInAs(signIn)) withdraw(stamp = stamp, previous = previous, lists = lists)

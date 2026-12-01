@@ -3,6 +3,8 @@ package com.vivi.matchmaker.ui
 import com.vivi.matchmaker.ErrorText
 import scala.concurrent.Future
 import scala.concurrent.ExecutionContext.Implicits.global
+import scala.util.{Failure, Success}
+import com.vivi.matchmaker.api.Acted
 import com.raquo.laminar.api.L.{*, given}
 import org.scalajs.dom
 import com.vivi.matchmaker.model._
@@ -411,8 +413,15 @@ object Tournaments {
                   else
                       busyButton(label = Buttons.tournaments.start, busy = stepBusy(t, "start"))(busy =>
                           Store.runSignedIn(
-                            thenListed(t.gameId)(
-                              ApiClient.tournamentStep(gameId = t.gameId, tournamentId = t.tournamentId, step = "start")
+                            Store.act(
+                              action = include =>
+                                  ApiClient.tournamentStep(
+                                    gameId = t.gameId,
+                                    tournamentId = t.tournamentId,
+                                    step = "start",
+                                    include = include
+                                  ),
+                              lists = rowLists(t.gameId)
                             ),
                             busy
                           )(_ => ())
@@ -421,7 +430,10 @@ object Tournaments {
           else if (isWaitingOnMe(s))
               busyButton(label = Buttons.tournaments.startRound, busy = startRoundBusy(t))(busy =>
                   Store.runSignedIn(
-                    thenListed(t.gameId)(ApiClient.startRound(gameId = t.gameId, tournamentId = t.tournamentId)),
+                    Store.act(
+                      action = ApiClient.startRound(gameId = t.gameId, tournamentId = t.tournamentId, _),
+                      lists = rowLists(t.gameId)
+                    ),
                     busy
                   )(_ => ())
               ).amend(aria.label := Buttons.tournaments.startRoundNamed(competition = t.name))
@@ -469,26 +481,34 @@ object Tournaments {
 
     /* Joining from a game's list. A plain game's entry is made here, and the competition's page then shown, which moves
      * focus off a row the entry may take out of the list; a character game's is made on that page, which asks which
-     * character enters. Refused, the list is read again: what it offered had stopped being true. The answer is
+     * character enters. One request: its answer carries the game's list, the caller's competitions and the
+     * competition's page, a refusal's the same, since what the list offered had stopped being true. The answer is
      * announced wherever the player is, but takes them to the competition only if they are still where they pressed
      * Join, as a save does. */
     private def joinButton(game: Game, t: Tournament): HtmlElement = {
-        val shown = () => Store.show(Store.Page.OneTournament(t.gameId, t.tournamentId))
+        val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
         busyButton(label = Buttons.tournaments.join, busy = answerBusy(t))(busy =>
-            if (game.gameType == GameType.Character) shown()
-            else {
-                val from = Store.page.now()
+            if (game.gameType == GameType.Character) Store.show(page)
+            else
                 Store.runSignedIn(
-                  ApiClient.enterTournament(gameId = t.gameId, tournamentId = t.tournamentId, characterId = None),
-                  busy,
-                  onFailure = _ => Store.reloadTournaments(t.gameId)
-                ) { _ =>
-                    Store.reloadTournaments(t.gameId)
-                    Store.reloadMyTournaments()
-                    Views.announce(s"Joined ${t.name}.")
-                    if (Store.page.now() == from) shown()
-                }
-            }
+                  Store.act(
+                    action = include =>
+                        ApiClient.enterTournament(
+                          gameId = t.gameId,
+                          tournamentId = t.tournamentId,
+                          characterId = None,
+                          include = include
+                        ),
+                    lists = Seq(
+                      Listed.Tournaments(t.gameId),
+                      Listed.MyTournaments,
+                      Listed.MyEndedTournaments(Store.endedFrame.now()),
+                      Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId))
+                    ),
+                    goTo = _ => Some(page)
+                  ),
+                  busy
+                )(_ => Views.announce(s"Joined ${t.name}."))
         ).amend(aria.label := Buttons.tournaments.joinNamed(competition = t.name))
     }
 
@@ -601,12 +621,25 @@ object Tournaments {
       */
     private def stepBusy(t: Tournament, step: String): Var[Boolean] = heldBusy(s"$step tournament ${t.tournamentId}")
 
-    private def reload(d: TournamentDetail): Unit = {
-        val t = d.summary.tournament
-        Store.reloadTournament(t.gameId, t.tournamentId)
-        Store.reloadMyTournaments()
-        Store.reloadTournamentChoices()
-    }
+    /* The lists an action on a competition's page changes for the caller: the competition, their competitions open
+     * and ended, and their role choices -- named in its request, and carried back in its answer (`Store.act`). */
+    private def pageLists(t: Tournament): Seq[Listed] =
+        Seq(
+          Listed.OneTournament(gameId = t.gameId, tournamentId = t.tournamentId),
+          Listed.MyTournaments,
+          Listed.MyEndedTournaments(Store.endedFrame.now()),
+          Listed.TournamentChoices
+        )
+
+    /* The same for an action from a competition's row, on the main page or a game's: the caller's lists, and the game's
+     * list of competitions, from which one started is no longer one to join. */
+    private def rowLists(gameId: GameId): Seq[Listed] =
+        Seq(
+          Listed.MyTournaments,
+          Listed.MyEndedTournaments(Store.endedFrame.now()),
+          Listed.TournamentChoices,
+          Listed.Tournaments(gameId)
+        )
 
     /** A tournament's page in two parts, above the Edit form and below it. */
     private case class Detail(top: HtmlElement, rest: HtmlElement)
@@ -656,22 +689,38 @@ object Tournaments {
         def step(label: String, name: String) =
             busyButton(label = label, busy = stepBusy(t, name))(busy =>
                 Store.runSignedIn(
-                  thenShown(d)(ApiClient.tournamentStep(gameId = t.gameId, tournamentId = t.tournamentId, step = name)),
+                  Store.act(
+                    action = include =>
+                        ApiClient.tournamentStep(
+                          gameId = t.gameId,
+                          tournamentId = t.tournamentId,
+                          step = name,
+                          include = include
+                        ),
+                    lists = pageLists(t)
+                  ),
                   busy
-                )(_ => reload(d))
+                )(_ => ())
             )
-        // `after` is told whether the owner is still on the page they pressed it on: the answer can come after they
-        // have gone elsewhere, and must not pull them back or speak about a page they have left. An answer that comes
-        // after a sign-out is dropped whole; it is not the next player's.
-        def stopButton(label: String, question: String)(after: Boolean => Unit) =
+        // `lists` are those the stop changes, and `goTo` where it leaves the owner if they are still on the page they
+        // pressed it on. `after` is told whether they are still there: the answer can come after they have gone
+        // elsewhere, and must not speak about a page they have left. An answer that comes after a sign-out is dropped
+        // whole; it is not the next player's.
+        def stopButton(label: String, question: String, lists: Seq[Listed], goTo: Option[Store.Page])(
+            after: Boolean => Unit
+        ) =
             busyButton(label = label, classes = Some("warn"), busy = heldBusy(s"stop tournament ${t.tournamentId}"))(
               busy =>
                   if (dom.window.confirm(question)) {
                       val from = Store.page.now()
                       Store.runSignedIn(
-                        ApiClient.stopTournament(gameId = t.gameId, tournamentId = t.tournamentId),
+                        Store.act(
+                          action = ApiClient.stopTournament(gameId = t.gameId, tournamentId = t.tournamentId, _),
+                          lists = lists,
+                          goTo = _ => goTo
+                        ),
                         busy
-                      )(_ => after(Store.page.now() == from))
+                      )(_ => after(Store.page.now() == goTo.getOrElse(from)))
                   }
             )
         val roundOpen = d.round.exists(_.status != TournamentMatchStatus.Done)
@@ -716,9 +765,12 @@ object Tournaments {
                       else
                           busyButton(label = Buttons.tournaments.startRound, busy = startRoundBusy(t))(busy =>
                               Store.runSignedIn(
-                                thenShown(d)(ApiClient.startRound(gameId = t.gameId, tournamentId = t.tournamentId)),
+                                Store.act(
+                                  action = ApiClient.startRound(gameId = t.gameId, tournamentId = t.tournamentId, _),
+                                  lists = pageLists(t)
+                                ),
                                 busy
-                              )(_ => reload(d))
+                              )(_ => ())
                           ),
                       if (roundOpen)
                           withTip(
@@ -746,10 +798,13 @@ object Tournaments {
                             label = Buttons.tournaments.stopRepeating,
                             busy = heldBusy(s"stop repeating ${t.tournamentId}")
                           )(busy =>
-                              Store.runSignedIn(ApiClient.stopTournamentStage(t.gameId, t.tournamentId), busy) { _ =>
-                                  Views.announce("This stage will not repeat again.")
-                                  reload(d)
-                              }
+                              Store.runSignedIn(
+                                Store.act(
+                                  action = ApiClient.stopTournamentStage(t.gameId, t.tournamentId, _),
+                                  lists = pageLists(t)
+                                ),
+                                busy
+                              )(_ => Views.announce("This stage will not repeat again."))
                           )
                       else emptyNode
                     )
@@ -769,24 +824,26 @@ object Tournaments {
                 // Not started, or no match of it begun, so nothing has been played: stopping it deletes it, which is
                 // cancelling it.
                 case TournamentStatus.Open | TournamentStatus.Running if !d.hasBegunMatch =>
+                    // Deleted, so the owner is taken to the game's screen, which comes with the answer.
                     stopButton(
                       label = Buttons.tournaments.cancel,
-                      question = "Cancel this competition? It will be deleted, with its entries."
-                    )(isStillHere => {
-                        Store.reloadMyTournaments()
-                        Store.reloadTournaments(t.gameId)
-                        if (isStillHere) Store.show(Store.Page.OneGame(t.gameId))
-                    }).amend(aria.label := Buttons.tournaments.cancelNamed(competition = t.name))
+                      question = "Cancel this competition? It will be deleted, with its entries.",
+                      lists = Seq(
+                        Listed.MyTournaments,
+                        Listed.MyEndedTournaments(Store.endedFrame.now()),
+                        Listed.GameScreen(gameId = t.gameId, frame = Store.completedFrame.now())
+                      ),
+                      goTo = Some(Store.Page.OneGame(t.gameId))
+                    )(_ => ()).amend(aria.label := Buttons.tournaments.cancelNamed(competition = t.name))
                 case TournamentStatus.Running if !t.isStopped =>
                     // The button goes with the reload, and the note that takes its place is drawn with the page, so
                     // it is said here. FocusKeeper takes the focus to this card's heading.
                     stopButton(
                       label = Buttons.tournaments.stop,
-                      question = "Stop this competition? Its current round is played out, and then it finishes."
-                    )(isStillHere => {
-                        if (isStillHere) Views.announce(stoppedNote)
-                        reload(d)
-                    })
+                      question = "Stop this competition? Its current round is played out, and then it finishes.",
+                      lists = pageLists(t),
+                      goTo = None
+                    )(isStillHere => if (isStillHere) Views.announce(stoppedNote))
                 case _ => emptyNode
             }
           )
@@ -836,16 +893,18 @@ object Tournaments {
                           busyButton(label = Buttons.tournaments.withdraw, busy = heldBusy(s"withdraw ${e.entrantId}"))(
                             busy =>
                                 Store.runSignedIn(
-                                  ApiClient.withdrawFromTournament(
-                                    gameId = t.gameId,
-                                    tournamentId = t.tournamentId,
-                                    entrantId = e.entrantId
+                                  Store.act(
+                                    action = include =>
+                                        ApiClient.withdrawFromTournament(
+                                          gameId = t.gameId,
+                                          tournamentId = t.tournamentId,
+                                          entrantId = e.entrantId,
+                                          include = include
+                                        ),
+                                    lists = pageLists(t)
                                   ),
                                   busy
-                                ) { _ =>
-                                    Views.announce(s"${nameOf(d)(e.entrantId.value)} withdrawn.")
-                                    reload(d)
-                                }
+                                )(_ => Views.announce(s"${nameOf(d)(e.entrantId.value)} withdrawn."))
                           ).amend(
                             aria.label := Buttons.tournaments.withdrawNamed(entrant = nameOf(d)(e.entrantId.value))
                           )
@@ -955,19 +1014,21 @@ object Tournaments {
             busy = answerBusy(t)
           )(busy =>
               Store.runSignedIn(
-                thenShown(d)(
-                  ApiClient.enterTournament(
-                    gameId = t.gameId,
-                    tournamentId = t.tournamentId,
-                    characterId = chosen.now()
-                  )
+                Store.act(
+                  action = include =>
+                      ApiClient.enterTournament(
+                        gameId = t.gameId,
+                        tournamentId = t.tournamentId,
+                        characterId = chosen.now(),
+                        include = include
+                      ),
+                  // The barred games too: a refusal may be the engine restricted since they were read, and the code box
+                  // then replaces an Enter that would be refused every time.
+                  lists = pageLists(t) :+ Listed.BarredGames
                 ),
                 busy,
-                // A refusal may be the engine restricted since the barred games were read: read them again, so the
-                // code box replaces an Enter that would be refused every time.
-                onFailure = _ =>
-                    Store.refreshBarredGames().foreach(_ => if (Store.barredGames.now().contains(t.gameId)) onBarred())
-              )(_ => reload(d))
+                onFailure = _ => if (Store.barredGames.now().contains(t.gameId)) onBarred()
+              )(_ => ())
           ),
           declineButton(d, me)
         )
@@ -977,65 +1038,29 @@ object Tournaments {
       */
     private def declineButton(d: TournamentDetail, me: Option[Player]): Node = {
         val t = d.summary.tournament
-        val declines: Seq[() => Future[Unit]] = me.toSeq.flatMap { m =>
-            d.invited
-                .filter(_.playerId == m.playerId)
-                .map(_ =>
-                    () =>
-                        ApiClient.revokeTournamentInvitation(
-                          gameId = t.gameId,
-                          tournamentId = t.tournamentId,
-                          playerId = m.playerId
-                        )
-                ) ++ d.invitedCharacters
-                .filter(_.owner.exists(_.playerId == m.playerId))
-                .map(inv =>
-                    () =>
-                        ApiClient.revokeTournamentCharacterInvitation(
-                          gameId = t.gameId,
-                          tournamentId = t.tournamentId,
-                          characterId = inv.character.characterId
-                        )
-                )
-        }
+        val hasInvitation = me.exists(m =>
+            d.invited.exists(_.playerId == m.playerId) ||
+                d.invitedCharacters.exists(_.owner.exists(_.playerId == m.playerId))
+        )
         val hasEntered = d.entries.exists(e => me.exists(m => e.playerId.contains(m.playerId)))
-        if (declines.isEmpty || hasEntered) emptyNode
+        if (!hasInvitation || hasEntered) emptyNode
         else
+            // Every invitation of theirs at once, in one request and one transaction.
             busyButton(label = Buttons.tournaments.decline, busy = answerBusy(t))(busy =>
-                // Reloaded even when one of them fails: the others went through, and the page would otherwise go on
-                // offering them.
-                Store.runSignedIn(thenShown(d)(Future.sequence(declines.map(_()))), busy, onFailure = _ => reload(d)) {
-                    _ =>
-                        Views.announce("Invitation declined.")
-                        Store.reloadMyTournaments()
-                        reload(d)
-                }
+                Store.runSignedIn(
+                  Store.act(
+                    action = ApiClient.declineInvitations(gameId = t.gameId, tournamentId = t.tournamentId, _),
+                    lists = pageLists(t)
+                  ),
+                  busy
+                )(_ => Views.announce("Invitation declined."))
             )
     }
 
     /* Entering and declining, one busy flag between them: each changes what the other may do, and until its answer
-     * reloads the page, both are still offered. So it is held through that reload too -- see `thenShown`. */
+     * redraws the page, both are still offered. `Store.act` settles only once its lists are committed, so the flag is
+     * held until the page says what the answer did. */
     private def answerBusy(t: Tournament): Var[Boolean] = heldBusy(s"answer tournament ${t.tournamentId.value}")
-
-    /* `action`, settled only once the page has been read again after it: a button whose answer changes what the page
-     * offers stays busy until the page says so, rather than for one round trip less. */
-    private def thenShown[A](d: TournamentDetail)(action: Future[A]): Future[A] = {
-        val t = d.summary.tournament
-        action.flatMap(answer => Store.reloadTournament(t.gameId, t.tournamentId).map(_ => answer))
-    }
-
-    /* `action`, settled only once the caller's lists have been read again after it: the start buttons in their rows,
-     * which the answer takes away, stay busy until the rows are drawn again, rather than offering a second press that
-     * is refused because the first one worked. `thenShown` is the same for the tournament's own page. The game's own
-     * list of competitions is among them: a competition started is no longer one to join there. */
-    private def thenListed[A](gameId: GameId)(action: Future[A]): Future[A] =
-        action.flatMap(answer =>
-            Store
-                .reloadMyTournaments()
-                .zip(Store.reloadTournamentChoices())
-                .zip(Store.reloadTournaments(gameId))
-                .map(_ => answer)
-        )
 
     /** Who may enter an invitational tournament, and the owner's means of changing that: players in a plain game, and
       * in a character game characters -- found through their owners, and answered by whoever owns them when they do.
@@ -1063,16 +1088,18 @@ object Tournaments {
                         busy = heldBusy(s"uninvite ${inv.playerId} from ${t.tournamentId}")
                       )(busy =>
                           Store.runSignedIn(
-                            ApiClient.revokeTournamentInvitation(
-                              gameId = t.gameId,
-                              tournamentId = t.tournamentId,
-                              playerId = inv.playerId
+                            Store.act(
+                              action = include =>
+                                  ApiClient.revokeTournamentInvitation(
+                                    gameId = t.gameId,
+                                    tournamentId = t.tournamentId,
+                                    playerId = inv.playerId,
+                                    include = include
+                                  ),
+                              lists = pageLists(t)
                             ),
                             busy
-                          ) { _ =>
-                              Views.announce(s"Invitation of ${inv.nickname} removed.")
-                              reload(d)
-                          }
+                          )(_ => Views.announce(s"Invitation of ${inv.nickname} removed."))
                       ).amend(aria.label := Buttons.tournaments.uninviteNamed(invitee = inv.nickname))
                     )
                 ) ++ d.invitedCharacters.map(inv =>
@@ -1085,17 +1112,18 @@ object Tournaments {
                         busy = heldBusy(s"uninvite ${inv.character.characterId} from ${t.tournamentId}")
                       )(busy =>
                           Store.runSignedIn(
-                            ApiClient
-                                .revokeTournamentCharacterInvitation(
-                                  gameId = t.gameId,
-                                  tournamentId = t.tournamentId,
-                                  characterId = inv.character.characterId
-                                ),
+                            Store.act(
+                              action = include =>
+                                  ApiClient.revokeTournamentCharacterInvitation(
+                                    gameId = t.gameId,
+                                    tournamentId = t.tournamentId,
+                                    characterId = inv.character.characterId,
+                                    include = include
+                                  ),
+                              lists = pageLists(t)
+                            ),
                             busy
-                          ) { _ =>
-                              Views.announce(s"Invitation of ${inv.character.name} removed.")
-                              reload(d)
-                          }
+                          )(_ => Views.announce(s"Invitation of ${inv.character.name} removed."))
                       ).amend(aria.label := Buttons.tournaments.uninviteNamed(invitee = inv.character.name))
                     )
                 )
@@ -1120,14 +1148,19 @@ object Tournaments {
                       span(p.nickname),
                       Players.characterInviteButtons(gameId = t.gameId, owner = p, exclude = invitedCharacters) {
                           (c, busy) =>
-                              Store.run(
-                                ApiClient.inviteCharacterToTournament(
-                                  gameId = t.gameId,
-                                  tournamentId = t.tournamentId,
-                                  characterId = c.characterId
+                              Store.runSignedIn(
+                                Store.act(
+                                  action = include =>
+                                      ApiClient.inviteCharacterToTournament(
+                                        gameId = t.gameId,
+                                        tournamentId = t.tournamentId,
+                                        characterId = c.characterId,
+                                        include = include
+                                      ),
+                                  lists = pageLists(t)
                                 ),
                                 busy
-                              )(_ => reload(d))
+                              )(_ => ())
                       }
                     )
                 else
@@ -1139,16 +1172,18 @@ object Tournaments {
                         busy = heldBusy(s"invite ${p.playerId} to ${t.tournamentId}")
                       )(busy =>
                           Store.runSignedIn(
-                            ApiClient.inviteToTournament(
-                              gameId = t.gameId,
-                              tournamentId = t.tournamentId,
-                              playerId = p.playerId
+                            Store.act(
+                              action = include =>
+                                  ApiClient.inviteToTournament(
+                                    gameId = t.gameId,
+                                    tournamentId = t.tournamentId,
+                                    playerId = p.playerId,
+                                    include = include
+                                  ),
+                              lists = pageLists(t)
                             ),
                             busy
-                          ) { _ =>
-                              Views.announce(s"${p.nickname} invited.")
-                              reload(d)
-                          }
+                          )(_ => Views.announce(s"${p.nickname} invited."))
                       ).amend(aria.label := Buttons.tournaments.inviteNamed(nickname = p.nickname))
                     )
             })
@@ -1288,14 +1323,19 @@ object Tournaments {
                   .now()
                   .foreach(r =>
                       Store.runSignedIn(
-                        ApiClient.chooseRole(
-                          gameId = t.gameId,
-                          tournamentId = t.tournamentId,
-                          matchId = m.matchId,
-                          role = r
+                        Store.act(
+                          action = include =>
+                              ApiClient.chooseRole(
+                                gameId = t.gameId,
+                                tournamentId = t.tournamentId,
+                                matchId = m.matchId,
+                                role = r,
+                                include = include
+                              ),
+                          lists = pageLists(t)
                         ),
                         busy
-                      )(_ => Store.tournament.now().foreach(reload))
+                      )(_ => ())
                   )
           )
         )
@@ -1512,64 +1552,77 @@ object Tournaments {
                     // nor moves the focus, there or on their next visit.
                     val from = Store.page.now()
                     def isStillHere = Store.page.now() == from
-                    val sending: Future[Unit] = target match {
+                    // The match whose row takes the focus when its form goes: none for an entry's, which stays.
+                    val matchOf = target match {
+                        case Preferring.InMatch(m)     => Some(m.matchId)
+                        case Preferring.ForEntry(_, _) => None
+                    }
+                    // Its answer carries the page, a refusal's too, which redraws it as it is committed: what the form
+                    // does as it is drawn again is readied just before, in `beforeCommit`.
+                    def sending(include: Seq[Listed]): Future[Acted[Unit]] = target match {
                         case Preferring.InMatch(m) =>
                             ApiClient
                                 .statePreferences(
                                   gameId = t.gameId,
                                   tournamentId = t.tournamentId,
                                   matchId = m.matchId,
-                                  preferences = preferences
+                                  preferences = preferences,
+                                  include = include
                                 )
-                                .map(_ => ())
+                                .map(acted => Acted[Unit](lists = acted.lists))
                         case Preferring.ForEntry(e, _) =>
                             ApiClient
                                 .stateEntryPreferences(
                                   gameId = t.gameId,
                                   tournamentId = t.tournamentId,
                                   entrantId = e.entrantId,
-                                  preferences = preferences
+                                  preferences = preferences,
+                                  include = include
                                 )
-                                .map(_ => ())
-                    }
-                    // The match whose row takes the focus when its form goes: none for an entry's, which stays.
-                    val matchOf = target match {
-                        case Preferring.InMatch(m)     => Some(m.matchId)
-                        case Preferring.ForEntry(_, _) => None
+                                .map(acted => Acted[Unit](lists = acted.lists))
                     }
                     Store.runSignedIn(
-                      sending,
+                      Store.act(
+                        action = sending,
+                        lists = pageLists(t),
+                        beforeCommit = {
+                            case Success(_) =>
+                                draft.sent(preferences)
+                                draft.isSaved.set(true)
+                                if (isStillHere) {
+                                    draft.focusOnDrawUntil = focusDeadline
+                                    matchOf.foreach(matchId =>
+                                        focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline
+                                    )
+                                }
+                            // Settled while this was on its way: the page is shown as the roles came out. To the match's
+                            // row now, and to its new row as the answer draws it: the form is about to go, and if the
+                            // page could not be read the focus is still somewhere sensible rather than on a form for
+                            // roles already settled.
+                            case Failure(ApiError(409, _)) if isStillHere =>
+                                matchOf.foreach { matchId =>
+                                    Option(dom.document.getElementById(matchRowId(matchId))).foreach {
+                                        case el: dom.HTMLElement => el.focus()
+                                        case _                   => ()
+                                    }
+                                    focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline
+                                }
+                            case _ => ()
+                        }
+                      ),
                       busy,
                       onFailure = {
-                          // Settled while this was on its way: the page is shown as the roles came out.
+                          // In the banner, since the form goes as the page shows the roles. A refusal because the entry
+                          // was withdrawn or the competition is over is shown as the server said it, the page redrawn
+                          // without the form.
                           case ApiError(409, _) if isStillHere && matchOf.isDefined =>
-                              val matchId = matchOf.get
-                              // In the banner, since the form goes as the page shows the roles.
                               Store.reportProblem(ErrorText.competitionForm.settledMeanwhile)
-                              // To the match's row now, and to its new row as the reload draws it: the form is about to
-                              // go, and if the reload fails the focus is still somewhere sensible rather than on a form
-                              // for roles already settled.
-                              Option(dom.document.getElementById(matchRowId(matchId))).foreach {
-                                  case el: dom.HTMLElement => el.focus()
-                                  case _                   => ()
-                              }
-                              focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline
-                              Store.tournament.now().foreach(reload)
-                          // Withdrawn or over meanwhile: the page is shown as it now stands, without the form.
-                          case ApiError(409, _) if isStillHere => Store.tournament.now().foreach(reload)
-                          case _                               => ()
+                          case _ => ()
                       }
                     ) { _ =>
-                        draft.sent(preferences)
-                        draft.isSaved.set(true)
-                        if (isStillHere) {
-                            draft.focusOnDrawUntil = focusDeadline
-                            // Through the page's one announcer, which outlives the redraw this save brings, and says the
-                            // same words again on each save.
-                            Views.announce(note)
-                            matchOf.foreach(matchId => focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline)
-                        }
-                        Store.tournament.now().foreach(reload)
+                        // Through the page's one announcer, which outlives the redraw this save brings, and says the
+                        // same words again on each save.
+                        if (isStillHere) Views.announce(note)
                     }
             }
 
@@ -1764,15 +1817,19 @@ object Tournaments {
                         if (typed.exists(_.isEmpty)) Store.reportProblem(ErrorText.competitionForm.unranked)
                         else
                             Store.runSignedIn(
-                              ApiClient
-                                  .decideMatch(
-                                    gameId = t.gameId,
-                                    tournamentId = t.tournamentId,
-                                    matchId = m.matchId,
-                                    ranks = typed.flatten.toList
-                                  ),
+                              Store.act(
+                                action = include =>
+                                    ApiClient.decideMatch(
+                                      gameId = t.gameId,
+                                      tournamentId = t.tournamentId,
+                                      matchId = m.matchId,
+                                      ranks = typed.flatten.toList,
+                                      include = include
+                                    ),
+                                lists = pageLists(t)
+                              ),
                               busy
-                            )(_ => reload(d))
+                            )(_ => ())
                     )
                   )
           }
@@ -2624,28 +2681,47 @@ object Tournaments {
                           settings = settings,
                           entry = Option.when(isJoining)(TournamentEntry(joinWith.now()))
                         )
-                        val saving: Future[Tournament] = existing match {
+                        // The caller's lists, the game's and the competition's page come back with the save; a new
+                        // competition's page is named before its id is known, and read for the one the save made.
+                        val lists = Seq(
+                          Listed.MyTournaments,
+                          Listed.MyEndedTournaments(Store.endedFrame.now()),
+                          Listed.Tournaments(game.gameId),
+                          Listed.TournamentScreen(gameId = game.gameId, tournamentId = existing.map(_.tournamentId))
+                        )
+                        def saving(include: Seq[Listed]): Future[Acted[Tournament]] = existing match {
                             case Some(t) =>
                                 ApiClient.updateTournament(
                                   gameId = t.gameId,
                                   tournamentId = t.tournamentId,
-                                  request = request
+                                  request = request,
+                                  include = include
                                 )
-                            case None => ApiClient.createTournament(game.gameId, request)
+                            case None => ApiClient.createTournament(game.gameId, request, include)
                         }
-                        // Where the save was asked from. The answer takes the player to the tournament only if they
-                        // are still there, and is dropped whole after a sign-out: it is not the next player's.
-                        val from = Store.page.now()
-                        Store.runSignedIn(saving, busy) { saved =>
-                            Store.reloadMyTournaments()
-                            Store.reloadTournaments(game.gameId)
-                            if (Store.page.now() == from) {
+                        def pageOf(saved: Tournament) = Store.Page.OneTournament(saved.gameId, saved.tournamentId)
+                        // The answer takes the player to the tournament only if they are still where the save was
+                        // asked from, and is dropped whole after a sign-out: it is not the next player's.
+                        Store.runSignedIn(
+                          Store
+                              .act(
+                                action = saving,
+                                lists = lists,
+                                goTo = _.map(pageOf),
+                                // After the move, which forgets the invitee as it leaves the game's screen, and before
+                                // the page is drawn, which takes it.
+                                beforeCommit = {
+                                    case Success(Some(saved)) if Store.page.now() == pageOf(saved) =>
+                                        Store.invitee.set(asked)
+                                    case _ => ()
+                                }
+                              )
+                              .collect { case Some(saved) => saved },
+                          busy
+                        ) { saved =>
+                            if (Store.page.now() == pageOf(saved)) {
                                 if (existing.isDefined) Views.announce("Changes saved.")
                                 onSaved()
-                                Store.show(Store.Page.OneTournament(saved.gameId, saved.tournamentId))
-                                // After the navigation, which forgets the invitee as it leaves the game's screen.
-                                Store.invitee.set(asked)
-                                Store.reloadTournament(saved.gameId, saved.tournamentId)
                             }
                         }
                     }
@@ -2710,9 +2786,10 @@ object Tournaments {
                         val call =
                             if (on) ApiClient.offerTournamentModel(game.gameId, m.tournamentModelId)
                             else ApiClient.withdrawTournamentModel(game.gameId, m.tournamentModelId)
-                        Store.run(call, busy) { _ =>
+                        // Answered with the formats the game now offers, which is the list it changed.
+                        Store.runSignedIn(call, busy) { offered =>
                             said.set(if (on) s"${m.name} is offered." else s"${m.name} is no longer offered.")
-                            Store.reloadTournamentModels(game.gameId)
+                            Store.formatsOffered(game.gameId, offered)
                         }
                     }
                     li(

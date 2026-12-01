@@ -578,6 +578,11 @@ class FormatSpec extends FunSuite {
         assertEquals(read[Seq[ListedAnswer]](write[Seq[ListedAnswer]](answers)), answers)
         assertEquals(answers.map(_.listed).distinct.size, answers.size)
         assertEquals(read[Read[Int]](write[Read[Int]](failed)), failed)
+        // Untagged on the wire, as a route's own error body is.
+        assertEquals(
+          ujson.read(write[Read[Int]](failed)),
+          ujson.Obj("failed" -> ujson.Obj("status" -> 404, "message" -> "there is no such competition"))
+        )
 
         val withResult = Acted(result = Some(GameId(7)), lists = answers.take(2))
         assertEquals(read[Acted[GameId]](write[Acted[GameId]](withResult)), withResult)

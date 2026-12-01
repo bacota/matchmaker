@@ -193,7 +193,7 @@ object Router {
              * `/me/tournaments/ended`'s `frame`, a day if not given. `completed=none` leaves the completed
              * list out, for a screen that shows none of the caller's, and `games=none` the games, for a
              * reload because a match has ended. The per-list routes stay, for each
-             * section's refresh, its paging, and the reloads after an action. */
+             * section's refresh and its paging; an action reads them back with `include`. */
             case ("GET", "me" :: "home" :: Nil) =>
                 def home(query: Option[CompletedQuery]): IO[Response] =
                     withSection(request, "games")(withGames =>
@@ -780,7 +780,7 @@ object Router {
                 )
 
             /* A competition's page in one request: its detail, and what its Edit form and Enter row
-             * need. The per-section routes stay, for the reloads after the page's actions. */
+             * need. The per-section routes stay, for its sections' refreshes; its actions read it back with `include`. */
             case ("GET", "games" :: gameId :: "tournaments" :: tid :: "screen" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
                     gameScope(services, request).flatMap(games =>

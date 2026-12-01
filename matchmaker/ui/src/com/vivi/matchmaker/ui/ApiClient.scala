@@ -414,82 +414,143 @@ object ApiClient {
     def tournamentScreen(gameId: GameId, tournamentId: TournamentId): Future[TournamentJson.TournamentScreen] =
         get[TournamentJson.TournamentScreen](tournamentPath(gameId, tournamentId) + "/screen")
 
-    def createTournament(gameId: GameId, request: TournamentRequest): Future[Tournament] =
-        send[Tournament](
+    def createTournament(gameId: GameId, request: TournamentRequest, include: Seq[Listed]): Future[Acted[Tournament]] =
+        acting[Tournament](
           method = HttpMethod.POST,
           path = s"/games/${gameId.value}/tournaments",
-          body = Some(write(request))
+          body = Some(write(request)),
+          include = include
         )
 
-    def updateTournament(gameId: GameId, tournamentId: TournamentId, request: TournamentRequest): Future[Tournament] =
-        send[Tournament](
+    def updateTournament(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        request: TournamentRequest,
+        include: Seq[Listed]
+    ): Future[Acted[Tournament]] =
+        acting[Tournament](
           method = HttpMethod.PUT,
           path = tournamentPath(gameId, tournamentId),
-          body = Some(write(request))
+          body = Some(write(request)),
+          include = include
         )
 
     /** One of the owner's steps through a tournament's life: `open` or `start`. */
-    def tournamentStep(gameId: GameId, tournamentId: TournamentId, step: String): Future[Tournament] =
-        send[Tournament](method = HttpMethod.POST, path = s"${tournamentPath(gameId, tournamentId)}/$step", body = None)
-
-    def inviteToTournament(gameId: GameId, tournamentId: TournamentId, playerId: PlayerId): Future[Unit] =
-        sendUnit(
+    def tournamentStep(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        step: String,
+        include: Seq[Listed]
+    ): Future[Acted[Tournament]] =
+        acting[Tournament](
           method = HttpMethod.POST,
-          path = s"${tournamentPath(gameId, tournamentId)}/invitations",
-          body = Some(write(TournamentJson.TournamentInvite(playerId)))
+          path = s"${tournamentPath(gameId, tournamentId)}/$step",
+          body = None,
+          include = include
         )
 
-    def revokeTournamentInvitation(gameId: GameId, tournamentId: TournamentId, playerId: PlayerId): Future[Unit] =
-        sendUnit(
+    def inviteToTournament(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        playerId: PlayerId,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
+          method = HttpMethod.POST,
+          path = s"${tournamentPath(gameId, tournamentId)}/invitations",
+          body = Some(write(TournamentJson.TournamentInvite(playerId))),
+          include = include
+        )
+
+    def revokeTournamentInvitation(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        playerId: PlayerId,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.DELETE,
           path = s"${tournamentPath(gameId, tournamentId)}/invitations/${playerId.value}",
-          body = None
+          body = None,
+          include = include
+        )
+
+    /** Turns down every invitation to the competition that is the caller's to answer -- their own, and in a character
+      * game each of their characters' -- in one request.
+      */
+    def declineInvitations(gameId: GameId, tournamentId: TournamentId, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
+          method = HttpMethod.POST,
+          path = s"${tournamentPath(gameId, tournamentId)}/invitations/decline",
+          body = None,
+          include = include
         )
 
     /** Invites a character, in a character game: whoever owns it when they answer may enter with it. */
     def inviteCharacterToTournament(
         gameId: GameId,
         tournamentId: TournamentId,
-        characterId: CharacterId
-    ): Future[Unit] =
-        sendUnit(
+        characterId: CharacterId,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/character-invitations",
-          body = Some(write(TournamentJson.TournamentCharacterInvite(characterId)))
+          body = Some(write(TournamentJson.TournamentCharacterInvite(characterId))),
+          include = include
         )
 
     /** Takes a character's invitation back, or -- for the character's owner -- turns it down. */
     def revokeTournamentCharacterInvitation(
         gameId: GameId,
         tournamentId: TournamentId,
-        characterId: CharacterId
-    ): Future[Unit] =
-        sendUnit(
+        characterId: CharacterId,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.DELETE,
           path = s"${tournamentPath(gameId, tournamentId)}/character-invitations/${characterId.value}",
-          body = None
+          body = None,
+          include = include
         )
 
-    def enterTournament(gameId: GameId, tournamentId: TournamentId, characterId: Option[CharacterId]): Future[Entrant] =
-        send[Entrant](
+    def enterTournament(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        characterId: Option[CharacterId],
+        include: Seq[Listed]
+    ): Future[Acted[Entrant]] =
+        acting[Entrant](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/entries",
-          body = Some(write(TournamentJson.EnterRequest(characterId)))
+          body = Some(write(TournamentJson.EnterRequest(characterId))),
+          include = include
         )
 
-    def withdrawFromTournament(gameId: GameId, tournamentId: TournamentId, entrantId: EntrantId): Future[Unit] =
-        sendUnit(
+    def withdrawFromTournament(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        entrantId: EntrantId,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.DELETE,
           path = s"${tournamentPath(gameId, tournamentId)}/entries/${entrantId.value}",
-          body = None
+          body = None,
+          include = include
         )
 
     /** Begins the next round, for the tournament's round duration. */
-    def startRound(gameId: GameId, tournamentId: TournamentId): Future[TournamentJson.RoundStarted] =
-        send[TournamentJson.RoundStarted](
+    def startRound(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        include: Seq[Listed]
+    ): Future[Acted[TournamentJson.RoundStarted]] =
+        acting[TournamentJson.RoundStarted](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/rounds",
-          body = None
+          body = None,
+          include = include
         )
 
     def checkRound(gameId: GameId, tournamentId: TournamentId): Future[Unit] =
@@ -498,26 +559,34 @@ object ApiClient {
     /** The owner stopping a tournament: one not yet started is deleted -- which the screens call cancelling it -- and
       * one under way schedules no more matches, and finishes with the round being played.
       */
-    def stopTournament(gameId: GameId, tournamentId: TournamentId): Future[Unit] =
-        sendUnit(method = HttpMethod.POST, path = s"${tournamentPath(gameId, tournamentId)}/stop", body = None)
+    def stopTournament(gameId: GameId, tournamentId: TournamentId, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
+          method = HttpMethod.POST,
+          path = s"${tournamentPath(gameId, tournamentId)}/stop",
+          body = None,
+          include = include
+        )
 
-    def stopTournamentStage(gameId: GameId, tournamentId: TournamentId): Future[Unit] =
-        sendUnit(
+    def stopTournamentStage(gameId: GameId, tournamentId: TournamentId, include: Seq[Listed]): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/stop-repeating",
-          body = None
+          body = None,
+          include = include
         )
 
     def chooseRole(
         gameId: GameId,
         tournamentId: TournamentId,
         matchId: MatchId,
-        role: GameRoleId
-    ): Future[TournamentMatchView] =
-        send[TournamentMatchView](
+        role: GameRoleId,
+        include: Seq[Listed]
+    ): Future[Acted[TournamentMatchView]] =
+        acting[TournamentMatchView](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/matches/${matchId.value}/role",
-          body = Some(write(TournamentJson.ChooseRoleRequest(role)))
+          body = Some(write(TournamentJson.ChooseRoleRequest(role))),
+          include = include
         )
 
     /** A seat's ranking of a match's roles, best first, with its bids: empty for no preference. It replaces whatever
@@ -527,12 +596,14 @@ object ApiClient {
         gameId: GameId,
         tournamentId: TournamentId,
         matchId: MatchId,
-        preferences: List[RolePreference]
-    ): Future[SeatPreferences] =
-        send[SeatPreferences](
+        preferences: List[RolePreference],
+        include: Seq[Listed]
+    ): Future[Acted[SeatPreferences]] =
+        acting[SeatPreferences](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/matches/${matchId.value}/preferences",
-          body = Some(write(TournamentJson.PreferencesRequest(preferences)))
+          body = Some(write(TournamentJson.PreferencesRequest(preferences))),
+          include = include
         )
 
     /** An entry's standing ranking of the game's roles, best first, with its bids: empty for no preference. Each match
@@ -542,24 +613,28 @@ object ApiClient {
         gameId: GameId,
         tournamentId: TournamentId,
         entrantId: EntrantId,
-        preferences: List[RolePreference]
-    ): Future[EntryPreferences] =
-        send[EntryPreferences](
+        preferences: List[RolePreference],
+        include: Seq[Listed]
+    ): Future[Acted[EntryPreferences]] =
+        acting[EntryPreferences](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/entries/${entrantId.value}/preferences",
-          body = Some(write(TournamentJson.PreferencesRequest(preferences)))
+          body = Some(write(TournamentJson.PreferencesRequest(preferences))),
+          include = include
         )
 
     def decideMatch(
         gameId: GameId,
         tournamentId: TournamentId,
         matchId: MatchId,
-        ranks: List[EntrantRank]
-    ): Future[Unit] =
-        sendUnit(
+        ranks: List[EntrantRank],
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/matches/${matchId.value}/result",
-          body = Some(write(TournamentJson.DecideRequest(ranks)))
+          body = Some(write(TournamentJson.DecideRequest(ranks))),
+          include = include
         )
 
     /** The models a game's tournaments are made from. */
