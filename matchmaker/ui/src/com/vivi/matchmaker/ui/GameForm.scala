@@ -30,12 +30,18 @@ object GameForm {
         // As typed: blank is no preference.
         preferenceLevel: Var[String]
     )
+    /* A parameter's values are a list of rows of their own, held as Vars for the same reason as the parameters: typing
+     * in one does not rebuild the list. The default is the row itself rather than its text, so editing the default's
+     * value keeps it the default, and removing its row leaves the parameter with none. */
     private case class ParameterDraft(
         name: Var[String],
         displayName: Var[String],
-        values: Var[String],
-        default: Var[String]
+        values: Var[List[ValueDraft]],
+        default: Var[Option[ValueDraft]]
     )
+    private case class ValueDraft(value: Var[String], displayName: Var[String], comment: Var[String])
+
+    private def emptyValue: ValueDraft = ValueDraft(value = Var(""), displayName = Var(""), comment = Var(""))
 
     private def emptyRole: RoleDraft =
         RoleDraft(
@@ -45,8 +51,9 @@ object GameForm {
           roleType = Var(RoleType.Required),
           preferenceLevel = Var("")
         )
+    // A new parameter starts with one empty value, since a parameter with none is not offered.
     private def emptyParameter: ParameterDraft =
-        ParameterDraft(name = Var(""), displayName = Var(""), values = Var(""), default = Var(""))
+        ParameterDraft(name = Var(""), displayName = Var(""), values = Var(List(emptyValue)), default = Var(None))
 
     private def draftOf(role: GameRole): RoleDraft =
         RoleDraft(
@@ -57,59 +64,49 @@ object GameForm {
           preferenceLevel = Var(role.preferenceLevel.fold("")(_.toString))
         )
 
-    private def draftOf(parameter: GameParameter[String]): ParameterDraft =
+    private def draftOf(parameter: GameParameter[String]): ParameterDraft = {
+        val values = parameter.values.toList.map(draftOf)
         ParameterDraft(
           name = Var(parameter.name),
           displayName = Var(parameter.displayName),
-          values = Var(parameter.values.map(valueText).mkString(", ")),
-          default = Var(parameter.defaultValue.getOrElse(""))
+          values = Var(values),
+          default = Var(parameter.defaultValue.flatMap(d => values.find(_.value.now() == d)))
         )
-
-    /** One of a parameter's values as the values box shows it: the value alone where players are shown it as it is,
-      * else `value = display name`, followed by `# comment` where it has one.
-      */
-    private[ui] def valueText(value: GameParameterValue[?]): String = {
-        val raw = value.value.toString
-        val shown = if (value.displayName == raw) raw else s"$raw = ${value.displayName}"
-        value.comment.fold(shown)(c => s"$shown # $c")
     }
 
-    /** One of a parameter's values as typed: the value, what players are shown for it and the note after it.
+    /* A display name that is the value itself is shown blank, as it would have been typed: left blank, a value is shown
+     * as it is. */
+    private def draftOf(value: GameParameterValue[String]): ValueDraft =
+        ValueDraft(
+          value = Var(value.value),
+          displayName = Var(if (value.displayName == value.value) "" else value.displayName),
+          comment = Var(value.comment.getOrElse(""))
+        )
+
+    /** One of a parameter's values as typed into its row: the value, what players are shown for it and the note after
+      * it.
       *
       * Not a tuple of strings, which could be swapped without the compiler noticing.
       */
     private[ui] case class TypedValue(value: String, displayName: String, comment: Option[String])
 
-    /** The possible values of a parameter, as typed: one comma-separated list, because a parameter with three values is
-      * a sentence an admin can type and a list of three inputs is not. A value shown under another name is followed by
-      * `=` and that name, `3x3 = Small`; without one, or with a blank one, it is shown as it is. A comment comes last,
-      * after `#`: `3x3 = Small # for beginners`. Split at the first `#`, then the first `=` before it, so a comment may
-      * hold either and a display name may hold `=`; a comment cannot hold a comma, which ends the value.
+    /** A parameter's value rows as its values, or what is wrong with them. A row left wholly blank is one the admin
+      * added and did not fill in, and is dropped; a row with a display name or a note and no value is answered, since
+      * dropping it would lose what was typed. Each part is trimmed; a blank display name is the value, and a blank note
+      * is none.
       */
-    private[ui] def splitValues(raw: String): Seq[TypedValue] =
-        raw
-            .split(',')
-            .map(_.trim)
-            .filter(_.nonEmpty)
-            .toSeq
-            .map { typed =>
-                val (named, comment) = typed.split("#", 2) match {
-                    case Array(before, after) => (before.trim, Option(after.trim).filter(_.nonEmpty))
-                    case _                    => (typed, None)
-                }
-                named.split("=", 2) match {
-                    case Array(value, shown) =>
-                        val v = value.trim
-                        TypedValue(
-                          value = v,
-                          displayName = Option(shown.trim).filter(_.nonEmpty).getOrElse(v),
-                          comment = comment
-                        )
-                    case _ => TypedValue(value = named, displayName = named, comment = comment)
-                }
-            }
-            .filter(_.value.nonEmpty)
-            .distinct
+    private[ui] def valuesOf(parameter: String, rows: Seq[TypedValue]): Either[String, Seq[TypedValue]] = {
+        val trimmed = rows.map(r =>
+            TypedValue(
+              value = r.value.trim,
+              displayName = r.displayName.trim,
+              comment = r.comment.map(_.trim).filter(_.nonEmpty)
+            )
+        )
+        val kept = trimmed.filterNot(r => r.value.isEmpty && r.displayName.isEmpty && r.comment.isEmpty)
+        if (kept.exists(_.value.isEmpty)) Left(ErrorText.gameForm.valueMissing(parameter = parameter))
+        else Right(kept.map(r => if (r.displayName.isEmpty) r.copy(displayName = r.value) else r))
+    }
 
     /** `formKey` tells this form's tips apart from another form's on the same page, since every tip is found by id. */
     private def roleEditor(formKey: String, roles: Var[List[RoleDraft]]): HtmlElement =
@@ -232,16 +229,7 @@ object GameForm {
                   caption = Labels.game.parameterDisplayName,
                   text = Tips.game.parameterDisplayName
                 )(input(controlled(value <-- draft.displayName.signal, onInput.mapToValue --> draft.displayName))),
-                tipField(
-                  id = s"$formKey-parameter-$i-values-tip",
-                  caption = Labels.game.parameterValues,
-                  text = Tips.game.parameterValues
-                )(input(controlled(value <-- draft.values.signal, onInput.mapToValue --> draft.values))),
-                tipField(
-                  id = s"$formKey-parameter-$i-default-tip",
-                  caption = Labels.game.parameterDefault,
-                  text = Tips.game.parameterDefault
-                )(input(controlled(value <-- draft.default.signal, onInput.mapToValue --> draft.default))),
+                valueEditor(formKey = formKey, index = i, parameter = draft),
                 button(
                   cls := "link",
                   aria.label <-- draft.name.signal.map(n =>
@@ -254,6 +242,106 @@ object GameForm {
               )
           }),
           button(cls := "link", Buttons.game.addParameter, onClick --> (_ => parameters.update(_ :+ emptyParameter)))
+        )
+
+    /** A parameter's values, a row each: the value, the name players are shown it under, a note, whether it is the
+      * default, and a bin to remove it. `+` adds a row.
+      *
+      * Rows are drawn again only when one is added or removed, and either one moves the focus: an added row gives it to
+      * its value box, a removed one to `+`, rather than letting it fall to the page.
+      */
+    private def valueEditor(formKey: String, index: Int, parameter: ParameterDraft): HtmlElement = {
+        val key = s"$formKey-parameter-$index"
+        val captionId = s"$key-values-caption"
+        // The row whose value box takes the focus once it is drawn: the one `+` has just added.
+        var toFocus: Option[ValueDraft] = None
+        val add = button(
+          tpe := "button",
+          cls := "link add-value",
+          aria.label <-- parameter.name.signal.map(n =>
+              if (n.trim.isEmpty) Buttons.game.addValueToUnnamed else Buttons.game.addValueNamed(parameter = n.trim)
+          ),
+          Buttons.game.addValue,
+          onClick --> { _ =>
+              val added = emptyValue
+              toFocus = Some(added)
+              parameter.values.update(_ :+ added)
+          }
+        )
+        def part(row: ValueDraft, caption: String, typed: Var[String], isFirst: Boolean): HtmlElement =
+            label(
+              cls := "value-part",
+              caption,
+              input(
+                controlled(value <-- typed.signal, onInput.mapToValue --> typed),
+                onMountCallback { ctx =>
+                    if (isFirst && toFocus.exists(_ eq row)) {
+                        toFocus = None
+                        ctx.thisNode.ref.focus()
+                    }
+                }
+              )
+            )
+        div(
+          cls := "parameter-values",
+          role := "group",
+          aria.labelledBy := captionId,
+          withTip(id = s"$key-values-tip", subject = Labels.game.parameterValues, text = Tips.game.parameterValues)(
+            span(cls := "group-caption", idAttr := captionId, Labels.game.parameterValues)
+          ),
+          children <-- parameter.values.signal.map(_.map { row =>
+              div(
+                cls := "value-row",
+                part(row = row, caption = Labels.game.value, typed = row.value, isFirst = true),
+                part(row = row, caption = Labels.game.valueDisplayName, typed = row.displayName, isFirst = false),
+                part(row = row, caption = Labels.game.valueNote, typed = row.comment, isFirst = false),
+                label(
+                  cls := "value-default",
+                  input(
+                    tpe := "radio",
+                    nameAttr := s"$key-default",
+                    checked <-- parameter.default.signal.map(_.exists(_ eq row)),
+                    onChange.mapToChecked --> (isChecked => if (isChecked) parameter.default.set(Some(row)))
+                  ),
+                  Labels.game.parameterDefault
+                ),
+                button(
+                  tpe := "button",
+                  cls := "link remove-value",
+                  aria.label <-- row.value.signal.map(typed =>
+                      if (typed.trim.isEmpty) Buttons.game.removeUnnamedValue
+                      else Buttons.game.removeValueNamed(value = typed.trim)
+                  ),
+                  binIcon(),
+                  onClick --> { _ =>
+                      parameter.values.update(_.filterNot(_ eq row))
+                      if (parameter.default.now().exists(_ eq row)) parameter.default.set(None)
+                      add.ref.focus()
+                  }
+                )
+              )
+          }),
+          add
+        )
+    }
+
+    /* A waste bin, drawn rather than an emoji so that it looks the same everywhere. Hidden from screen readers: the
+     * button it is on is named for what it removes. */
+    private def binIcon(): HtmlElement =
+        span(
+          cls := "bin-icon",
+          aria.hidden := true,
+          svg.svg(
+            svg.viewBox := "0 0 24 24",
+            svg.width := "20",
+            svg.height := "20",
+            svg.fill := "none",
+            svg.stroke := "currentColor",
+            svg.strokeWidth := "2",
+            svg.strokeLineCap := "round",
+            svg.strokeLineJoin := "round",
+            svg.path(svg.d := "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6")
+          )
         )
 
     /** The drafted roles as the model, or the first thing wrong with them.
@@ -413,29 +501,49 @@ object GameForm {
         }
 
     private def parametersOf(drafts: List[ParameterDraft]): Either[String, Seq[GameParameter[String]]] = {
-        val named = drafts
+        // A parameter without a name is a row the admin added and did not fill in, and is dropped with its values.
+        val typed = drafts
+            .filter(_.name.now().trim.nonEmpty)
             .map { d =>
                 val name = d.name.now().trim
-                GameParameter[String](
-                  gameId = GameId.unassigned,
-                  gameParameterId = GameParameterId(0),
-                  name = name,
-                  defaultValue = Option(d.default.now().trim).filter(_.nonEmpty),
-                  values = splitValues(d.values.now()).map(v =>
-                      GameParameterValue(
-                        gameId = GameId.unassigned,
-                        gameParameterId = GameParameterId(0),
-                        value = v.value,
-                        displayName = v.displayName,
-                        comment = v.comment
-                      )
-                  ),
-                  // Left blank, a parameter is shown by its name -- the server does the same.
-                  displayName = Option(d.displayName.now().trim).filter(_.nonEmpty).getOrElse(name)
+                val rows = d.values
+                    .now()
+                    .map(v =>
+                        TypedValue(
+                          value = v.value.now(),
+                          displayName = v.displayName.now(),
+                          comment = Some(v.comment.now())
+                        )
+                    )
+                valuesOf(parameter = name, rows = rows).map(values =>
+                    GameParameter[String](
+                      gameId = GameId.unassigned,
+                      gameParameterId = GameParameterId(0),
+                      name = name,
+                      // The row chosen, so always one of the values unless its value was left blank, which is none.
+                      defaultValue = d.default.now().map(_.value.now().trim).filter(_.nonEmpty),
+                      values = values.map(v =>
+                          GameParameterValue(
+                            gameId = GameId.unassigned,
+                            gameParameterId = GameParameterId(0),
+                            value = v.value,
+                            displayName = v.displayName,
+                            comment = v.comment
+                          )
+                      ),
+                      // Left blank, a parameter is shown by its name -- the server does the same.
+                      displayName = Option(d.displayName.now().trim).filter(_.nonEmpty).getOrElse(name)
+                    )
                 )
             }
-            .filter(_.name.nonEmpty)
-        val badDefault = named.find(p => p.defaultValue.exists(d => !p.values.exists(_.value == d)))
+        typed
+            .collectFirst { case Left(error) => error }
+            .toLeft(typed.collect { case Right(p) => p })
+            .flatMap(consistent)
+    }
+
+    /** The rules between parameters and between one parameter's values, which no single row can break alone. */
+    private def consistent(named: List[GameParameter[String]]): Either[String, Seq[GameParameter[String]]] = {
         val repeatedValue = named.find(p => p.values.map(_.value).distinct.sizeIs != p.values.size)
         val sameValueDisplayName = named.find(p => p.values.map(_.displayName).distinct.sizeIs != p.values.size)
         if (named.map(_.name).distinct.sizeIs != named.size) Left(ErrorText.gameForm.sameParameterName)
@@ -444,12 +552,7 @@ object GameForm {
         else if (repeatedValue.isDefined) Left(ErrorText.gameForm.repeatedValue(parameter = repeatedValue.get.name))
         else if (sameValueDisplayName.isDefined)
             Left(ErrorText.gameForm.sameValueDisplayName(parameter = sameValueDisplayName.get.name))
-        else
-            badDefault match {
-                case Some(p) =>
-                    Left(ErrorText.gameForm.defaultNotAValue(parameter = p.name, default = p.defaultValue.get))
-                case None => Right(named)
-            }
+        else Right(named)
     }
 
     /** The admin's game form, for creating one (`existing` is None) or editing one.
