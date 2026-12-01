@@ -402,8 +402,10 @@ class MatchRepo(session: Session[IO]) {
      * roles, or due to be created -- with no start, no urls and seats that may have no role yet, and
      * one cancelled in that time is over without ever having begun. None of those is a match a
      * player can open, and none is listed. */
-    private val selectActiveForPlayer =
-        sql"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
+    /* What both reads of the player's running seats select, and the joins that give it: every seat of each match, beside
+     * the player's own as `p`. No parameters, so that the two reads below can share it, as `overSeats` is shared. */
+    private val activeSeats: String =
+        s"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
                  (tn.owner = p.player_id) IS TRUE, m.start,
                  EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
                  p.participant_id, cp.character_id, p.is_pending, p.due,
@@ -412,7 +414,7 @@ class MatchRepo(session: Session[IO]) {
                  -- then, so it is null for every private match and is the field a Watch link
                  -- needs. The same column on every list, because who may watch does not depend on
                  -- which list the match is being read for.
-                 m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
+                 m.public_url, m.is_friendly, m.archived_at, ${ArchiveRepo.expired("m")}, m.settings,
                  m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
                  seat_cp.character_id, seat_char.name,
                  -- Whether its engine may be asked whether it has ended: see `MatchSeatRow`. Every five
@@ -440,6 +442,10 @@ class MatchRepo(session: Session[IO]) {
                  ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
           LEFT JOIN character seat_char
                  ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
+"""
+
+    private val selectActiveForPlayer =
+        sql"""#$activeSeats
           -- The caller's seat still being played, as the public list below has it: a player who is
           -- out of a match that is still running has finished with it, and it is among their
           -- completed matches, not here as well. That is also what makes the read a lookup: the
@@ -451,6 +457,20 @@ class MatchRepo(session: Session[IO]) {
           -- Ordered by the caller's own deadline, most urgent first, with NULLS LAST so matches
           -- with no deadline do not crowd out ones that have one; then by seat, so a match's
           -- rows arrive together and in a stable order.
+          ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
+            .query(seatRow *: (text.opt *: bool))
+            .map((row, statusUrl, isResultsAskable) =>
+                toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable)
+            )
+
+    /* The player's running seats in the matches named, unnested as (game, match) pairs, in the games the scope allows:
+     * what `selectActiveForPlayer` would show of them. For `POST /me/matches/check`, which reads again the matches a list
+     * reported as owed their ending; the index on participant(game_id, match_id) serves the pairs. */
+    private val selectActiveForPlayerAmong: Query[(PlayerId, GameScope, Arr[Int], Arr[Long]), MatchSeatRow] =
+        sql"""#$activeSeats
+          WHERE m.start IS NOT NULL AND p.player_id = $playerId AND p.completed_at IS NULL
+            AND m.completed_at IS NULL AND NOT m.is_cancelled AND ${SkunkCodecs.inGameScope("p.game_id")}
+            AND (p.game_id, p.match_id) IN (SELECT * FROM unnest(${_int4}, ${_int8}))
           ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
             .query(seatRow *: (text.opt *: bool))
             .map((row, statusUrl, isResultsAskable) =>
@@ -656,6 +676,25 @@ class MatchRepo(session: Session[IO]) {
     /** Every match the player is in that is still running, most urgent first, one row per seat. */
     def listActiveForPlayer(playerId: PlayerId, games: GameScope): IO[List[MatchSeatRow]] =
         session.execute(selectActiveForPlayer)((playerId, games))
+
+    /** The player's running seats in the matches named, one row per seat of each, as [[listActiveForPlayer]] reads
+      * them: a match named that the player is no longer playing, or that is outside the scope, is not read.
+      */
+    def listActiveForPlayerAmong(
+        playerId: PlayerId,
+        matches: List[(GameId, MatchId)],
+        games: GameScope
+    ): IO[List[MatchSeatRow]] =
+        if (matches.isEmpty) IO.pure(Nil)
+        else
+            session.execute(selectActiveForPlayerAmong)(
+              (
+                playerId,
+                games,
+                Arr.fromFoldable(matches.map(_._1.value)),
+                Arr.fromFoldable(matches.map(_._2.value))
+              )
+            )
 
     /** One window of the matches the player has finished, most recent first, one row per seat: see [[CompletedSpan]].
       */

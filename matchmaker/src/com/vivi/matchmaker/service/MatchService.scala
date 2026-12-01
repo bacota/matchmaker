@@ -185,13 +185,12 @@ class MatchService(
         else
             for {
                 rows <- forCaller(callerExternalId) { (repo, playerId) =>
-                    val runningIds = running.map(m => (m.gameId, m.matchId)).toSet
                     for {
-                        active <-
-                            if (running.isEmpty) IO.pure(Nil)
-                            else
-                                repo.listActiveForPlayer(playerId = playerId, games = games)
-                                    .map(_.filter(r => runningIds.contains((r.gameId, r.matchId))))
+                        active <- repo.listActiveForPlayerAmong(
+                          playerId = playerId,
+                          matches = running.map(m => (m.gameId, m.matchId)).distinct,
+                          games = games
+                        )
                         over <- repo.listCompletedForPlayerAmong(
                           playerId = playerId,
                           matches = completed.map(m => (m.gameId, m.matchId)).distinct,
