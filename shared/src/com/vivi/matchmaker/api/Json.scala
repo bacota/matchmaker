@@ -128,6 +128,9 @@ object Json {
     given ReadWriter[CompletedFrame] =
         readwriter[String].bimap(_.code, code => CompletedFrame.fromCode(code).getOrElse(CompletedFrame.Day))
     given ReadWriter[CompletedPage] = macroRW
+    given ReadWriter[OwedMatch] = macroRW
+    given ReadWriter[RunningMatches] = macroRW
+    given ReadWriter[OwedChecked] = macroRW
     given ReadWriter[Match] = macroRW
 
     /** Structural twin of `Game` with the existential in `parameters` pinned to `String`.
@@ -405,8 +408,20 @@ object Json {
     /** A window of the caller's own completed list with the result rows of its matches, both measured from the page's
       * `asOf`: `/me/matches/completed`'s answer. A type of its own rather than a field on `CompletedPage`, which the
       * public and character lists share and which have no result rows to send.
+      *
+      * `owedResults` are the matches in the window that have no results yet, whose engines `POST /me/matches/check` may
+      * ask for them.
       */
-    case class MyCompletedPage(page: CompletedPage, results: Seq[ParticipantResultView])
+    case class MyCompletedPage(
+        page: CompletedPage,
+        results: Seq[ParticipantResultView],
+        owedResults: Seq[OwedMatch] = Seq.empty
+    )
+
+    /** `POST /me/matches/check`'s body: the running matches that may have ended, and the finished ones owed their
+      * results, as the caller's lists reported them. Each at most four.
+      */
+    case class OwedRequest(running: Seq[OwedMatch] = Seq.empty, completed: Seq[OwedMatch] = Seq.empty)
 
     // ---- archiving a completed match: the engine's four calls (archiving-matches-plan.md) ----
 
@@ -481,6 +496,7 @@ object Json {
     given ReadWriter[MatchResults] = macroRW
     given ReadWriter[ParticipantResultView] = macroRW
     given ReadWriter[MyCompletedPage] = macroRW
+    given ReadWriter[OwedRequest] = macroRW
 
     /** Another player's page as it is opened, in one answer: `GET /players/{playerId}/screen`. Their public matches
       * still running, and a window of those they have finished, as `/players/{playerId}/matches/completed` answers it.

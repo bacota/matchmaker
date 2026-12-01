@@ -345,17 +345,18 @@ object Views {
             input(controlled(value <-- nickname.signal, onInput.mapToValue --> nickname))
           ),
           busyButton(label = Buttons.register.create, disabledWhen = nickname.signal.map(_.trim.isEmpty)) { busy =>
-              // The main page's lists come back with the new player; the running matches are asked apart.
+              // The main page's lists, the running matches among them, come back with the new player.
               Store.run(
                 Store.act(
                   action = ApiClient.register(nickname.now().trim, _),
-                  lists = Seq(Store.homeListed(isWithGames = true))
+                  kind = ActionKind.Register,
+                  // Nothing is held yet for a new player: the main page they land on is where the click goes.
+                  extra = Seq(Store.homeListed(isWithGames = true))
                 ),
                 busy
               ) { registered =>
                   if (Store.isStillSignedInAs(signIn)) registered.foreach { player =>
                       Store.player.set(Store.PlayerState.Registered(player))
-                      Store.reloadActive()
                   }
               }
           }
@@ -476,16 +477,16 @@ object Views {
           )
         )
 
-    /* The game's screen and the due matches in one request, moving to the screen at once; the running matches apart,
-     * as the engines are asked about them there. Each section dims while its part is out. */
+    /* The game's screen and the due and running matches in one request, moving to the screen at once. Each section dims
+     * while its part is out. */
     private def reloadGamePage(gameId: GameId): Unit = {
         Store.show(Store.Page.OneGame(gameId), isAsked = true)
         val listed = Store.reloadListed(
-          Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now()), Listed.Due)
+          Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now()), Listed.Due, Listed.Running)
         )
         refresh(MatchSections.refreshingCompleted, () => listed)
         refresh(MatchSections.refreshingDue, () => listed)
-        refresh(MatchSections.refreshingActive, () => Store.reloadActive())
+        refresh(MatchSections.refreshingActive, () => listed)
     }
 
     private def menuItem(caption: String, target: Store.Page): HtmlElement = {

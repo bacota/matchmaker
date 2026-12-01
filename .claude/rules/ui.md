@@ -52,8 +52,14 @@ game on the player page once sent about sixteen `GET /games/{id}/challenges` a s
   sections' refreshes then ask their own routes, committed section by section.
 - An action asks for the lists it changes in its own request, through `Store.act`: it names them in `include` (a
   `Listed` each), and its answer -- a refusal's too -- carries them, committed section by section. Nothing reloads
-  after an action's answer. A click that changes nothing but reloads several lists asks `GET /me/lists` the same way
+  after an action's answer. A button's `include` comes from `Store.includeFor` and its action's `ActionKind`: what
+  `ActionEffects` says the action may change, kept to the lists the store holds. A button adds only the screen it goes
+  to (`extra`), never a list of its own. A click that changes nothing but reloads several lists asks `GET /me/lists` the same way
   (`Store.reloadListed`). A list a section's ↻ refreshes keeps its own route.
+- The one request a list's answer may set off is the follow-up that asks the engines, `Store.checkOwed`
+  (`POST /me/matches/check`): sent by `reloadEachAs` at most once per answer, only for what the sections it committed
+  report as owed (`Section.owed`), and never from a follow-up's own answer. A new list whose answer reports matches an
+  engine should be asked about gives its section an `owed`; nothing else sends a request from an answer.
 
 ## Captions sit beside their fields
 

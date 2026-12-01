@@ -93,9 +93,10 @@ object TournamentJson {
     )
     given ReadWriter[GameScreen] = macroRW
 
-    /** The main page's lists in one answer: `GET /me/home`. Every list but the caller (`/me`) and their running matches
-      * (`/me/matches`), which stay requests of their own.
+    /** The main page's lists in one answer: `GET /me/home`. Every list but the caller (`/me`), which stays a request of
+      * its own.
       *
+      * `running` is the caller's running matches as `/me/matches` answers them, with those that may have ended.
       * `completed` is the caller's completed window with its result rows, as `/me/matches/completed` answers it: every
       * game's, or one game's when the request names it; none when the request left it out (`completed=none`).
       * `myEndedTournaments` are those the caller owns that ended within the frame asked for, and `games` the active
@@ -103,6 +104,7 @@ object TournamentJson {
       */
     case class HomeScreen(
         due: Seq[MatchSummary],
+        running: RunningMatches,
         completed: Option[Json.MyCompletedPage] = None,
         myTournaments: Seq[TournamentSummary],
         myEndedTournaments: Seq[TournamentSummary],

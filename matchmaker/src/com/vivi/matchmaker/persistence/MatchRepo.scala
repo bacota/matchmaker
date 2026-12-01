@@ -261,10 +261,10 @@ class MatchRepo(session: Session[IO]) {
             AND (results_asked_at IS NULL OR results_asked_at < now() - $interval)
           RETURNING 1""".query(int4)
 
-    /** Claims the asking of the match's engine for its results, so that the completed list does not ask again for an
-      * hour, nor the active list for five minutes: answers whether the claim was this caller's, the match not having
-      * been asked about within `window`. A claim rather than a plain stamp, so that two lists loaded at once, which
-      * both read the match as askable, do not both ask.
+    /** Claims the asking of the match's engine for its results, so that it is not asked again for an hour about a
+      * finished match, nor for five minutes about a running one: answers whether the claim was this caller's, the match
+      * not having been asked about within `window`. A claim rather than a plain stamp, so that two checks at once
+      * (`POST /me/matches/check`), which both read the match as askable, do not both ask.
       */
     def claimResultsAsked(gameId: GameId, matchId: MatchId, window: Duration): IO[Boolean] =
         session.option(updateResultsAsked)((gameId, matchId, window)).map(_.isDefined)
@@ -452,17 +452,10 @@ class MatchRepo(session: Session[IO]) {
                 toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable)
             )
 
-    /* One window of the player's finished matches: the seats they finished with from `from`, up to
-     * but not including `until` -- by the seat's own
-     * `completed_at`, and in the games its scope allows. Served by the index on
-     * participant(player_id, completed_at).
-     *
-     * Not a cancelled match: one called off was never finished, and is not listed as though it had
-     * been. Its seats are retired, so it is not among the running matches either.
-     *
-     * Most recently finished first -- a history read from the top. */
-    private val selectOverForPlayer =
-        sql"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
+    /* What both reads of the player's finished seats select, and the joins that give it: every seat of each match, beside
+     * the player's own as `p`. No parameters, so that the two reads below can share it. */
+    private val overSeats: String =
+        s"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
                  (tn.owner = p.player_id) IS TRUE, m.start,
                  EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
                  p.participant_id, cp.character_id, p.is_pending, p.due,
@@ -471,7 +464,7 @@ class MatchRepo(session: Session[IO]) {
                  -- then, so it is null for every private match and is the field a Watch link
                  -- needs. The same column on every list, because who may watch does not depend on
                  -- which list the match is being read for.
-                 m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
+                 m.public_url, m.is_friendly, m.archived_at, ${ArchiveRepo.expired("m")}, m.settings,
                  m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
                  seat_cp.character_id, seat_char.name,
                  -- Whether its engine may be asked for results it has none of: see `MatchSeatRow`.
@@ -490,9 +483,36 @@ class MatchRepo(session: Session[IO]) {
                  ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
           LEFT JOIN character seat_char
                  ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
+"""
+
+    /* One window of the player's finished matches: the seats they finished with from `from`, up to
+     * but not including `until` -- by the seat's own
+     * `completed_at`, and in the games its scope allows. Served by the index on
+     * participant(player_id, completed_at).
+     *
+     * Not a cancelled match: one called off was never finished, and is not listed as though it had
+     * been. Its seats are retired, so it is not among the running matches either.
+     *
+     * Most recently finished first -- a history read from the top. */
+    private val selectOverForPlayer =
+        sql"""#$overSeats
           WHERE m.start IS NOT NULL AND p.player_id = $playerId AND ${SkunkCodecs.inGameScope("p.game_id")}
             AND p.completed_at >= $instant AND p.completed_at < $instant
             AND NOT m.is_cancelled
+          ORDER BY p.completed_at DESC, m.start DESC, m.match_id, seat.participant_id"""
+            .query(seatRow *: (text.opt *: bool))
+            .map((row, statusUrl, isResultsAskable) =>
+                toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable)
+            )
+
+    /* The player's finished seats in the matches named, unnested as (game, match) pairs, in the games the scope allows:
+     * what `selectOverForPlayer` would show of them, whatever window they fall in. For `POST /me/matches/check`, which
+     * reads again the matches a list reported as owed their results. */
+    private val selectOverForPlayerAmong: Query[(PlayerId, GameScope, Arr[Int], Arr[Long]), MatchSeatRow] =
+        sql"""#$overSeats
+          WHERE m.start IS NOT NULL AND p.player_id = $playerId AND ${SkunkCodecs.inGameScope("p.game_id")}
+            AND p.completed_at IS NOT NULL AND NOT m.is_cancelled
+            AND (p.game_id, p.match_id) IN (SELECT * FROM unnest(${_int4}, ${_int8}))
           ORDER BY p.completed_at DESC, m.start DESC, m.match_id, seat.participant_id"""
             .query(seatRow *: (text.opt *: bool))
             .map((row, statusUrl, isResultsAskable) =>
@@ -637,6 +657,26 @@ class MatchRepo(session: Session[IO]) {
     def listCompletedForPlayer(playerId: PlayerId, span: CompletedSpan): IO[List[MatchSeatRow]] =
         session
             .execute(selectOverForPlayer)((playerId, span.games, span.from, span.until))
+
+    /** The player's finished seats in the matches named, one row per seat of each, as [[listCompletedForPlayer]] reads
+      * them but in whatever window they fall: a match named that the player has no finished seat in, or that is outside
+      * the scope, is not read.
+      */
+    def listCompletedForPlayerAmong(
+        playerId: PlayerId,
+        matches: List[(GameId, MatchId)],
+        games: GameScope
+    ): IO[List[MatchSeatRow]] =
+        if (matches.isEmpty) IO.pure(Nil)
+        else
+            session.execute(selectOverForPlayerAmong)(
+              (
+                playerId,
+                games,
+                Arr.fromFoldable(matches.map(_._1.value)),
+                Arr.fromFoldable(matches.map(_._2.value))
+              )
+            )
 
     /** The public matches one player is in that are still running, one row per seat.
       *
@@ -941,8 +981,8 @@ class MatchRepo(session: Session[IO]) {
 
 object MatchRepo {
 
-    /* How long after its engine was asked for its results a match may be asked again: by the active list, for a match
-     * still running, and by the completed list, for one missing its results. The same windows as the `interval`s in
+    /* How long after its engine was asked for its results a match may be asked again: for a match still running, and for
+     * one missing its results. The same windows as the `interval`s in
      * `selectActiveForPlayer` and `selectOverForPlayer`, which choose what to ask about; these decide who asks. */
     val ActiveResultsAskWindow: Duration = Duration.ofMinutes(5)
     val CompletedResultsAskWindow: Duration = Duration.ofHours(1)
@@ -1014,8 +1054,9 @@ object MatchRepo {
         // The character in that seat, in a character game.
         seatCharacter: Option[CharacterName] = None,
         // On the caller's own lists only: where its engine is asked about the match, and whether it may be asked now --
-        // it was created there, and has not been asked lately. The completed list asks for results the match has none
-        // of, at most hourly; the active list whether it has ended, every five minutes.
+        // it was created there, and has not been asked lately. A finished match is asked for results it has none of, at
+        // most hourly; a running one whether it has ended, every five minutes. The lists only report it; the asking is
+        // `POST /me/matches/check`'s.
         statusUrl: Option[String] = None,
         isResultsAskable: Boolean = false
     )

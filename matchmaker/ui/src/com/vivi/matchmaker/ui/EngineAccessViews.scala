@@ -64,7 +64,7 @@ object EngineAccessViews {
                   val sent = code.now()
                   // The barred games come back with it, so what the code opened is shown as it is said.
                   Store.runSignedIn(
-                    Store.act(action = ApiClient.redeemAccessCode(sent, _), lists = Seq(Listed.BarredGames)),
+                    Store.act(action = ApiClient.redeemAccessCode(sent, _), kind = ActionKind.RedeemAccessCode),
                     busy
                   ) { answer =>
                       val opened = answer.getOrElse(RedeemedAccess(Nil))
@@ -198,7 +198,8 @@ object EngineAccessViews {
                         Store.runSignedIn(
                           Store.act(
                             action = ApiClient.setRestricted(gameId, on, _),
-                            lists = Seq(Store.engineAccessListed(gameId))
+                            kind = ActionKind.RestrictEngine,
+                            gameId = Some(gameId)
                           ),
                           busy
                         ) { _ =>
@@ -239,7 +240,8 @@ object EngineAccessViews {
                             Store.runSignedIn(
                               Store.act(
                                 action = ApiClient.revokeEngineAccess(gameId, listed.player.playerId, _),
-                                lists = Seq(Store.engineAccessListed(gameId))
+                                kind = ActionKind.RevokeEngineAccess,
+                                gameId = Some(gameId)
                               ),
                               busy
                             ) { _ =>
@@ -270,7 +272,8 @@ object EngineAccessViews {
                   Store.runSignedIn(
                     Store.act(
                       action = ApiClient.grantEngineAccess(gameId, sent, _),
-                      lists = Seq(Store.engineAccessListed(gameId))
+                      kind = ActionKind.LetIntoEngine,
+                      gameId = Some(gameId)
                     ),
                     busy
                   ) { _ =>
@@ -303,7 +306,8 @@ object EngineAccessViews {
                             Store.runSignedIn(
                               Store.act(
                                 action = ApiClient.revokeAccessCode(gameId, c.codeId, _),
-                                lists = Seq(Store.engineAccessListed(gameId))
+                                kind = ActionKind.RevokeAccessCode,
+                                gameId = Some(gameId)
                               ),
                               busy
                             ) { _ =>
@@ -401,7 +405,8 @@ object EngineAccessViews {
                   Store.runSignedIn(
                     Store.act(
                       action = ApiClient.createAccessCode(gameId, request, _),
-                      lists = Seq(Store.engineAccessListed(gameId))
+                      kind = ActionKind.MakeAccessCode,
+                      gameId = Some(gameId)
                     ),
                     busy
                   ) { made =>

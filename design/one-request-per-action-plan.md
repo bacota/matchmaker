@@ -337,7 +337,10 @@ earlier plan's note on post-action reloads is superseded.
   standings and role choices are worked out on the server; computing them again in the UI would be a second copy that
   drifts from the first.
 - **The server deciding which lists an action changes.** It is more correct in principle, but it needs a mapping per
-  action on the server, and today's lists are already chosen in the UI. The UI keeps choosing.
+  action on the server, and today's lists are already chosen in the UI. The UI keeps choosing. *Since then:*
+  design/action-effects-table-plan.md put that knowledge in one shared table, `ActionEffects`, which
+  `ActionEffectsSpec` checks against what each action really changes; the UI builds `include` from it, keeping the
+  lists it holds.
 - **A general batch route** (`POST /batch` with several requests in one). Each request in it would need its own
   authorization and error handling, and it would reorder writes and reads in ways the routes do not expect. Naming
   lists to read after one action is the narrow form of it that is needed.

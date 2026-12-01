@@ -165,7 +165,7 @@ try:
         assert status in (200, 201), (status, chosen)
         # And the engine's game is made after the last role is chosen: a match is listed as active once it has.
         def listed():
-            active = call("GET", MM + "/me/matches", headers=as_player(alice))[1]
+            active = call("GET", MM + "/me/matches", headers=as_player(alice))[1]["matches"]
             return match_id if any(m["matchId"] == match_id for m in active) else None
         return eventually(listed, "the engine's game for the challenge")
 

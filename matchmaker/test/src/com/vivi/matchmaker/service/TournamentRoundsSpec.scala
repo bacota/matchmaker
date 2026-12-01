@@ -1113,10 +1113,11 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         )
     }
 
-    // A match whose results callback was lost is still listed as running. Reading that list asks its engine, finds it
-    // over, and completes it there and then -- results, and the tournament moved on -- instead of offering a turn in it.
+    // A match whose results callback was lost is still listed as running. The list reports it, the follow-up asks its
+    // engine, finds it over, and completes it there and then -- results, and the tournament moved on -- instead of
+    // leaving a turn offered in it.
     test(
-      "a match the engine says is over is completed when its player's active list is read, and its tournament ends"
+      "a match the engine says is over is completed by the follow-up to its player's running list, and its tournament ends"
     ) {
         val (listed, unfinished, status) = run(for {
             f <- started(n = 2, roles = false)
@@ -1137,7 +1138,14 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
                 )
               )
             )
-            listed <- f.w.services.matches.active(f.players.head.externalId, GameScope.All)
+            reported <- f.w.services.matches.running(f.players.head.externalId, GameScope.All)
+            _ <- f.w.services.matches.checkOwed(
+              callerExternalId = f.players.head.externalId,
+              games = GameScope.All,
+              running = reported.mayHaveEnded,
+              completed = Nil
+            )
+            listed <- f.w.services.matches.running(f.players.head.externalId, GameScope.All).map(_.matches)
             unfinished <- round(f)
             d <- detail(f)
         } yield (listed, unfinished, d.summary.tournament.status))

@@ -71,6 +71,11 @@ case class CompletedPage(
 )
 
 /** A window of the caller's own completed list and the result rows of the matches in it, both measured from the page's
-  * `asOf`, so that the table under each match is the one it finished with.
+  * `asOf`, so that the table under each match is the one it finished with; and the matches in it that are owed their
+  * results, whose engines the caller may ask with `POST /me/matches/check`.
   */
-case class CompletedWithResults(page: CompletedPage, results: List[ParticipantResult])
+case class CompletedWithResults(
+    page: CompletedPage,
+    results: List[ParticipantResult],
+    owedResults: List[OwedMatch] = Nil
+)

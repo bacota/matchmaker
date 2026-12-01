@@ -843,7 +843,7 @@ object GameForm {
                         Store
                             .act(
                               action = ApiClient.createGame(game, Option(apiKey.now().trim).filter(_.nonEmpty), _),
-                              lists = Seq(Listed.Games)
+                              kind = ActionKind.SaveGame
                             )
                             .collect { case Some(saved) => saved },
                         busy

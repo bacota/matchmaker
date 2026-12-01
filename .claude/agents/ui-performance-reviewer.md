@@ -38,8 +38,21 @@ even those files. Scratch scripts go in a temporary directory, never in the repo
 Read `CLAUDE.md` and `.claude/rules/ui.md` ("Fetches go through the store"). Then read the parts of `Store.scala` that
 every request goes through: `show` (what each `Page` asks for on arrival), `loadAll`, `loadScreen` and the screen loads
 built on it (`loadGameScreen`, `loadHome`, `loadTournamentScreen`, the player and character screens), `load`, `reload`,
-`reloadEachAs`, `gated` and `Coalescer`, and `setActive`'s cascade. `ApiClient.scala` lists every route the UI can ask
-for.
+`reloadEachAs`, `gated` and `Coalescer`, and `checkOwed`, the follow-up `reloadEachAs` sends. `ApiClient.scala` lists
+every route the UI can ask for.
+
+### The two documented exceptions
+
+Two extra requests are part of the design (design/engine-checks-follow-up-plan.md). Report them as documented, not as
+faults:
+
+- **`/me` before `/me/home` at a page load or sign-in.** Its 403 is how an unregistered player is recognised, so it
+  stays its own request: a page load is two.
+- **The follow-up, `POST /me/matches/check`,** after an answer whose lists report a match an engine should be asked
+  about (`mayHaveEnded` on the running list, `owedResults` on the caller's history). One, at most, per answer.
+
+A follow-up sent when the answer before it reported nothing owed, a second follow-up from one answer, or a follow-up
+sent from a follow-up's own answer is a finding.
 
 Work out the scope. If you were given one — a range of commits, files, screens, or a sweep — use it. Otherwise,
 review what the checked-out branch has gained since your last review:
@@ -56,7 +69,7 @@ review what the checked-out branch has gained since your last review:
    range — for example "the last 5 commits", "since <hash>", or a sweep.
 
 Uncommitted work is reviewed only when asked for. Review the screens and buttons the change touches, and every path
-that reaches the code it changed — a change to `Store.show` or `setActive` touches every screen — not the whole UI,
+that reaches the code it changed — a change to `Store.show` or `reloadEachAs` touches every screen — not the whole UI,
 unless a sweep was asked for. A sweep covers every `Page` in `Store.show`, sign-in and a page load while signed in,
 and every button that calls the API.
 
@@ -67,11 +80,15 @@ For each page load, navigation and click in scope, trace what it sends, to the e
 - **Navigation.** What `Store.show` does for the `Page`, plus anything the screen's views fetch when they mount. A
   screen that opens with two calls, or one call and an `onMountCallback` fetch, sends two.
 - **Clicks.** The action's own request, then everything its `onComplete` or `Store.run` continuation asks for:
-  `reload…`, `refresh…`, `load…`, `Store.show`, `loadHome`, `setActive`. Follow each into the store: a reload that ends
-  in `setActive` sets off its cascade, and one that ends in `loadHome` with a game screen's history may ask for more.
-  An action goes through `Store.act`, naming in `include` the lists it changes, and its answer carries them: the shapes
-  to look for are a click whose `Store.act` leaves out a list the action changes, followed by a reload of that list,
-  and an action still called without `Store.act` -- a bare `ApiClient` call followed by reloads.
+  `reload…`, `refresh…`, `load…`, `Store.show`, `loadHome`. Follow each into the store: an answer whose sections report
+  matches owed sets off the follow-up (`checkOwed`), and a reload that ends in `loadHome` with a game screen's history
+  may ask for more.
+  An action goes through `Store.act` with its `ActionKind`, and its `include` is built by `Store.includeFor` from
+  `ActionEffects`; its answer carries the lists. A finding: an action whose `include` is written by hand rather than
+  built by `includeFor` (a button's `extra` names only the screen it goes to), a reload after an action's answer, and
+  an action still called without `Store.act` -- a bare `ApiClient` call followed by reloads. A list the screen shows
+  that an action changes but its `include` lacks is a gap in `ActionEffects`, which `ActionEffectsSpec` should have
+  caught: report it as that.
 - **Hidden repeats.** The same route asked twice by one click — once directly through `ApiClient` and once through the
   store, or once by `Store.show` and once by a separate reload. `Coalescer` merges asks for one list made while one is
   out, but a second ask after the first has answered is a second request, and two lists that share a route are not

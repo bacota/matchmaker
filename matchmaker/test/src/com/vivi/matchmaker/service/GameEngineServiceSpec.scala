@@ -597,10 +597,10 @@ class GameEngineServiceSpec extends PropertySuite {
                       settled = _ == TournamentMatchStatus.Due
                     )
                     stranded <- matchOf(fixture.game.gameId, matchId)
-                    before <- failing.matches.active(externalId, GameScope.All)
+                    before <- failing.matches.running(externalId, GameScope.All).map(_.matches)
                     _ <- working.rounds.createMatch(gameId = fixture.game.gameId, tournamentId = t, matchId = matchId)
                     created <- matchOf(fixture.game.gameId, matchId)
-                    after <- working.matches.active(externalId, GameScope.All)
+                    after <- working.matches.running(externalId, GameScope.All).map(_.matches)
                 } yield stranded.exists(m => m.status == MatchStatus.Due && m.playUrl.isEmpty) &&
                     before.isEmpty &&
                     created.exists(_.playUrl.contains("https://engine/play/1")) &&
@@ -1572,7 +1572,36 @@ class GameEngineServiceSpec extends PropertySuite {
         }
     }
 
-    /* The completed list's own repair: a match in the window it shows with no results is asked about,
+    /* What the UI does after reading the caller's history: the follow-up with the matches it reported owed their
+     * results. */
+    private def checkCompleted(services: Services[String], externalId: String): IO[OwedChecked] =
+        for {
+            history <- services.matches.completedWithResults(
+              callerExternalId = externalId,
+              games = GameScope.All,
+              query = CompletedQuery()
+            )
+            checked <- services.matches.checkOwed(
+              callerExternalId = externalId,
+              games = GameScope.All,
+              running = Nil,
+              completed = history.owedResults
+            )
+        } yield checked
+
+    /* And after reading the running list: the follow-up with the matches it reported may have ended. */
+    private def checkRunning(services: Services[String], externalId: String): IO[OwedChecked] =
+        for {
+            running <- services.matches.running(externalId, GameScope.All)
+            checked <- services.matches.checkOwed(
+              callerExternalId = externalId,
+              games = GameScope.All,
+              running = running.mayHaveEnded,
+              completed = Nil
+            )
+        } yield checked
+
+    /* The history's repair, through the follow-up: a match in the window it shows with no results is asked about,
      * and one whose engine has answered is not asked again for an hour. */
     private def finishedWithoutResults(mine: Participant, theirs: Participant): GameStatusResponse =
         GameStatusResponse(
@@ -1587,7 +1616,7 @@ class GameEngineServiceSpec extends PropertySuite {
           )
         )
 
-    property("the completed list asks the engine for a finished match's missing results, and shows them") {
+    property("the follow-up asks the engine for a finished match's missing results, and the history shows them") {
         forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
             (nickname, externalId, gameExternalId, otherExternalId) =>
                 val engine = StubEngine()
@@ -1608,9 +1637,12 @@ class GameEngineServiceSpec extends PropertySuite {
                       callerExternalId = externalId
                     )
                     _ <- IO { engine.status = statusWithResults(mine = mine, theirs = theirs) }
+                    checked <- checkCompleted(services, externalId)
                     listed <- services.matches.completed(externalId, GameScope.All).map(_.matches.toList)
                     recovered <- resultsOf(started)
-                } yield recovered.map(r => (r.participantId, r.rank, r.isWinner)).toSet == Set(
+                } yield checked == OwedChecked(isEnded = false, isRecovered = true) && recovered
+                    .map(r => (r.participantId, r.rank, r.isWinner))
+                    .toSet == Set(
                   (mine.participantId, 1, true),
                   (theirs.participantId, 2, false)
                 ) && listed.filter(_.matchId == started.matchId).map(m => (m.outcome, m.resultSummary)) ==
@@ -1640,9 +1672,9 @@ class GameEngineServiceSpec extends PropertySuite {
                       callerExternalId = externalId
                     )
                     // Answered, with nothing: recorded as asked.
-                    _ <- services.matches.completed(externalId, GameScope.All)
+                    _ <- checkCompleted(services, externalId)
                     _ <- IO { engine.status = statusWithResults(mine = mine, theirs = theirs) }
-                    _ <- services.matches.completed(externalId, GameScope.All)
+                    _ <- checkCompleted(services, externalId)
                     within <- resultsOf(started)
                     // An hour on, it is asked again, and this time the engine has them.
                     _ <- TestSession.resource.use(
@@ -1651,7 +1683,7 @@ class GameEngineServiceSpec extends PropertySuite {
                               WHERE match_id = ${SkunkIdCodecs.matchId}""".command
                       )(started.matchId)
                     )
-                    _ <- services.matches.completed(externalId, GameScope.All)
+                    _ <- checkCompleted(services, externalId)
                     later <- resultsOf(started)
                 } yield within.isEmpty && later.map(_.participantId).toSet == Set(
                   mine.participantId,
@@ -1687,19 +1719,20 @@ class GameEngineServiceSpec extends PropertySuite {
                       callerExternalId = externalId
                     )
                     _ <- IO { isDown = true }
-                    _ <- services.matches.completed(externalId, GameScope.All)
+                    _ <- checkCompleted(services, externalId)
                     // Back, with the results; but the match was asked about within the hour.
                     _ <- IO { isDown = false; engine.status = statusWithResults(mine = mine, theirs = theirs) }
-                    _ <- services.matches.completed(externalId, GameScope.All)
+                    _ <- checkCompleted(services, externalId)
                     after <- resultsOf(started)
                 } yield after.isEmpty
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }
 
-    /* The active list's repair: a running match that may have ended without matchmaker hearing is asked about, at most
-     * every five minutes, and one whose turn is somebody's and not yet run out is not asked about at all. */
-    property("the active list asks the engine about a match waiting on nobody, and not again for five minutes") {
+    /* The running list's repair, through the follow-up: a running match that may have ended without matchmaker hearing
+     * is asked about, at most every five minutes, and one whose turn is somebody's and not yet run out is not asked
+     * about at all. */
+    property("the follow-up asks the engine about a match waiting on nobody, and not again for five minutes") {
         forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
             (nickname, externalId, gameExternalId, otherExternalId) =>
                 val asked = java.util.concurrent.atomic.AtomicInteger(0)
@@ -1714,8 +1747,8 @@ class GameEngineServiceSpec extends PropertySuite {
                       otherExternalId = otherExternalId
                     )
                     (_, started, _, _) = seated
-                    _ <- services.matches.active(externalId, GameScope.All)
-                    _ <- services.matches.active(externalId, GameScope.All)
+                    _ <- checkRunning(services, externalId)
+                    _ <- checkRunning(services, externalId)
                     within = asked.get
                     _ <- TestSession.resource.use(
                       _.execute(
@@ -1723,14 +1756,15 @@ class GameEngineServiceSpec extends PropertySuite {
                               WHERE match_id = ${SkunkIdCodecs.matchId}""".command
                       )(started.matchId)
                     )
-                    listed <- services.matches.active(externalId, GameScope.All)
+                    _ <- checkRunning(services, externalId)
+                    listed <- services.matches.running(externalId, GameScope.All).map(_.matches)
                 } yield within == 1 && asked.get == 2 && listed.map(_.matchId) == List(started.matchId)
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }
 
-    // Both loads read the match as askable before either has stamped it; the stamp is a claim, so only one asks.
-    property("two loads of the active list at once ask the engine about a match only once") {
+    // Both lists report the match before either follow-up has stamped it; the stamp is a claim, so only one asks.
+    property("two follow-ups at once ask the engine about a match only once") {
         forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
             (nickname, externalId, gameExternalId, otherExternalId) =>
                 val asked = java.util.concurrent.atomic.AtomicInteger(0)
@@ -1744,16 +1778,28 @@ class GameEngineServiceSpec extends PropertySuite {
                       gameExternalId = gameExternalId,
                       otherExternalId = otherExternalId
                     )
+                    mine <- services.matches.running(externalId, GameScope.All)
+                    theirs <- services.matches.running(otherExternalId, GameScope.All)
                     _ <- (
-                      services.matches.active(externalId, GameScope.All),
-                      services.matches.active(otherExternalId, GameScope.All)
+                      services.matches.checkOwed(
+                        callerExternalId = externalId,
+                        games = GameScope.All,
+                        running = mine.mayHaveEnded,
+                        completed = Nil
+                      ),
+                      services.matches.checkOwed(
+                        callerExternalId = otherExternalId,
+                        games = GameScope.All,
+                        running = theirs.mayHaveEnded,
+                        completed = Nil
+                      )
                     ).parTupled
-                } yield asked.get == 1
+                } yield mine.mayHaveEnded.nonEmpty && theirs.mayHaveEnded.nonEmpty && asked.get == 1
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }
 
-    property("the active list does not ask the engine about a match whose turn is somebody's and not yet due") {
+    property("the running list does not report a match whose turn is somebody's and not yet due") {
         forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
             (nickname, externalId, gameExternalId, otherExternalId) =>
                 val asked = java.util.concurrent.atomic.AtomicInteger(0)
@@ -1774,13 +1820,15 @@ class GameEngineServiceSpec extends PropertySuite {
                               WHERE participant_id = ${SkunkIdCodecs.participantId}""".command
                       )(theirs.participantId)
                     )
-                    listed <- services.matches.active(externalId, GameScope.All)
-                } yield asked.get == 0 && listed.map(_.matchId) == List(started.matchId)
+                    listed <- services.matches.running(externalId, GameScope.All)
+                    _ <- checkRunning(services, externalId)
+                } yield asked.get == 0 && listed.mayHaveEnded.isEmpty &&
+                    listed.matches.map(_.matchId) == List(started.matchId)
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }
 
-    property("the active list completes a match whose engine says it is over, with its results") {
+    property("the follow-up completes a running match whose engine says it is over, with its results") {
         forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
             (nickname, externalId, gameExternalId, otherExternalId) =>
                 val engine = StubEngine()
@@ -1795,10 +1843,12 @@ class GameEngineServiceSpec extends PropertySuite {
                     )
                     (fixture, started, mine, theirs) = seated
                     _ <- IO { engine.status = statusWithResults(mine = mine, theirs = theirs) }
-                    listed <- services.matches.active(externalId, GameScope.All)
+                    checked <- checkRunning(services, externalId)
+                    listed <- services.matches.running(externalId, GameScope.All).map(_.matches)
                     ended <- matchOf(fixture.game.gameId, started.matchId)
                     recorded <- resultsOf(started)
-                } yield !listed.exists(_.matchId == started.matchId) && ended.exists(_.isCompleted) &&
+                } yield checked.isEnded && !listed
+                    .exists(_.matchId == started.matchId) && ended.exists(_.isCompleted) &&
                     recorded.map(_.participantId).toSet == Set(mine.participantId, theirs.participantId)
                 result.timeout(15.seconds).unsafeRunSync()
         }
@@ -2517,11 +2567,11 @@ class GameEngineServiceSpec extends PropertySuite {
                     (fixture, started, mine, _) = prepared
                     // Asked by the opponent, who has just moved and is waiting: it is the challenger's
                     // turn, and their deadline is the six minutes left of their budget from `second`.
-                    theirs <- services.matches.active(otherExternalId, GameScope.All)
+                    theirs <- services.matches.running(otherExternalId, GameScope.All).map(_.matches)
                     row = theirs.find(_.matchId == started.matchId).get
                     // And by the challenger, whose own row says the same thing about the same turn — the
                     // seat it is read from differs, the answer does not.
-                    ours <- services.matches.active(externalId, GameScope.All)
+                    ours <- services.matches.running(externalId, GameScope.All).map(_.matches)
                     mineRow = ours.find(_.matchId == started.matchId).get
                     participants <- participantsOf(started)
                     challengerDue = participants.find(_.participantId == mine.participantId).get.due
@@ -2561,7 +2611,7 @@ class GameEngineServiceSpec extends PropertySuite {
                       secondMoveAt = second
                     )
                     (_, started, mine, _) = prepared
-                    rows <- services.matches.active(otherExternalId, GameScope.All)
+                    rows <- services.matches.running(otherExternalId, GameScope.All).map(_.matches)
                     row = rows.find(_.matchId == started.matchId).get
                     byName = row.clocks.map(c => c.nickname -> c).toMap
                     participants <- participantsOf(started)
@@ -2607,7 +2657,7 @@ class GameEngineServiceSpec extends PropertySuite {
                       secondMoveAt = second
                     )
                     (_, started, _, _) = prepared
-                    rows <- services.matches.active(otherExternalId, GameScope.All)
+                    rows <- services.matches.running(otherExternalId, GameScope.All).map(_.matches)
                 } yield rows.find(_.matchId == started.matchId).exists(_.clocks.isEmpty)
                 result.timeout(15.seconds).unsafeRunSync()
         }
@@ -2689,7 +2739,7 @@ class GameEngineServiceSpec extends PropertySuite {
                       roundDuration = Some(Duration.ofHours(2))
                     )
                     (started, _) = made
-                    listed <- services.matches.active(externalId, GameScope.All)
+                    listed <- services.matches.running(externalId, GameScope.All).map(_.matches)
                     row = listed.find(_.matchId == started.matchId).get
                 } yield started.timeLimit.contains(Duration.ofHours(1)) &&
                     started.timeLimitKind == TimeLimitKind.Total &&
@@ -2874,7 +2924,7 @@ class GameEngineServiceSpec extends PropertySuite {
                     )
                     participants <- participantsOf(started)
                     due <- services.matches.due(externalId, GameScope.All)
-                    active <- services.matches.active(externalId, GameScope.All)
+                    active <- services.matches.running(externalId, GameScope.All).map(_.matches)
                 } yield !refreshed.isCompleted &&
                     participants.forall(p => !p.isPending && p.due.isEmpty) &&
                     due.isEmpty &&
@@ -2928,7 +2978,7 @@ class GameEngineServiceSpec extends PropertySuite {
                   callerExternalId = externalId
                 )
                 participants <- participantsOf(started)
-                active <- services.matches.active(externalId, GameScope.All)
+                active <- services.matches.running(externalId, GameScope.All).map(_.matches)
             } yield refreshed.isCompleted &&
                 participants.nonEmpty &&
                 participants.forall(p => p.isCompleted && !p.isPending && p.due.isEmpty) &&

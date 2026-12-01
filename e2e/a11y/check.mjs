@@ -351,7 +351,7 @@ try {
         await call("POST", `${MM}/games/${gameId}/tournaments/${t}/matches/${matchId}/role`, { gameRoleId: Number(roles.X) }, alice);
         await eventually(async () => {
             const active = await call("GET", `${MM}/me/matches`, undefined, alice);
-            return active.some(m => m.matchId === matchId) ? matchId : null;
+            return active.matches.some(m => m.matchId === matchId) ? matchId : null;
         }, "the match in the player's list");
         // Listed is not yet created: the engine's create arrives a moment after matchmaker lists the match, and a move
         // sent before it is answered "there is no such match". The engine here runs with no matchmaker key, so its

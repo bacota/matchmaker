@@ -19,6 +19,9 @@ import com.vivi.matchmaker.model.{
     MatchParameter,
     MatchSummary,
     Opponent,
+    OwedChecked,
+    OwedMatch,
+    RunningMatches,
     ParticipantResult,
     PlayerClock,
     PlayerId,
@@ -44,11 +47,11 @@ class MatchService(
     archives: Option[ArchiveService] = None,
     /* For a cancel: saying the match has ended, so that its engine is told and can drop it. */
     endings: MatchEndings = MatchEndings.disabled,
-    /* For the caller's completed list: asking the engines for the results its matches are missing, and whether any
-     * arrived. See `GameEngineService.recoverResults`. */
+    /* For `checkOwed`: asking the engines for the results finished matches are missing, and whether any arrived. See
+     * `GameEngineService.recoverResults`. */
     recoverResults: List[(GameId, MatchId, String)] => IO[Boolean] = _ => IO.pure(false),
-    /* For the caller's active list: asking the engines whether matches it shows as running have ended, and whether
-     * any had. See `GameEngineService.recoverEndings`. */
+    /* For `checkOwed`: asking the engines whether matches listed as running have ended, and whether any had. See
+     * `GameEngineService.recoverEndings`. */
     recoverEndings: List[(GameId, MatchId, String)] => IO[Boolean] = _ => IO.pure(false)
 ) {
 
@@ -59,45 +62,34 @@ class MatchService(
         )
 
     /** Matches the caller is in that are still being played, each with what every seat has left of a chess clock where
-      * the match is played under one.
+      * the match is played under one; and those of them that may have ended without matchmaker hearing (see
+      * [[owedEndings]]), for the caller to have their engines asked about with [[checkOwed]].
       *
-      * A match that may have ended without matchmaker hearing -- see [[owedEndings]] -- is first checked with its
-      * engine, and the list read again if any had: a match the engine says is over is completed, and its tournament
-      * told, rather than left here with a Play button on it.
+      * From the database only: no engine is asked, and nothing is written, so a list waits on nothing but its read.
       *
-      * Both reads are of the games `games` allows.
+      * In the games `games` allows.
       */
-    def active(callerExternalId: String, games: GameScope): IO[List[MatchSummary]] = {
-        // The rows as well as the summaries, for the matches among them that may have ended.
-        val read: IO[(List[MatchRepo.MatchSeatRow], List[MatchSummary])] =
-            forCaller(callerExternalId) { (repo, playerId) =>
-                for {
-                    rows <- repo.listActiveForPlayer(playerId = playerId, games = games)
-                    summaries <- summarised(repo, rows)
-                    // Asked for at all only when one of these matches is played under a chess clock, which
-                    // most are not.
-                    clocked <-
-                        if (summaries.exists(s => s.timeLimit.isDefined && s.timeLimitKind == TimeLimitKind.Total))
-                            withClocks(repo, summaries)
-                        else IO.pure(summaries)
-                } yield (rows, clocked)
-            }
-        for {
-            first <- read
-            (rows, summaries) = first
-            // Asked with the session given back, since an engine may be slow; and read again only when one had ended.
-            isEnded <- owedEndings(rows).fold(IO.pure(false))(recoverEndings)
-            shown <- if (isEnded) read.map(_._2) else IO.pure(summaries)
-        } yield shown
-    }
+    def running(callerExternalId: String, games: GameScope): IO[RunningMatches] =
+        forCaller(callerExternalId) { (repo, playerId) =>
+            for {
+                rows <- repo.listActiveForPlayer(playerId = playerId, games = games)
+                summaries <- summarised(repo, rows)
+                // Asked for at all only when one of these matches is played under a chess clock, which most are not.
+                clocked <-
+                    if (summaries.exists(s => s.timeLimit.isDefined && s.timeLimitKind == TimeLimitKind.Total))
+                        withClocks(repo, summaries)
+                    else IO.pure(summaries)
+            } yield RunningMatches(matches = clocked, mayHaveEnded = owedEndings(rows).map(owedOf))
+        }
 
     /* The running matches that may have ended without matchmaker hearing, and whose engine may be asked: a live match,
      * whose ending is the only thing its engine tells matchmaker; one whose turn has run out, whose clock is then
      * matchmaker's to enforce; and one waiting on nobody, which is what a match looks like whose last move arrived and
-     * whose results did not. Most urgent first, as the list is, and a few at most; or `None` when there are none. */
-    private def owedEndings(rows: List[MatchRepo.MatchSeatRow]): Option[List[(GameId, MatchId, String)]] = {
+     * whose results did not. Not one asked about within five minutes, nor one with no status url. Most urgent first, as
+     * the list is, and a few at most; one row of each. */
+    private def owedEndings(rows: List[MatchRepo.MatchSeatRow]): List[MatchRepo.MatchSeatRow] = {
         val now = java.time.Instant.now()
-        val owed = rows
+        rows
             .foldRight(List.empty[List[MatchRepo.MatchSeatRow]]) {
                 case (row, (seats @ head :: _) :: rest) if head.gameId == row.gameId && head.matchId == row.matchId =>
                     (row :: seats) :: rest
@@ -105,12 +97,11 @@ class MatchService(
             }
             .filter { seats =>
                 val onTheClock = seats.filter(seat => seat.isSeatPending && !seat.isSeatCompleted)
-                seats.head.isResultsAskable &&
+                seats.head.isResultsAskable && seats.head.statusUrl.isDefined &&
                 (seats.head.isLive || onTheClock.isEmpty || onTheClock.exists(_.seatDue.exists(_.isBefore(now))))
             }
             .take(OwedResultsLimit)
-            .flatMap(seats => seats.head.statusUrl.map(url => (seats.head.gameId, seats.head.matchId, url)))
-        Option.when(owed.nonEmpty)(owed)
+            .map(_.head)
     }
 
     /** One window of the matches the caller has finished: see [[CompletedQuery]] and [[CompletedPage]]. Never a
@@ -125,46 +116,99 @@ class MatchService(
         callerExternalId: String,
         games: GameScope,
         query: CompletedQuery = CompletedQuery()
-    ): IO[CompletedPage] = {
+    ): IO[CompletedPage] =
+        completedAndOwed(callerExternalId = callerExternalId, games = games, query = query).map(_._1)
+
+    /* A window of the caller's completed list, and the matches in it owed their results. From the database only: no
+     * engine is asked, and nothing is written. */
+    private def completedAndOwed(
+        callerExternalId: String,
+        games: GameScope,
+        query: CompletedQuery
+    ): IO[(CompletedPage, List[OwedMatch])] = {
         val scope = games.narrowedTo(query.gameId)
-        // The rows as well as the page, for the matches in it that are missing their results.
-        def read(query: CompletedQuery): IO[(CompletedPage, List[MatchRepo.MatchSeatRow])] =
-            forCaller(callerExternalId) { (repo, playerId) =>
+        for {
+            read <- forCaller(callerExternalId) { (repo, playerId) =>
                 completedPage(repo = repo, query = query, games = scope)(
                   span => repo.listCompletedForPlayer(playerId, span),
                   from => repo.hasCompletedBefore(playerId = playerId, games = scope, before = from)
                 )
             }
-        for {
-            first <- read(query)
-            (page, rows) = first
-            // Asked with the session given back, since an engine may be slow; and read again, from the same
-            // `asOf`, only when results arrived.
-            isRecovered <- owedResults(rows).fold(IO.pure(false))(recoverResults)
-            shown <- if (isRecovered) read(query.copy(asOf = Some(page.asOf))).map(_._1) else IO.pure(page)
-            viewed <- viewedPage(shown)
-        } yield viewed
+            (page, rows) = read
+            viewed <- viewedPage(page)
+        } yield (viewed, owedResults(rows).map(owedOf))
     }
 
     /* The matches of a completed window that have no results and whose engine may be asked for them -- their
-     * results callback was lost -- most recently finished first and a few at most, so that a window full of them
-     * does not wait on them all at once; or `None` when there are none. A match with a result on every seat has its
-     * results -- not on any one, since a seat forfeited before a tournament match began has its last place from the
-     * start -- and a match called off is not on the list. */
-    private def owedResults(rows: List[MatchRepo.MatchSeatRow]): Option[List[(GameId, MatchId, String)]] = {
-        val owed = rows
+     * results callback was lost -- most recently finished first and a few at most; one row of each. Not one asked about
+     * within the hour, nor one with no status url. A match with a result on every seat has its results -- not on any
+     * one, since a seat forfeited before a tournament match began has its last place from the start -- and a match
+     * called off is not on the list. */
+    private def owedResults(rows: List[MatchRepo.MatchSeatRow]): List[MatchRepo.MatchSeatRow] =
+        rows
             .groupBy(r => (r.gameId, r.matchId))
             .values
-            .filter(seats => seats.exists(_.seatRank.isEmpty) && seats.head.isResultsAskable)
+            .filter(seats =>
+                seats.exists(_.seatRank.isEmpty) && seats.head.isResultsAskable && seats.head.statusUrl.isDefined
+            )
             .map(_.head)
             .toList
             .sortBy(_.completedAt)(using Ordering[Option[java.time.Instant]].reverse)
             .take(OwedResultsLimit)
-            .flatMap(r => r.statusUrl.map(url => (r.gameId, r.matchId, url)))
-        Option.when(owed.nonEmpty)(owed)
-    }
 
-    private val OwedResultsLimit = 4
+    private def owedOf(row: MatchRepo.MatchSeatRow): OwedMatch = OwedMatch(gameId = row.gameId, matchId = row.matchId)
+
+    /* What the recoveries are passed: each match's game, id and status url. */
+    private def askable(rows: List[MatchRepo.MatchSeatRow]): List[(GameId, MatchId, String)] =
+        rows.flatMap(r => r.statusUrl.map(url => (r.gameId, r.matchId, url)))
+
+    /** Asks the engines about the matches the caller's lists reported -- running ones that may have ended
+      * ([[RunningMatches.mayHaveEnded]]) and finished ones owed their results ([[CompletedWithResults.owedResults]]) --
+      * and answers whether any had ended or now has its results, and so whether those lists have changed.
+      *
+      * What the caller names is only where to look. Each match is read again, and kept only if the caller is seated in
+      * it, it is in the games `games` allows, and it still qualifies as its list decides: so a client cannot make
+      * matchmaker call an engine about any other match, nor about one asked about lately. Each recovery claims its
+      * matches before asking, so two checks at once ask an engine once. Neither is called when it has nothing left to
+      * ask about.
+      *
+      * More than [[OwedResultsLimit]] of either is refused, as no list reports more.
+      */
+    def checkOwed(
+        callerExternalId: String,
+        games: GameScope,
+        running: List[OwedMatch],
+        completed: List[OwedMatch]
+    ): IO[OwedChecked] =
+        if (running.size > OwedResultsLimit || completed.size > OwedResultsLimit)
+            IO.raiseError(ValidationError(ErrorText.request.tooManyOwed(limit = OwedResultsLimit.toString)))
+        else
+            for {
+                rows <- forCaller(callerExternalId) { (repo, playerId) =>
+                    val runningIds = running.map(m => (m.gameId, m.matchId)).toSet
+                    for {
+                        active <-
+                            if (running.isEmpty) IO.pure(Nil)
+                            else
+                                repo.listActiveForPlayer(playerId = playerId, games = games)
+                                    .map(_.filter(r => runningIds.contains((r.gameId, r.matchId))))
+                        over <- repo.listCompletedForPlayerAmong(
+                          playerId = playerId,
+                          matches = completed.map(m => (m.gameId, m.matchId)).distinct,
+                          games = games
+                        )
+                    } yield (active, over)
+                }
+                (active, over) = rows
+                // Asked with the session given back, since an engine may be slow.
+                endings = askable(owedEndings(active))
+                results = askable(owedResults(over))
+                isEnded <- if (endings.isEmpty) IO.pure(false) else recoverEndings(endings)
+                isRecovered <- if (results.isEmpty) IO.pure(false) else recoverResults(results)
+            } yield OwedChecked(isEnded = isEnded, isRecovered = isRecovered)
+
+    /** The most of either kind of match a list reports as owed, and [[checkOwed]] asks about at once. */
+    val OwedResultsLimit = 4
 
     /** The matches another player has marked public that are still running.
       *
@@ -404,13 +448,14 @@ class MatchService(
         query: CompletedQuery
     ): IO[CompletedWithResults] =
         for {
-            page <- completed(callerExternalId = callerExternalId, games = games, query = query)
+            first <- completedAndOwed(callerExternalId = callerExternalId, games = games, query = query)
+            (page, owed) = first
             rows <- results(
               callerExternalId = callerExternalId,
               games = games,
               query = query.copy(asOf = Some(page.asOf))
             )
-        } yield CompletedWithResults(page = page, results = rows)
+        } yield CompletedWithResults(page = page, results = rows, owedResults = owed)
 
     /** How the caller's finished matches in one window of their completed list turned out: every seat, the winner
       * first. The window is read as [[completed]] reads it, so a query with the `asOf` that list answered with names
