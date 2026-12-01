@@ -176,7 +176,8 @@ object Tournaments {
     /** The main page's tournament sections: seats waiting on the caller to choose a role, and their tournaments. */
     def mainSections: HtmlElement =
         div(
-          child <-- Store.tournamentChoices.signal.map { choices =>
+          // Redrawn only when the choices change: a rebuild by its own ↻ would take the button's focus with it.
+          child <-- Store.tournamentChoices.signal.distinct.map { choices =>
               if (choices.isEmpty) emptyNode
               else
                   Views.refreshableSection(
@@ -219,17 +220,20 @@ object Tournaments {
           ),
           runningSection(None),
           // Those the caller runs are listed above, under their own headings, and challenges they entered are left out:
-          // the section lists tournaments only.
-          child <-- Store.myTournaments.signal.map(_.filterNot(s => s.isOwner || isChallenge(s))).map { mine =>
-              if (mine.isEmpty) emptyNode
-              else
-                  Views.refreshableSection(
+          // the section lists tournaments only. Drawn once and hidden while empty, its rows redrawn only when they
+          // change: a section rebuilt by its own reload took its refresh button's focus with it, and the flag that
+          // refuses a second press while one is out.
+          {
+              val mine = Store.myTournaments.signal.map(_.filterNot(s => s.isOwner || isChallenge(s))).distinct
+              Views
+                  .refreshableSection(
                     heading = Headings.tournaments.mine,
                     reload = () => Store.reloadMyTournaments(),
                     subsection = false
                   )(
-                    summaryList(mine, showGame = true)
+                    child <-- mine.map(summaryList(_, showGame = true))
                   )
+                  .amend(hidden <-- mine.map(_.isEmpty))
           },
           // Drawn once, not from the list: the Show control keeps its focus as the list it asks for arrives.
           Views.refreshableSection(
@@ -273,7 +277,8 @@ object Tournaments {
               )
             )(rows => summaryList(rows, showGame = true))
           ),
-          child <-- Store.tournamentStandings.signal.map { rows =>
+          // Redrawn only when the standings change, as the choices above are.
+          child <-- Store.tournamentStandings.signal.distinct.map { rows =>
               if (rows.isEmpty) emptyNode
               else
                   Views.refreshableSection(
