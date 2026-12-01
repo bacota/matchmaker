@@ -1,7 +1,7 @@
 package com.vivi.matchmaker.service
 
 import cats.effect.IO
-import cats.syntax.traverse._
+import cats.syntax.all.*
 import com.vivi.matchmaker.model._
 
 /** Everything the main page shows from its lists, for [[HomeScreenService.home]], apart from the caller themselves
@@ -27,8 +27,11 @@ case class HomeSections(
   * invocation of its own.
   *
   * Shaped as [[GameScreenService]] is. Composed from the services each list's own route calls, with the scope that
-  * route passes, so that what a list may show is decided in one place, theirs. Read-only, so no transaction; one call
-  * after another, since each borrows a session of its own; all or nothing.
+  * route passes, so that what a list may show is decided in one place, theirs. Read-only, so no transaction; all or
+  * nothing. The lists are read four at a time, since each borrows a session of its own: four is the whole pool, which
+  * is sized for a container serving one request at a time, so nothing else is waiting on it, and a group no larger
+  * never opens an overflow session, which would pay a handshake. Read one after another, they made every arrival at the
+  * main page eight reads long.
   *
   * One list stays out: `/me`, because its 403 is how an unregistered player is recognised, and folded in here any
   * section's failure would look like that. No section asks an engine, so none waits on one: the running matches and the
@@ -61,18 +64,25 @@ class HomeScreenService[T](
     ): IO[HomeSections] =
         for {
             _ <- players.me(callerExternalId)
-            due <- matches.due(callerExternalId, scope)
-            running <- matches.running(callerExternalId, scope)
-            history <- query.traverse(window =>
-                matches.completedWithResults(callerExternalId = callerExternalId, games = scope, query = window)
-            )
-            mine <- tournaments.mine(callerExternalId, scope)
-            ended <- tournaments.endedOwned(callerExternalId = callerExternalId, frame = endedFrame, games = scope)
-            choices <- rounds.choicesFor(callerExternalId, scope)
-            standings <- tournaments.standings(callerExternalId, scope)
-            active <- Option
-                .when(withGames)(games.list(callerExternalId = callerExternalId, games = scope, activeOnly = true))
-                .sequence
+            // Four at a time: see the class's note.
+            lists <- (
+              matches.due(callerExternalId, scope),
+              matches.running(callerExternalId, scope),
+              tournaments.mine(callerExternalId, scope),
+              rounds.choicesFor(callerExternalId, scope)
+            ).parTupled
+            (due, running, mine, choices) = lists
+            rest <- (
+              query.traverse(window =>
+                  matches.completedWithResults(callerExternalId = callerExternalId, games = scope, query = window)
+              ),
+              tournaments.endedOwned(callerExternalId = callerExternalId, frame = endedFrame, games = scope),
+              tournaments.standings(callerExternalId, scope),
+              Option
+                  .when(withGames)(games.list(callerExternalId = callerExternalId, games = scope, activeOnly = true))
+                  .sequence
+            ).parTupled
+            (history, ended, standings, active) = rest
         } yield HomeSections(
           due = due,
           running = running,
