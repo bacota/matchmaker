@@ -169,7 +169,7 @@ class TournamentRounds[T](
                         stated <-
                             if (game.hasRoleBids) repos.entrants.preferences(t.gameId, t.tournamentId)
                             else IO.pure(Map.empty[EntrantId, List[RolePreference]])
-                        due <- matches.flatTraverse(m =>
+                        seatedMatches <- matches.traverse(m =>
                             seat(
                               repos = repos,
                               game = game,
@@ -181,7 +181,13 @@ class TournamentRounds[T](
                               at = at
                             )
                         )
-                    } yield (Some(next.round), due)
+                        // The round's stated rankings in one write rather than one per seat: none of these seats has
+                        // one yet, since each is only now seated.
+                        _ <- repos.tournamentMatches.insertPreferences(
+                          game = t.gameId,
+                          seats = seatedMatches.flatMap(_.ranked).map(s => (s.participantId, s.preferences))
+                        )
+                    } yield (Some(next.round), seatedMatches.flatMap(_.due))
         } yield result
 
     /* Each member's seed in the pool their match is in, for who keeps their seat when one player holds two. Read
@@ -197,7 +203,8 @@ class TournamentRounds[T](
       *
       * In a match whose roles are bid for, a seat whose entry has stated its preferences (`stated`, by entry) starts
       * with them, reduced to the roles this match hands out, and has answered; it may still change them until the roles
-      * are settled. A match all of whose seats still playing have answered is settled at once.
+      * are settled. A match all of whose seats still playing have answered is settled at once. Those seats' rankings
+      * are returned, not written, for the round to write together.
       */
     private def seat(
         repos: Repos,
@@ -208,7 +215,7 @@ class TournamentRounds[T](
         stated: Map[EntrantId, List[RolePreference]],
         m: TournamentMatch,
         at: Instant
-    ): IO[List[MatchId]] = {
+    ): IO[TournamentRounds.Seated] = {
         val owners = m.seats.map(s => (s.entrantId.value, players.get(s.entrantId).flatten))
         val doubled = MultipleEntries.forfeits(owners.collect { case (e, Some(p)) =>
             (e, p.value, seeds.getOrElse((m.poolId, e), Int.MaxValue))
@@ -239,24 +246,26 @@ class TournamentRounds[T](
         val status = TournamentRounds.statusOf(settled, game.requiredSeats)
         for {
             _ <- settled.filterNot(m.seats.contains).traverse_(repos.tournamentMatches.updateSeat(m.gameId, _))
-            seated <- bids match {
+            (seated, ranked) <- bids match {
                 case Some(b)
                     if status == TournamentMatchStatus.Choosing &&
                         TournamentRounds.awaitingPreferences(settled).isEmpty =>
-                    settleBids(repos = repos, game = game, tm = m.copy(seats = settled), bids = b)
+                    settleBids(repos = repos, game = game, tm = m.copy(seats = settled), bids = b).tupleRight(Nil)
                 case _ =>
-                    settled
-                        .filter(s => s.chosenAt.contains(at) && s.gameRoleId.isEmpty && s.preferences.nonEmpty)
-                        .traverse_(s =>
-                            repos.tournamentMatches.replacePreferences(
-                              game = m.gameId,
-                              seat = s.participantId,
-                              preferences = s.preferences
-                            )
-                        ) *>
-                        repos.tournamentMatches.setStatus(game = m.gameId, id = m.matchId, to = status).as(status)
+                    repos.tournamentMatches
+                        .setStatus(game = m.gameId, id = m.matchId, to = status)
+                        .as(
+                          (
+                            status,
+                            settled
+                                .filter(s => s.chosenAt.contains(at) && s.gameRoleId.isEmpty && s.preferences.nonEmpty)
+                          )
+                        )
             }
-        } yield Option.when(seated == TournamentMatchStatus.Due)(m.matchId).toList
+        } yield TournamentRounds.Seated(
+          due = Option.when(seated == TournamentMatchStatus.Due)(m.matchId).toList,
+          ranked = ranked
+        )
     }
 
     // ---- choosing roles --------------------------------------------------------------------
@@ -1181,6 +1190,11 @@ class TournamentRounds[T](
 }
 
 object TournamentRounds {
+
+    /** A match of a round as `seat` left it: itself, if it is due to be created now, and its seats whose stated
+      * rankings are still to be written.
+      */
+    private[service] case class Seated(due: List[MatchId], ranked: List[TournamentSeat])
 
     /** What is refused in a seat's or an entry's preferences, the server's half of what the form refuses: a role not
       * among `allowed` or ranked twice, a bid out of the game's range, or bids that do not follow the ranking.

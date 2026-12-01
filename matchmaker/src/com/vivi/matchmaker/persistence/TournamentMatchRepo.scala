@@ -209,6 +209,35 @@ class TournamentMatchRepo(session: Session[IO]) {
                   .void
             )
 
+    // As `insertSeatPreferences`, for several seats at once: one row per seat and role, unnested together.
+    private val insertSeatsPreferences: Command[(GameId, Arr[Long], Arr[Int], Arr[Int], String)] =
+        sql"""INSERT INTO participant_role_preference (game_id, participant_id, game_role_id, rank, bid)
+          SELECT $gameId, u.participant_id, u.game_role_id, u.rank, u.bid
+          FROM unnest(${_int8}, ${_int4}, ${_int4}, $text::int4[]) AS u (participant_id, game_role_id, rank, bid)""".command
+
+    /** Writes the rankings of seats that have none yet -- a round's seats as it is seated, starting from what their
+      * entries stated -- in one statement, ranked 1 upward in the order given. Not for a seat that may already have
+      * one: that is [[replacePreferences]].
+      */
+    def insertPreferences(game: GameId, seats: List[(ParticipantId, List[RolePreference])]): IO[Unit] = {
+        val rows = seats.flatMap((seat, preferences) =>
+            preferences.zipWithIndex.map((p, i) => (seat.value, p.gameRoleId.value, i + 1, p.bid))
+        )
+        IO.whenA(rows.nonEmpty)(
+          session
+              .execute(insertSeatsPreferences)(
+                (
+                  game,
+                  Arr.fromFoldable(rows.map(_._1)),
+                  Arr.fromFoldable(rows.map(_._2)),
+                  Arr.fromFoldable(rows.map(_._3)),
+                  TournamentMatchRepo.intArrayLiteral(rows.map(_._4))
+                )
+              )
+              .void
+        )
+    }
+
     private val deleteMatchPreferences: Command[(GameId, MatchId)] =
         sql"""DELETE FROM participant_role_preference r USING participant p
           WHERE p.game_id = $gameId AND p.match_id = $matchId
