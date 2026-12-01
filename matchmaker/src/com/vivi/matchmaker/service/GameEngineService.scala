@@ -842,17 +842,17 @@ class GameEngineService[T](
             } yield result
         }
 
-    /** Asks the engines for the results of finished matches that have none: the ones the caller's completed list found
-      * in the window it is showing. Answers whether any of them has results now, and so whether the list is worth
-      * reading again.
+    /** Asks the engines for the results of finished matches that have none: the ones the caller's history reported owed
+      * them, and `POST /me/matches/check` kept (`MatchService.checkOwed`). Answers whether any of them has results now,
+      * and so whether the lists showing them have changed.
       *
       * Those are matches whose results callback was lost: the match was completed by a status answer that carried no
       * results, from an engine that predates them, or by a forfeit. The time is recorded before the engine is asked,
-      * and the list does not ask about the match again for an hour, however the engine answers or fails to: an engine
+      * and the history does not report the match again for an hour, however the engine answers or fails to: an engine
       * with nothing to say for it may be one not yet deployed with results to send, and one that is down or hung would
-      * otherwise hold up every load of the list until it came back. The list is shown either way.
+      * otherwise be asked about on every load of the list until it came back.
       *
-      * `owed` is each match's game, id and status url. The list passes a few at most.
+      * `owed` is each match's game, id and status url. The check passes a few at most.
       */
     def recoverResults(owed: List[(GameId, MatchId, String)]): IO[Boolean] =
         askEngines(owed = owed, what = "results", window = MatchRepo.CompletedResultsAskWindow) {
@@ -866,17 +866,17 @@ class GameEngineService[T](
                 ) *> repos.results.existsForMatch(gameId, matchId)
         }
 
-    /** Asks the engines whether matches the caller's active list still shows as running have ended: the ones it found
-      * that may have finished without matchmaker hearing -- a live match, whose turns and clock are the engine's; one
-      * whose turn has run out; one waiting on nobody. Answers whether any of them is now over, and so whether the list
-      * is worth reading again.
+    /** Asks the engines whether matches the caller's running list still shows have ended: the ones it reported may have
+      * finished without matchmaker hearing, and `POST /me/matches/check` kept (`MatchService.checkOwed`) -- a live
+      * match, whose turns and clock are the engine's; one whose turn has run out; one waiting on nobody. Answers
+      * whether any of them is now over, and so whether the lists showing them have changed.
       *
       * Each is refreshed as [[refresh]] does it: the engine's answer applied, which completes a match whose results
       * callback was lost -- results, rating, mail and the ending its tournament is told of with them -- and then the
       * clock, which forfeits a turn that has run out. Recorded and limited as [[recoverResults]] is, but asked again
       * after five minutes rather than an hour: a match listed as running is one somebody is waiting on.
       *
-      * `owed` is each match's game, id and status url. The list passes a few at most.
+      * `owed` is each match's game, id and status url. The check passes a few at most.
       */
     def recoverEndings(owed: List[(GameId, MatchId, String)]): IO[Boolean] =
         askEngines(owed = owed, what = "ending", window = MatchRepo.ActiveResultsAskWindow) {
@@ -912,7 +912,7 @@ class GameEngineService[T](
                 )
         }.map(_.exists(identity))
 
-    // A ceiling for an engine that has hung, not a budget: the list waits on it. An engine on a cold start is slow.
+    // A ceiling for an engine that has hung, not a budget: the check waits on it. An engine on a cold start is slow.
     // It caps the engine's answer only: what is done with the answer is not cut off once begun.
     private val ResultsRecoveryTimeout = 10.seconds
 
@@ -947,8 +947,8 @@ class GameEngineService[T](
       *
       * The moments a clock is looked at are [[read]] — the call a player makes on their way to take a turn —
       * [[refresh]], the one they make by pressing Refresh, and [[recoverEndings]], when their list of running matches
-      * shows the turn has run out. There is no timer and no sweeper: a deadline that nobody is waiting on has no effect
-      * anyone can see, and the first person to look is by definition someone it matters to.
+      * reports the turn has run out and the follow-up asks. There is no timer and no sweeper: a deadline that nobody is
+      * waiting on has no effect anyone can see, and the first person to look is by definition someone it matters to.
       *
       * The engine is asked first, because matchmaker's copy of whose turn it is arrives by callback and a callback can
       * be lost. A turn that looks overdue here may have been taken minutes ago, and ending a match on that would be

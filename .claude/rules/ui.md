@@ -54,6 +54,10 @@ game on the player page once sent about sixteen `GET /games/{id}/challenges` a s
   `Listed` each), and its answer -- a refusal's too -- carries them, committed section by section. Nothing reloads
   after an action's answer. A click that changes nothing but reloads several lists asks `GET /me/lists` the same way
   (`Store.reloadListed`). A list a section's ↻ refreshes keeps its own route.
+- The one request a list's answer may set off is the follow-up that asks the engines, `Store.checkOwed`
+  (`POST /me/matches/check`): sent by `reloadEachAs` at most once per answer, only for what the sections it committed
+  report as owed (`Section.owed`), and never from a follow-up's own answer. A new list whose answer reports matches an
+  engine should be asked about gives its section an `owed`; nothing else sends a request from an answer.
 
 ## Captions sit beside their fields
 

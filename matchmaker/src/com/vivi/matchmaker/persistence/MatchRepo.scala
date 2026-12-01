@@ -261,10 +261,10 @@ class MatchRepo(session: Session[IO]) {
             AND (results_asked_at IS NULL OR results_asked_at < now() - $interval)
           RETURNING 1""".query(int4)
 
-    /** Claims the asking of the match's engine for its results, so that the completed list does not ask again for an
-      * hour, nor the active list for five minutes: answers whether the claim was this caller's, the match not having
-      * been asked about within `window`. A claim rather than a plain stamp, so that two lists loaded at once, which
-      * both read the match as askable, do not both ask.
+    /** Claims the asking of the match's engine for its results, so that it is not asked again for an hour about a
+      * finished match, nor for five minutes about a running one: answers whether the claim was this caller's, the match
+      * not having been asked about within `window`. A claim rather than a plain stamp, so that two checks at once
+      * (`POST /me/matches/check`), which both read the match as askable, do not both ask.
       */
     def claimResultsAsked(gameId: GameId, matchId: MatchId, window: Duration): IO[Boolean] =
         session.option(updateResultsAsked)((gameId, matchId, window)).map(_.isDefined)
@@ -981,8 +981,8 @@ class MatchRepo(session: Session[IO]) {
 
 object MatchRepo {
 
-    /* How long after its engine was asked for its results a match may be asked again: by the active list, for a match
-     * still running, and by the completed list, for one missing its results. The same windows as the `interval`s in
+    /* How long after its engine was asked for its results a match may be asked again: for a match still running, and for
+     * one missing its results. The same windows as the `interval`s in
      * `selectActiveForPlayer` and `selectOverForPlayer`, which choose what to ask about; these decide who asks. */
     val ActiveResultsAskWindow: Duration = Duration.ofMinutes(5)
     val CompletedResultsAskWindow: Duration = Duration.ofHours(1)
@@ -1054,8 +1054,9 @@ object MatchRepo {
         // The character in that seat, in a character game.
         seatCharacter: Option[CharacterName] = None,
         // On the caller's own lists only: where its engine is asked about the match, and whether it may be asked now --
-        // it was created there, and has not been asked lately. The completed list asks for results the match has none
-        // of, at most hourly; the active list whether it has ended, every five minutes.
+        // it was created there, and has not been asked lately. A finished match is asked for results it has none of, at
+        // most hourly; a running one whether it has ended, every five minutes. The lists only report it; the asking is
+        // `POST /me/matches/check`'s.
         statusUrl: Option[String] = None,
         isResultsAskable: Boolean = false
     )

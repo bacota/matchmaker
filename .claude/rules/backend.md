@@ -90,6 +90,15 @@ transaction: the action's locks stay its own, and a list that fails fails only i
 409, 410) carries the lists in its error body too. A new action route goes through `acting`; the engines' callbacks
 do not.
 
+## A GET never asks an engine
+
+A list is read from the database alone. One whose matches an engine may have news about reports them instead: the
+running list's `mayHaveEnded`, the caller's history's `owedResults`. `POST /me/matches/check` asks
+(design/engine-checks-follow-up-plan.md). It re-reads the matches it is named, keeps only those the caller is seated
+in, in scope, that still qualify, and asks through `recoverEndings` and `recoverResults`, which claim each match before
+asking so two checks at once ask once. A match's own refresh is the only other route that asks an engine about a match
+a player is waiting on. A new list that would ask an engine reports the matches and leaves the asking to the check.
+
 ## Challenges are tournaments
 
 A challenge is a tournament of the standard `challenge` model (`standard.Challenge`): one stage, played once, one

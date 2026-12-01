@@ -208,6 +208,10 @@ folded into a larger answer, a failure in any section would put the player in th
 also stays its own request. `MatchService.active` asks the engines about matches that may have ended, an engine can
 take seconds, and in one shared request that would hold back every other Home section.
 
+*Since folded in:* design/engine-checks-follow-up-plan.md took the engine calls out of the lists, so `/me/home` now
+carries the running matches, and the engines are asked in one follow-up (`POST /me/matches/check`) only when a list
+reports a match one should be asked about.
+
 ### Service
 
 `HomeScreenService[T]` in `service/`, built in `Services.fromPool` and added to `Services`, shaped like
