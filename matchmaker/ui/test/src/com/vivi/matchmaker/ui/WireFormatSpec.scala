@@ -296,6 +296,13 @@ class FormatSpec extends FunSuite {
         val ann = PublicPlayer(PlayerId(2), "ann")
         val rating = EloRating(player = ann, rating = 1516, matches = 1, rank = Some(1), record = MatchRecord(wins = 1))
         val full = TournamentJson.GameScreen(
+          due = Seq.empty,
+          running = RunningMatches(
+            matches = Nil,
+            mayHaveEnded = List(OwedMatch(gameId = GameId(1), matchId = MatchId(6)))
+          ),
+          myTournaments = Seq.empty,
+          tournamentChoices = Seq.empty,
           completed = Json.MyCompletedPage(
             page = CompletedPage(
               matches = Seq.empty,

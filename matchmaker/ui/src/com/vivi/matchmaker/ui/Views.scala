@@ -480,16 +480,14 @@ object Views {
           )
         )
 
-    /* The game's screen and the due and running matches in one request, moving to the screen at once. Each section dims
-     * while its part is out. */
+    /* The game's screen in one request, which carries the due and running matches with it, moving to the screen at
+     * once. Each section dims while its part is out. */
     private def reloadGamePage(gameId: GameId): Unit = {
         val busy = reloadingGame(gameId)
         if (!busy.now()) {
             busy.set(true)
             Store.show(Store.Page.OneGame(gameId), isAsked = true)
-            val listed = Store.reloadListed(
-              Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now()), Listed.Due, Listed.Running)
-            )
+            val listed = Store.reloadListed(Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now())))
             listed.onComplete(_ => busy.set(false))
             refresh(MatchSections.refreshingCompleted, () => listed)
             refresh(MatchSections.refreshingDue, () => listed)

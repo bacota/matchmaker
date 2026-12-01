@@ -6,12 +6,21 @@ import com.vivi.matchmaker.model._
 
 /** Everything a game's screen shows when it is opened, for [[GameScreenService.screen]].
   *
+  * `due`, `running`, `myTournaments` and `tournamentChoices` are the caller's lists as the main page reads them, every
+  * game's in the scope rather than this one's: the store holds one copy of each, which the screen shows a slice of, and
+  * a list cut to one game would take the other games' rows off the main page. Read here so that arriving at a game
+  * shows the matches and competitions as they are now -- a challenge accepted since the last full load, above all.
+  *
   * `history` is the caller's completed list in the game, a window with its matches' result rows. `allTournamentModels`
   * is there only for a caller who administers the game, the one reader of the formats panel it feeds. `standing` is the
   * caller's own overall rating, `None` when they have none in the game, and `leaderboard` the overall board's first
   * page.
   */
 case class GameScreenSections[T](
+    due: List[MatchSummary],
+    running: RunningMatches,
+    myTournaments: List[TournamentSummary],
+    tournamentChoices: List[TournamentChoice],
     history: CompletedWithResults,
     tournaments: List[TournamentSummary],
     tournamentModels: List[TournamentModel],
@@ -35,6 +44,7 @@ class GameScreenService[T](
     players: PlayerService,
     matches: MatchService,
     tournaments: TournamentService[T],
+    rounds: TournamentRounds[T],
     tournamentModels: TournamentModelService[T],
     characters: CharacterService[T],
     gameAdmins: GameAdminService[T],
@@ -57,6 +67,10 @@ class GameScreenService[T](
         for {
             caller <- players.me(callerExternalId)
             admins <- gameAdmins.list(gameId, callerExternalId)
+            due <- matches.due(callerExternalId, games)
+            running <- matches.running(callerExternalId, games)
+            mine <- tournaments.mine(callerExternalId, games)
+            choices <- rounds.choicesFor(callerExternalId, games)
             history <- matches.completedWithResults(callerExternalId = callerExternalId, games = games, query = inGame)
             open <- tournaments.listForGame(gameId, callerExternalId)
             offered <- tournamentModels.list(gameId, callerExternalId)
@@ -72,6 +86,10 @@ class GameScreenService[T](
                 // No rating yet is something the screen says, not a failure; every other error still is one.
                 .recover { case NotFoundError(message) if message == ErrorText.rating.none => None }
         } yield GameScreenSections(
+          due = due,
+          running = running,
+          myTournaments = mine,
+          tournamentChoices = choices,
           history = history,
           tournaments = open,
           tournamentModels = offered,

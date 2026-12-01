@@ -79,8 +79,15 @@ object TournamentJson {
       * `/me/matches/completed` answers it. `allTournamentModels` is absent but for a caller who administers the game,
       * and `standing` -- the caller's overall rating -- when they have none in it. `leaderboard` is the overall board's
       * first page; a role's is asked for when the role is chosen.
+      *
+      * `due`, `running`, `myTournaments` and `tournamentChoices` are the caller's lists as [[HomeScreen]] has them,
+      * every game's rather than this one's: the screen shows this game's slice of the one copy the UI holds.
       */
     case class GameScreen(
+        due: Seq[MatchSummary],
+        running: RunningMatches,
+        myTournaments: Seq[TournamentSummary],
+        tournamentChoices: Seq[TournamentChoice],
         completed: Json.MyCompletedPage,
         tournaments: Seq[TournamentSummary],
         tournamentModels: Seq[TournamentModel],

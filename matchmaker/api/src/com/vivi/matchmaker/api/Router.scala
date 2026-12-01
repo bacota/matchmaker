@@ -1322,6 +1322,10 @@ object Router {
 
     private def gameScreenView(screen: GameScreenSections[String]): TournamentJson.GameScreen =
         TournamentJson.GameScreen(
+          due = screen.due,
+          running = screen.running,
+          myTournaments = screen.myTournaments,
+          tournamentChoices = screen.tournamentChoices,
           completed = myCompletedPage(screen.history),
           tournaments = screen.tournaments,
           tournamentModels = screen.tournamentModels,

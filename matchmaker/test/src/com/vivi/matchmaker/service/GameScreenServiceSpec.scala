@@ -30,9 +30,9 @@ class GameScreenServiceSpec extends FunSuite {
     private def register(prefix: String): IO[Player] =
         services.registration.register(nickname = unique(prefix), externalId = unique("sub"))
 
-    /** A game in which `player` has a match finished a minute ago and one days ago, a challenge they made, a character,
-      * and a rating `admin` set. `admin` administers the game; `other` is a player with none of these, and `siteAdmin`
-      * an overall admin.
+    /** A game in which `player` has a match finished a minute ago and one days ago, one still running, a challenge they
+      * made, a character, and a rating `admin` set. `admin` administers the game; `other` is a player with none of
+      * these, and `siteAdmin` an overall admin.
       */
     private case class Fixture(game: Game, player: Player, admin: Player, other: Player, siteAdmin: Player)
 
@@ -55,6 +55,7 @@ class GameScreenServiceSpec extends FunSuite {
                 _ <- new CharacterRepo[String](session)
                     .create(Generators.genCharacter(game.gameId, Some(player.playerId)).sample.get)
                 _ <- finishedMatch(session = session, game = game, player = player, completedAt = now.minusSeconds(60))
+                _ <- runningMatch(session = session, game = game, player = player)
                 _ <- finishedMatch(
                   session = session,
                   game = game,
@@ -74,6 +75,31 @@ class GameScreenServiceSpec extends FunSuite {
     } yield Fixture(game = game, player = player, admin = admin, other = other, siteAdmin = siteAdmin))
 
     private def finishedMatch(session: Session[IO], game: Game, player: Player, completedAt: Instant): IO[Unit] =
+        seatedMatch(
+          session = session,
+          game = game,
+          player = player,
+          start = completedAt.minusSeconds(3600),
+          completedAt = Some(completedAt)
+        )
+
+    /* A match `player` is still playing, begun an hour ago. */
+    private def runningMatch(session: Session[IO], game: Game, player: Player): IO[Unit] =
+        seatedMatch(
+          session = session,
+          game = game,
+          player = player,
+          start = Instant.now().minusSeconds(3600),
+          completedAt = None
+        )
+
+    private def seatedMatch(
+        session: Session[IO],
+        game: Game,
+        player: Player,
+        start: Instant,
+        completedAt: Option[Instant]
+    ): IO[Unit] =
         for {
             written <- TestMatches.writeMatch(
               session = session,
@@ -82,8 +108,8 @@ class GameScreenServiceSpec extends FunSuite {
                 matchId = Generators.newMatchId(),
                 tournamentId = TournamentId.unassigned,
                 description = "description",
-                completedAt = Some(completedAt),
-                start = Some(completedAt.minusSeconds(3600)),
+                completedAt = completedAt,
+                start = Some(start),
                 timeLimit = None,
                 settings = "{}",
                 isPublic = true,
@@ -99,7 +125,7 @@ class GameScreenServiceSpec extends FunSuite {
                 matchId = written.matchId,
                 playerId = player.playerId,
                 isPending = false,
-                isCompleted = true,
+                isCompleted = completedAt.isDefined,
                 due = None,
                 gameRoleId = game.roles.headOption.map(_.gameRoleId)
               )
@@ -125,6 +151,10 @@ class GameScreenServiceSpec extends FunSuite {
         val sameWindow = inGame.copy(asOf = Some(screen.history.page.asOf))
         val expected = run(
           for {
+              due <- services.matches.due(caller, GameScope.All)
+              running <- services.matches.running(caller, GameScope.All)
+              mine <- services.tournaments.mine(caller, GameScope.All)
+              choices <- services.rounds.choicesFor(caller, GameScope.All)
               history <- services.matches
                   .completedWithResults(callerExternalId = caller, games = GameScope.All, query = sameWindow)
               tournaments <- services.tournaments.listForGame(f.game.gameId, caller)
@@ -136,6 +166,10 @@ class GameScreenServiceSpec extends FunSuite {
               standing <- services.ratings
                   .standing(gameId = f.game.gameId, playerId = f.player.playerId, callerExternalId = caller)
           } yield GameScreenSections(
+            due = due,
+            running = running,
+            myTournaments = mine,
+            tournamentChoices = choices,
             history = history,
             tournaments = tournaments,
             tournamentModels = models,
@@ -150,6 +184,8 @@ class GameScreenServiceSpec extends FunSuite {
         assertEquals(screen, expected)
         // And the fixture is what it says, so that the comparison above is of something.
         assertEquals(screen.history.page.matches.size, 2)
+        assert(screen.running.matches.exists(_.gameId == f.game.gameId))
+        assert(screen.myTournaments.nonEmpty)
         assert(screen.tournaments.nonEmpty)
         assert(screen.tournamentModels.nonEmpty)
         assert(screen.characters.nonEmpty)
@@ -190,6 +226,19 @@ class GameScreenServiceSpec extends FunSuite {
           screen.history.page.matches.map(_.matchId).toSet
         )
         assertEquals(screen.history.results.map(_.gameId).toSet, Set(f.game.gameId))
+    }
+
+    test("the running matches are every game's, so that the one copy the main page shows stays whole") {
+        val f = fixture
+        val elsewhere = run(TestSession.resource.use { session =>
+            for {
+                game <- new GameRepo[String](session).create(Generators.genGame(GameType.Plain).sample.get)
+                _ <- runningMatch(session = session, game = game, player = f.player)
+            } yield game
+        })
+        val running = run(screenFor(f.player)).running.matches.map(_.gameId).toSet
+        assert(running.contains(f.game.gameId), running)
+        assert(running.contains(elsewhere.gameId), running)
     }
 
     test("an unknown game fails as its own routes fail") {

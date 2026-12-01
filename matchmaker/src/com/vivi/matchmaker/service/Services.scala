@@ -173,6 +173,7 @@ object Services {
           players = players,
           matches = matches,
           tournaments = tournaments,
+          rounds = rounds,
           tournamentModels = tournamentModels,
           characters = characters,
           gameAdmins = gameAdmins,

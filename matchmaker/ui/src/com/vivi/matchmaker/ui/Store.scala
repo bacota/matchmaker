@@ -780,10 +780,14 @@ object Store {
         // like the rest of what a screen needs, and again on arriving again, which is a refresh. A game's
         // comes with the rest of its screen.
         val history = next match {
-            case Page.OneGame(_) => Future.unit
-            case _               => completedFor(next).fold(Future.unit)(showCompleted(_))
+            case Page.OneGame(_) | Page.Home => Future.unit
+            case _                           => completedFor(next).fold(Future.unit)(showCompleted(_))
         }
         val screen = next match {
+            /* The main page's lists, its history among them, as signing in reads them: arriving here again shows the
+             * matches as they are now, not as the last full load left them. The games are the menu's, which nothing on
+             * this screen changes. */
+            case Page.Home => loadHome(page = 0, asOf = None, withGames = false)
             case Page.OneTournament(gameId, tournamentId) =>
                 arrived(next)
                 loadTournamentScreen(gameId, tournamentId)
@@ -1893,10 +1897,21 @@ object Store {
         )
     }
 
-    /* A game's screen as `/games/{g}/screen` answers it, for `loadGameScreen` and an action that names it (`act`). */
+    /* A game's screen as `/games/{g}/screen` answers it, for `loadGameScreen` and an action that names it (`act`). The
+     * caller's due and running matches, competitions and role choices come with it, every game's, which the screen
+     * shows its slice of: without them, arriving at a game showed those lists as the last full load left them, and a
+     * match begun since -- a challenge just accepted -- stayed out of Current Matches until the browser was reloaded. */
     private def gameScreenSections(gameId: GameId): Seq[Section[TournamentJson.GameScreen]] = {
         val list = CompletedList.Mine(Some(gameId))
         Seq[Section[TournamentJson.GameScreen]](
+          Section(fetch = Fetch.Due, commit = screen => due.set(screen.due)),
+          Section(
+            fetch = Fetch.Active,
+            commit = screen => active.set(screen.running.matches),
+            owed = screen => Owed(running = screen.running.mayHaveEnded)
+          ),
+          Section(fetch = Fetch.MyTournaments, commit = screen => myTournaments.set(screen.myTournaments)),
+          Section(fetch = Fetch.TournamentChoices, commit = screen => tournamentChoices.set(screen.tournamentChoices)),
           Section(
             fetch = Fetch.Completed(list),
             commit = screen => showWindow(list = list, answer = screen.completed),
