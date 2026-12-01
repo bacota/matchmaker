@@ -2,18 +2,29 @@ package com.vivi.matchmaker.service
 
 import scala.concurrent.duration._
 import cats.effect.IO
+import cats.syntax.all._
 import cats.effect.unsafe.implicits.global
 import java.nio.file.Files
 import java.time.{Duration, Instant}
 import munit.FunSuite
 import com.vivi.matchmaker.{QuietTests, TestMigration}
 import com.vivi.matchmaker.archive.{ArchiveStore, LocalArchiveStore}
-import com.vivi.matchmaker.engine.{CreateGameRequest, CreateGameResponse, GameEngineClient, GameStatusResponse}
+import com.vivi.matchmaker.engine.{
+    CreateGameRequest,
+    CreateGameResponse,
+    ForfeitRequest,
+    GameEngineClient,
+    GameStatusResponse
+}
 import com.vivi.matchmaker.ending.MatchEndings
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.persistence.TestMatches
 import com.vivi.matchmaker.persistence.TextCodec.given
-import com.vivi.matchmaker.persistence.{ArchiveRepo, GameRepo, MatchRepo, TestSession}
+import com.vivi.matchmaker.persistence.{ArchiveRepo, GameRepo, MatchRepo, ResultRepo, TestSession}
+import com.vivi.matchmaker.persistence.SkunkIdCodecs
+import skunk.Command
+import skunk.codec.all.{bool, text}
+import skunk.implicits._
 
 /** Settling a match's end, as the listener its ending is queued to does: a completed match not yet archived is prompted
   * through its engine's status, once its engine has had time to archive it itself; a cancel the engine has not
@@ -33,12 +44,15 @@ class EndingServiceSpec extends FunSuite with QuietTests {
         @volatile var cancelled: List[String] = Nil
         @volatile var services: Option[Services[String]] = None
         @volatile var archiving: Option[(MatchId, String)] = None
+        @volatile var forfeits: List[(String, ForfeitRequest)] = Nil
+        // Every call, in order: what tells whether the forfeit went before the archive was looked at.
+        @volatile var calls: List[String] = Nil
 
         def createGame(url: String, key: Option[String], request: CreateGameRequest): IO[CreateGameResponse] =
             IO.raiseError(new IllegalStateException("not in these tests"))
 
         def status(url: String, key: Option[String], since: Option[Instant]): IO[GameStatusResponse] =
-            IO { asked = asked :+ url } *> {
+            IO { asked = asked :+ url; calls = calls :+ "status" } *> {
                 (archiving, services) match {
                     case (Some((matchId, externalId)), Some(s)) if isArchivingOnStatus =>
                         val body = """{"matchId":"m"}""".getBytes
@@ -66,7 +80,87 @@ class EndingServiceSpec extends FunSuite with QuietTests {
             }.as(GameStatusResponse(isCompleted = true, participants = Nil))
 
         override def cancel(url: String, key: Option[String]): IO[Unit] = IO { cancelled = cancelled :+ url }
+
+        override def forfeit(url: String, key: Option[String], request: ForfeitRequest): IO[Unit] =
+            IO { forfeits = forfeits :+ (url -> request); calls = calls :+ "forfeit" }
     }
+
+    /** How one seat came out: whether it won, whether its result is a forfeit, and whether a tournament's owner gave it
+      * by hand.
+      */
+    private case class SeatResult(isWinner: Boolean, isForfeit: Boolean, isManual: Boolean = false)
+
+    // A live match needs a time limit, which `matchOf` gives none; every match here is given one.
+    private val setLiveAndForfeitUrl: Command[(Boolean, Option[String], MatchId)] =
+        sql"""UPDATE match SET is_live = $bool, forfeit_url = ${text.opt}, time_limit = interval '1 minute'
+          WHERE match_id = ${SkunkIdCodecs.matchId}""".command
+
+    private val setManual: Command[ParticipantId] =
+        sql"UPDATE result SET is_manual = true WHERE participant_id = ${SkunkIdCodecs.participantId}".command
+
+    private val lostByForfeit = SeatResult(isWinner = false, isForfeit = true)
+    private val wonByForfeit = SeatResult(isWinner = true, isForfeit = true)
+
+    /** A completed match two hours ago with a seat for each of `seats`, its results recorded as they say, and a forfeit
+      * url unless `hasForfeitUrl` is false. Answered with the seats' participant ids, in order.
+      */
+    private def endedMatch(
+        services: Services[String],
+        seats: List[SeatResult],
+        isLive: Boolean = false,
+        isCancelled: Boolean = false,
+        hasForfeitUrl: Boolean = true
+    ): IO[(Game, MatchId, List[ParticipantId])] =
+        for {
+            made <- matchOf(services = services, finishedAgo = Some(Duration.ofHours(2)), cancelled = isCancelled)
+            (game, matchId) = made
+            ids <- TestSession.resource.use { session =>
+                for {
+                    _ <- session.execute(setLiveAndForfeitUrl)(
+                      (isLive, Option.when(hasForfeitUrl)(s"https://engine/matches/${matchId.value}/forfeit"), matchId)
+                    )
+                    ids <- seats.traverse { seat =>
+                        for {
+                            player <- services.registration.register(
+                              nickname = unique("seat"),
+                              externalId = unique("sub")
+                            )
+                            written <- TestMatches.writeSeat(
+                              session = session,
+                              p = PlainParticipant(
+                                participantId = ParticipantId(0),
+                                gameId = game.gameId,
+                                matchId = matchId,
+                                playerId = player.playerId,
+                                isPending = false,
+                                isCompleted = true,
+                                due = None,
+                                gameRoleId = game.roles.headOption.map(_.gameRoleId)
+                              )
+                            )
+                            _ <- new ResultRepo(session).create(
+                              Result(
+                                gameId = game.gameId,
+                                participantId = written.participantId,
+                                rank = if (seat.isWinner) 1 else 2,
+                                scores = Map.empty,
+                                isWinner = seat.isWinner,
+                                isForfeit = seat.isForfeit
+                              )
+                            )
+                            _ <- IO.whenA(seat.isManual)(
+                              session.execute(setManual)(written.participantId).void
+                            )
+                        } yield written.participantId
+                    }
+                } yield ids
+            }
+        } yield (game, matchId, ids)
+
+    private def isTold(game: Game, matchId: MatchId): Boolean =
+        run(
+          TestSession.resource.use(session => new ArchiveRepo(session).ending(game.gameId, matchId))
+        ).exists(_.isForfeitTold)
 
     private def unique(prefix: String): String = s"$prefix-${java.util.UUID.randomUUID()}"
 
@@ -231,5 +325,73 @@ class EndingServiceSpec extends FunSuite with QuietTests {
         // And it is settled once the connection is given back: just finished, so owed its archive.
         run(IO.sleep(50.millis).iterateUntil(_ => settled.nonEmpty))
         assert(settled.head.isInstanceOf[Settlement.Owed], settled)
+    }
+
+    // ---------------------------------------------------------------------------
+    // Matchmaker's forfeit, told to the engine
+    // ---------------------------------------------------------------------------
+
+    test("a forfeited match tells its engine once, naming the seats that lost and not one forfeited before play") {
+        val engine = Engine()
+        val services = TestServices.servicesWith(engine = engine, archiveStore = store)
+        val (game, matchId, ids) = run(
+          endedMatch(
+            services = services,
+            seats = List(lostByForfeit, wonByForfeit, SeatResult(isWinner = false, isForfeit = true, isManual = true))
+          )
+        )
+        engine.archiving = Some(matchId -> game.externalId)
+        engine.services = Some(services)
+
+        assertEquals(run(endingOf(engine).settle(game.gameId, matchId)), Settlement.Settled)
+        assertEquals(
+          engine.forfeits,
+          List(s"https://engine/matches/${matchId.value}/forfeit" -> ForfeitRequest(lost = List(ids.head.value)))
+        )
+        assert(isTold(game, matchId))
+        // The engine is told before the archive is looked at, since it archives as it hears.
+        assertEquals(engine.calls, List("forfeit", "status"))
+
+        // Told already: a second delivery tells it nothing more.
+        assertEquals(run(endingOf(engine).settle(game.gameId, matchId)), Settlement.Settled)
+        assertEquals(engine.forfeits.size, 1)
+    }
+
+    test("an engine that fails to hear the forfeit leaves it owed, and the next settle sends it again".tag(Quiet)) {
+        @volatile var isDown = true
+        val engine = new Engine() {
+            override def forfeit(url: String, key: Option[String], request: ForfeitRequest): IO[Unit] =
+                if (isDown) IO.raiseError(new IllegalStateException("engine is down"))
+                else super.forfeit(url, key, request)
+        }
+        val services = TestServices.servicesWith(engine = engine, archiveStore = store)
+        val (game, matchId, _) = run(endedMatch(services = services, seats = List(lostByForfeit, wonByForfeit)))
+
+        val owed = run(endingOf(engine).settle(game.gameId, matchId))
+        assert(owed.toString.contains("telling its engine of the forfeit failed"), owed.toString)
+        assert(!isTold(game, matchId))
+
+        isDown = false
+        run(endingOf(engine).settle(game.gameId, matchId))
+        assertEquals(engine.forfeits.size, 1)
+        assert(isTold(game, matchId))
+    }
+
+    test("a match ended by play, a live forfeit, a cancel, and a match with no forfeit url are never told") {
+        val engine = Engine()
+        val services = TestServices.servicesWith(engine = engine, archiveStore = store)
+        val played =
+            SeatResult(isWinner = true, isForfeit = false) :: SeatResult(isWinner = false, isForfeit = false) :: Nil
+        val cases = List(
+          endedMatch(services = services, seats = played),
+          endedMatch(services = services, seats = List(lostByForfeit, wonByForfeit), isLive = true),
+          endedMatch(services = services, seats = List(lostByForfeit, lostByForfeit), isCancelled = true),
+          endedMatch(services = services, seats = List(lostByForfeit, wonByForfeit), hasForfeitUrl = false)
+        )
+        cases.foreach { made =>
+            val (game, matchId, _) = run(made)
+            run(endingOf(engine).settle(game.gameId, matchId))
+        }
+        assertEquals(engine.forfeits, Nil)
     }
 }

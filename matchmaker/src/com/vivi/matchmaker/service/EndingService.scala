@@ -3,7 +3,7 @@ package com.vivi.matchmaker.service
 import cats.effect.IO
 import cats.syntax.all._
 import java.time.{Duration, Instant}
-import com.vivi.matchmaker.engine.GameEngineClient
+import com.vivi.matchmaker.engine.{ForfeitRequest, GameEngineClient}
 import com.vivi.matchmaker.model.{GameId, MatchId}
 import com.vivi.matchmaker.persistence.{ArchiveRepo, Repos}
 import com.vivi.matchmaker.persistence.ArchiveRepo.EndingRow
@@ -21,6 +21,9 @@ enum Settlement {
   *     and the first look here usually finds that done. One that is not, once its engine has had [[grace]] to do it, is
   *     prompted through the engine's status call, as an engine is prompted to archive a finished match it still holds
   *     (`GameEngine.archiveIfFinished`).
+  *   - A match matchmaker ended by forfeit has its engine told ([[ForfeitRequest]]), so that its board shows the end
+  *     and refuses later moves, and that it heard is recorded. Told before the archive is looked at: the engine
+  *     archives as it hears.
   *   - A cancelled match's engine is told, so that it drops the match, and that it heard is recorded.
   *   - A completed match's players are placed on the game's leaderboard (`RankingService`), with anybody else in the
   *     game waiting to be.
@@ -29,8 +32,8 @@ enum Settlement {
   * wait on the queue nor depend on it. Only the places they earn follow here.
   *
   * Every part is safe to do twice — an archive confirmed once is answered as such, a cancel already heard is not sent
-  * again — because the queue delivers at least once, and because what is owed is answered [[Settlement.Owed]] and the
-  * whole of it is tried again.
+  * again, nor a forfeit already heard — because the queue delivers at least once, and because what is owed is answered
+  * [[Settlement.Owed]] and the whole of it is tried again.
   *
   * Every engine is asked with no transaction open, per the rule on external calls.
   */
@@ -55,8 +58,8 @@ class EndingService(
             // Placed first: it is the database's alone, and a player is waiting to see it, where the archive may be
             // waiting on its engine.
             case Some(row) if row.completedAt.isDefined =>
-                (rank(gameId), tournament(gameId, matchId), archive(row))
-                    .mapN((a, b, c) => EndingService.both(EndingService.both(a, b), c))
+                (rank(gameId), tournament(gameId, matchId), tellForfeit(row), archive(row))
+                    .mapN((a, b, c, d) => List(b, c, d).foldLeft(a)(EndingService.both))
             // Not over, or not there: nothing about its end is owed, and nothing would come of asking again.
             case _ => IO.pure(Settlement.Settled)
         }
@@ -95,6 +98,36 @@ class EndingService(
                         Repos(session).archives.read(row.gameId, row.matchId).map(_.exists(_.archivedAt.isDefined))
                     )
                 } yield if (archived) Settlement.Settled else Settlement.Owed("its engine has not archived it")
+        }
+
+    /* Matchmaker's own forfeit, told to the engine once it is recorded. That combination is what identifies it: a
+     * live match's forfeit is the engine's own, which it already knows; a cancel's forfeits come with `is_cancelled`,
+     * which is settled above instead; and only `GameEngineService.forfeit` writes forfeit results on a completed match
+     * that is not live. An engine that gave no forfeit url is not told, as with a cancel. What is recorded afterwards
+     * is a single conditional update, which needs no lock. */
+    private def tellForfeit(row: EndingRow): IO[Settlement] =
+        row.forfeitUrl.filter(_ =>
+            !row.isCancelled && !row.isLive && row.forfeitLost.nonEmpty && !row.isForfeitTold
+        ) match {
+            case None => IO.pure(Settlement.Settled)
+            case Some(url) =>
+                sessionPool
+                    .use(session => Repos(session).gameApiKeys.forGame(row.gameId))
+                    .flatMap(key =>
+                        engine.forfeit(
+                          forfeitUrl = url,
+                          apiKey = key,
+                          request = ForfeitRequest(lost = row.forfeitLost.map(_.value))
+                        )
+                    )
+                    .attempt
+                    .flatMap {
+                        case Right(_) =>
+                            sessionPool
+                                .use(session => Repos(session).archives.recordForfeitTold(row.gameId, row.matchId))
+                                .as(Settlement.Settled)
+                        case Left(e) => IO.pure(Settlement.Owed(s"telling its engine of the forfeit failed: $e"))
+                    }
         }
 
     /* An engine that gave no cancel url when the game was created is not told at all, and its board stays up --

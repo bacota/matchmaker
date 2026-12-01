@@ -9,8 +9,8 @@ import com.vivi.matchmaker.model.{GameId, MatchId, TournamentId}
 import com.vivi.matchmaker.notify.SqsNotifier
 
 /** That a match has ended — played out, forfeited or cancelled — and what its end still owes is to be settled: its
-  * archive made, its engine told of a cancel, its players placed on the game's leaderboard (`EndingService.settle`).
-  * Its rating is not among them: that moves in the transaction that ended it.
+  * archive made, its engine told of a cancel or of matchmaker's forfeit, its players placed on the game's leaderboard
+  * (`EndingService.settle`). Its rating is not among them: that moves in the transaction that ended it.
   *
   * Said after the transaction that ended the match has committed, so that whoever settles it reads the match as it
   * ended. Never fails the call that ended it, which has already happened: a failure here is logged, and the match is

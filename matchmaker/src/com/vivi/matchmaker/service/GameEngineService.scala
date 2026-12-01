@@ -128,7 +128,14 @@ class GameEngineService[T](
               playUrl = Some(response.playUrl),
               publicUrl = response.publicUrl
             )
-            started <- retrying(io = finish(repos = repos, withUrls = withUrls, cancelUrl = response.cancelUrl))
+            started <- retrying(io =
+                finish(
+                  repos = repos,
+                  withUrls = withUrls,
+                  cancelUrl = response.cancelUrl,
+                  forfeitUrl = response.forfeitUrl
+                )
+            )
             _ <-
                 if (started.isCancelled) endings.ended(started.gameId, started.matchId)
                 else if (started.isCompleted) IO.unit
@@ -400,7 +407,11 @@ class GameEngineService[T](
      * player's session to hand. A GameEngineError, as any other answer from the engine that cannot be used. */
     private def requireWebUrls(game: Game, response: CreateGameResponse): IO[Unit] = {
         val urls = List("statusUrl" -> Some(response.statusUrl), "playUrl" -> Some(response.playUrl)) ++
-            List("publicUrl" -> response.publicUrl, "cancelUrl" -> response.cancelUrl)
+            List(
+              "publicUrl" -> response.publicUrl,
+              "cancelUrl" -> response.cancelUrl,
+              "forfeitUrl" -> response.forfeitUrl
+            )
         urls.collect { case (name, Some(url)) if !WebUrl.isWeb(url) => name } match {
             case Nil => IO.unit
             case bad =>
@@ -416,7 +427,12 @@ class GameEngineService[T](
      * engine call, and the row may have changed since -- see `MatchRepo.setUrls`. Read under the
      * row's lock, so that a cancel either committed before it, and is seen, or waits for it, and
      * finds the cancel url written. */
-    private def finish(repos: Repos, withUrls: Match, cancelUrl: Option[String]): IO[Match] = {
+    private def finish(
+        repos: Repos,
+        withUrls: Match,
+        cancelUrl: Option[String],
+        forfeitUrl: Option[String]
+    ): IO[Match] = {
         repos.session.transaction.use { _ =>
             for {
                 current <- requireMatchForUpdate(
@@ -424,7 +440,7 @@ class GameEngineService[T](
                   gameId = withUrls.gameId,
                   matchId = withUrls.matchId
                 )
-                _ <- repos.matches.setUrls(withUrls, cancelUrl)
+                _ <- repos.matches.setUrls(m = withUrls, cancelUrl = cancelUrl, forfeitUrl = forfeitUrl)
             } yield current.copy(
               statusUrl = withUrls.statusUrl,
               playUrl = withUrls.playUrl,
@@ -645,17 +661,6 @@ class GameEngineService[T](
                     existing <- requireMatchForUpdate(repo = repos.matches, gameId = gameId, matchId = matchId)
                     // Nothing of a match called off is written, where `onCancelled` lets it through.
                     _ <- IO.whenA(existing.isCancelled)(onCancelled)
-                    _ <- turns.filterNot(_ => existing.isCancelled).traverse_ { reported =>
-                        for {
-                            seats <- repos.participants.listForMatch(gameId, matchId)
-                            known = seats.map(_._1.participantId.value).toSet
-                            strangers = reported.map(_.participantId).filterNot(known).distinct
-                            _ <- IO.raiseUnless(strangers.isEmpty)(
-                              ValidationError(ErrorText.matches.turnsByStrangers)
-                            )
-                            _ <- recordTurns(repos = repos, m = existing, turns = reported, since = None)
-                        } yield ()
-                    }
                     /* Whether the results are already recorded, which is what makes a repeated
                      * callback a no-op. Not the same question as whether the match is completed: a
                      * match whose results callback went astray is completed by `applyEngineStatus`
@@ -666,6 +671,23 @@ class GameEngineService[T](
                      * deliveries of it cannot both find nothing recorded. */
                     recorded <-
                         if (existing.isCompleted) repos.results.existsForMatch(gameId, matchId) else IO.pure(false)
+                    _ <- turns.filterNot(_ => existing.isCancelled).traverse_ { reported =>
+                        for {
+                            seats <- repos.participants.listForMatch(gameId, matchId)
+                            known = seats.map(_._1.participantId.value).toSet
+                            strangers = reported.map(_.participantId).filterNot(known).distinct
+                            _ <- IO.raiseUnless(strangers.isEmpty)(
+                              ValidationError(ErrorText.matches.turnsByStrangers)
+                            )
+                            /* A match already over, with its results recorded -- matchmaker's own forfeit,
+                             * above all -- takes no turn made after it ended: those are moves the engine
+                             * accepted before it heard, in a match that was already over. */
+                            kept =
+                                if (!recorded) reported
+                                else reported.filter(t => existing.completedAt.forall(end => !t.takenAt.isAfter(end)))
+                            _ <- recordTurns(repos = repos, m = existing, turns = kept, since = None)
+                        } yield ()
+                    }
                     // Whether this call is what ended the match, rather than a late or repeated
                     // callback: only the first ending is news.
                     ended <-

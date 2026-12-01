@@ -13,6 +13,7 @@ import com.vivi.matchmaker.engine._
 import com.vivi.matchmaker.model
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.persistence.{
+    ArchiveRepo,
     CharacterRepo,
     GameApiKeyRepo,
     GameRepo,
@@ -375,6 +376,39 @@ class GameEngineServiceSpec extends PropertySuite {
                     participants.map(_.playerId).toSet == Set(fixture.owner.playerId, other.playerId) &&
                     remaining.forall(_.tournament.tournamentId != started.tournamentId)
                 }
+                result.timeout(30.seconds).unsafeRunSync()
+        }
+    }
+
+    property("a match's launch stores where its engine is told of a cancel and of matchmaker's forfeit") {
+        forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
+            (nickname, externalId, gameExternalId, otherExternalId) =>
+                val engine = StubEngine(response =
+                    CreateGameResponse(
+                      statusUrl = "https://engine/status/1",
+                      playUrl = "https://engine/play/1",
+                      publicUrl = None,
+                      cancelUrl = Some("https://engine/matches/1/cancel"),
+                      forfeitUrl = Some("https://engine/matches/1/forfeit")
+                    )
+                )
+                val services = TestServices.servicesWith(engine = engine)
+                val result = for {
+                    fixture <- makeFixture(
+                      nickname = nickname,
+                      externalId = externalId,
+                      gameExternalId = gameExternalId
+                    )
+                    made <- challenged(services = services, fixture = fixture, otherExternalId = otherExternalId)
+                    (started, _) = made
+                    ending <- TestSession.resource.use(session =>
+                        new ArchiveRepo(session).ending(started.gameId, started.matchId)
+                    )
+                } yield ending.exists(e =>
+                    e.cancelUrl.contains("https://engine/matches/1/cancel") &&
+                        e.forfeitUrl.contains("https://engine/matches/1/forfeit") &&
+                        !e.isForfeitTold
+                )
                 result.timeout(30.seconds).unsafeRunSync()
         }
     }
@@ -2119,6 +2153,81 @@ class GameEngineServiceSpec extends PropertySuite {
                     loser.exists(r => !r.isWinner && r.rank == 2) &&
                     winner.exists(r => r.isWinner && r.rank == 1) &&
                     after.forall(p => p.isCompleted && !p.isPending && p.due.isEmpty)
+                result.timeout(15.seconds).unsafeRunSync()
+        }
+    }
+
+    // An engine that heard of the forfeit late -- Blue & Gray's, which still sends its results -- may report turns
+    // its players made after matchmaker had ended the match. They were moves in a match already over, and are not
+    // recorded; the turns from before it still are.
+    property("a results callback after matchmaker's forfeit records the turns before it, and none after") {
+        forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
+            (nickname, externalId, gameExternalId, otherExternalId) =>
+                val engine = StubEngine()
+                val services = TestServices.servicesWith(engine = engine)
+                val result = for {
+                    longAgo <- IO.realTimeInstant.map(_.minusSeconds(3600))
+                    prepared <- startedWithClock(
+                      services = services,
+                      engine = engine,
+                      nickname = nickname,
+                      externalId = externalId,
+                      gameExternalId = gameExternalId,
+                      otherExternalId = otherExternalId,
+                      prevMoveAt = longAgo
+                    )
+                    (fixture, started, mine, theirs) = prepared
+                    // The challenger is fifty minutes over: the refresh forfeits them.
+                    _ <- services.engine.refresh(
+                      gameId = fixture.game.gameId,
+                      matchId = started.matchId,
+                      callerExternalId = otherExternalId
+                    )
+                    forfeited <- resultsOf(started)
+                    turnsBefore <- turnsOf(started)
+                    later <- IO.realTimeInstant.map(_.plusSeconds(60))
+                    _ <- services.engine.recordResults(
+                      gameId = fixture.game.gameId,
+                      matchId = started.matchId,
+                      results = List(
+                        ReportedResult(
+                          participantId = mine.participantId,
+                          rank = 1,
+                          scores = Map.empty,
+                          isWinner = true
+                        ),
+                        ReportedResult(
+                          participantId = theirs.participantId,
+                          rank = 2,
+                          scores = Map.empty,
+                          isWinner = false
+                        )
+                      ),
+                      callerExternalId = gameExternalId,
+                      turns = Some(
+                        List(
+                          // Before the forfeit: the move the fixture already recorded.
+                          EngineTurn(
+                            participantId = theirs.participantId.value,
+                            takenAt = longAgo,
+                            startedAt = started.start
+                          ),
+                          // After it: a move the engine accepted before it heard.
+                          EngineTurn(
+                            participantId = mine.participantId.value,
+                            takenAt = later,
+                            startedAt = Some(longAgo)
+                          )
+                        )
+                      )
+                    )
+                    turns <- turnsOf(started)
+                    results <- resultsOf(started)
+                } yield forfeited.nonEmpty && forfeited.forall(_.isForfeit) &&
+                    results.toSet == forfeited.toSet &&
+                    turns.map(_.takenAt).toSet == turnsBefore.map(_.takenAt).toSet &&
+                    turns.exists(_.takenAt == longAgo) &&
+                    !turns.exists(_.takenAt == later)
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }

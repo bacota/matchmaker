@@ -4,6 +4,7 @@ import cats.effect.IO
 import skunk._
 import skunk.implicits._
 import skunk.codec.all._
+import skunk.data.Arr
 import natchez.Trace.Implicits.noop
 import java.time.Instant
 import com.vivi.matchmaker.model._
@@ -158,32 +159,61 @@ class ArchiveRepo(session: Session[IO]) {
 
     private val selectEnding: Query[
       (GameId, MatchId),
-      (Option[Instant], Boolean, Option[Instant], Option[String], Option[String], Boolean)
+      (
+          Option[Instant],
+          Boolean,
+          Option[Instant],
+          Option[String],
+          Option[String],
+          Boolean,
+          Option[String],
+          Boolean,
+          Boolean,
+          Arr[Long]
+      )
     ] =
-        sql"""SELECT completed_at, is_cancelled, archived_at, status_url, cancel_url, engine_released IS NOT NULL
-          FROM match WHERE game_id = $gameId AND match_id = $matchId"""
-            .query(instant.opt *: bool *: instant.opt *: text.opt *: text.opt *: bool)
+        /* The forfeit's losers: seats whose result is a forfeit lost, leaving out a manual result, which is a
+         * tournament seat forfeited before play -- one the engine never seated. */
+        sql"""SELECT m.completed_at, m.is_cancelled, m.archived_at, m.status_url, m.cancel_url,
+                 m.engine_released IS NOT NULL, m.forfeit_url, m.engine_forfeit_told IS NOT NULL, m.is_live,
+                 COALESCE(
+                   (SELECT array_agg(p.participant_id ORDER BY p.participant_id)
+                      FROM participant p
+                      JOIN result r ON r.game_id = p.game_id AND r.participant_id = p.participant_id
+                     WHERE p.game_id = m.game_id AND p.match_id = m.match_id
+                       AND r.is_forfeit AND NOT r.is_winner AND NOT r.is_manual),
+                   '{}')
+          FROM match m WHERE m.game_id = $gameId AND m.match_id = $matchId"""
+            .query(
+              instant.opt *: bool *: instant.opt *: text.opt *: text.opt *: bool *: text.opt *: bool *: bool *: _int8
+            )
 
     /** What is still owed to the end of match `id`, as `EndingService` reads it: whether it was completed or cancelled,
-      * whether it has been archived, and the engine's urls for prompting it to archive and telling it of a cancel. Read
-      * plainly: every decision taken from it is either re-asked of the engine or made by a conditional write.
+      * whether it has been archived, the engine's urls for prompting it to archive and telling it of a cancel or a
+      * forfeit, and who lost matchmaker's forfeit. Read plainly: every decision taken from it is either re-asked of the
+      * engine or made by a conditional write.
       */
     def ending(game: GameId, id: MatchId): IO[Option[EndingRow]] =
         session
             .option(selectEnding)((game, id))
             .map(
-              _.map((completedAt, cancelled, archivedAt, statusUrl, cancelUrl, released) =>
-                  EndingRow(
-                    gameId = game,
-                    matchId = id,
-                    completedAt = completedAt,
-                    isCancelled = cancelled,
-                    archivedAt = archivedAt,
-                    statusUrl = statusUrl,
-                    cancelUrl = cancelUrl,
-                    isReleased = released
-                  )
-              )
+              _.map {
+                  (completedAt, cancelled, archivedAt, statusUrl, cancelUrl, released, forfeitUrl, told, live, lost) =>
+                      EndingRow(
+                        gameId = game,
+                        matchId = id,
+                        completedAt = completedAt,
+                        isCancelled = cancelled,
+                        archivedAt = archivedAt,
+                        statusUrl = statusUrl,
+                        cancelUrl = cancelUrl,
+                        isReleased = released,
+                        forfeitUrl = forfeitUrl,
+                        isForfeitTold = told,
+                        isLive = live,
+                        forfeitLost = lost.flattenTo(List).map(ParticipantId(_))
+                      )
+              }
             )
 
     private val selectCancelUrl: Query[(GameId, MatchId), Option[String]] =
@@ -208,6 +238,16 @@ class ArchiveRepo(session: Session[IO]) {
     /** Records that the engine acknowledged a cancel. Conditional like [[recordExpired]], and for the same reason. */
     def recordReleased(game: GameId, id: MatchId): IO[Unit] =
         session.execute(updateReleased)((game, id)).void
+
+    private val updateForfeitTold: Command[(GameId, MatchId)] =
+        sql"""UPDATE match SET engine_forfeit_told = now()
+          WHERE game_id = $gameId AND match_id = $matchId AND engine_forfeit_told IS NULL""".command
+
+    /** Records that the engine heard matchmaker's forfeit. Conditional, like [[recordReleased]]: a second delivery that
+      * was also heard keeps the first time.
+      */
+    def recordForfeitTold(game: GameId, id: MatchId): IO[Unit] =
+        session.execute(updateForfeitTold)((game, id)).void
 }
 
 object ArchiveRepo {
@@ -255,6 +295,10 @@ object ArchiveRepo {
         archivedAt: Option[Instant],
         statusUrl: Option[String],
         cancelUrl: Option[String],
-        isReleased: Boolean
+        isReleased: Boolean,
+        forfeitUrl: Option[String],
+        isForfeitTold: Boolean,
+        isLive: Boolean,
+        forfeitLost: List[ParticipantId]
     )
 }

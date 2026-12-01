@@ -1,8 +1,12 @@
 package com.vivi.matchmaker.engine
 
 import cats.effect.unsafe.implicits.global
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
 import java.net.http.HttpClient
+import java.nio.charset.StandardCharsets
 import munit.FunSuite
+import com.vivi.matchmaker.auth.ApiKeys
 
 /** What the client does about the API key, which is the difference between a call that works and a bare `401` with
   * nothing in it to act on.
@@ -62,5 +66,83 @@ class HttpGameEngineClientSpec extends FunSuite {
 
         val error = outcome.swap.getOrElse(fail("the call unexpectedly succeeded"))
         assert(!clue(error.getMessage).contains("s3cret"))
+    }
+
+    /** What one request to a local engine carried. */
+    private case class Received(
+        method: String,
+        path: String,
+        body: String,
+        key: Option[String],
+        contentType: Option[String]
+    )
+
+    /** A local engine answering every request with `status` and `body`, recording what it was sent, for the length of
+      * `f`.
+      */
+    private def withEngine[A](status: Int, body: String)(f: (String, () => List[Received]) => A): A = {
+        val server = HttpServer.create(InetSocketAddress("localhost", 0), 0)
+        @volatile var received = List.empty[Received]
+        server.createContext(
+          "/",
+          exchange => {
+              val sent = String(exchange.getRequestBody.readAllBytes(), StandardCharsets.UTF_8)
+              received = received :+ Received(
+                method = exchange.getRequestMethod,
+                path = exchange.getRequestURI.getPath,
+                body = sent,
+                key = Option(exchange.getRequestHeaders.getFirst(ApiKeys.Header)),
+                contentType = Option(exchange.getRequestHeaders.getFirst("content-type"))
+              )
+              val bytes = body.getBytes(StandardCharsets.UTF_8)
+              exchange.sendResponseHeaders(status, if (bytes.isEmpty) -1 else bytes.length.toLong)
+              if (bytes.nonEmpty) exchange.getResponseBody.write(bytes)
+              exchange.close()
+          }
+        )
+        server.start()
+        try f(s"http://localhost:${server.getAddress.getPort}", () => received)
+        finally server.stop(0)
+    }
+
+    test("a forfeit is POSTed to the engine's forfeit url, naming the seats that lost, with the game's key") {
+        withEngine(status = 204, body = "") { (base, received) =>
+            client
+                .forfeit(
+                  forfeitUrl = s"$base/matches/m1/forfeit",
+                  apiKey = Some("s3cret"),
+                  request = ForfeitRequest(lost = List(11L, 12L))
+                )
+                .unsafeRunSync()
+            assertEquals(
+              received(),
+              List(
+                Received(
+                  method = "POST",
+                  path = "/matches/m1/forfeit",
+                  body = """{"lost":[11,12]}""",
+                  key = Some("s3cret"),
+                  contentType = Some("application/json")
+                )
+              )
+            )
+        }
+    }
+
+    test("an engine that answers a forfeit 200 with a body is heard, as one that answers 204 is") {
+        withEngine(status = 200, body = "{}") { (base, _) =>
+            client.forfeit(forfeitUrl = s"$base/f", apiKey = None, request = ForfeitRequest(List(1L))).unsafeRunSync()
+        }
+    }
+
+    test("an engine that refuses a forfeit fails the call") {
+        withEngine(status = 404, body = """{"error":"no route"}""") { (base, _) =>
+            val outcome =
+                client
+                    .forfeit(forfeitUrl = s"$base/f", apiKey = None, request = ForfeitRequest(List(1L)))
+                    .attempt
+                    .unsafeRunSync()
+            assert(clue(outcome).isLeft)
+        }
     }
 }
