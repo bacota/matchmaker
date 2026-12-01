@@ -69,7 +69,9 @@ For each page load, navigation and click in scope, trace what it sends, to the e
 - **Clicks.** The action's own request, then everything its `onComplete` or `Store.run` continuation asks for:
   `reload…`, `refresh…`, `load…`, `Store.show`, `loadHome`, `setActive`. Follow each into the store: a reload that ends
   in `setActive` sets off its cascade, and one that ends in `loadHome` with a game screen's history may ask for more.
-  `Tournaments.thenListed`, `reload(d)` and the join flow are the shapes to look for.
+  An action goes through `Store.act`, naming in `include` the lists it changes, and its answer carries them: the shapes
+  to look for are a click whose `Store.act` leaves out a list the action changes, followed by a reload of that list,
+  and an action still called without `Store.act` -- a bare `ApiClient` call followed by reloads.
 - **Hidden repeats.** The same route asked twice by one click — once directly through `ApiClient` and once through the
   store, or once by `Store.show` and once by a separate reload. `Coalescer` merges asks for one list made while one is
   out, but a second ask after the first has answered is a second request, and two lists that share a route are not
@@ -78,8 +80,8 @@ For each page load, navigation and click in scope, trace what it sends, to the e
   runs again each time the view is redrawn. A redraw after an unrelated action then sends a request nobody asked for.
   On an idle page, any timer that fetches.
 - **What the one answer would need.** Where a navigation or click sends more than one, say what the single request
-  would be: a `/screen` route composing the lists, as `GET /games/{g}/screen` does, or an action whose response
-  carries the changed rows. Check whether the server already has such a route (`matchmaker/api/**/Router.scala`) and
+  would be: a `/screen` route composing the lists, as `GET /games/{g}/screen` does, or an action through `Store.act`
+  whose answer carries the lists it changed (`include`), or `GET /me/lists` for a click that only reloads. Check whether the server already has such a route (`matchmaker/api/**/Router.scala`) and
   whether the UI uses it.
 
 Counting `Coalescer`'s merging: asks made while a request is out become one trailing request, not none. A burst of

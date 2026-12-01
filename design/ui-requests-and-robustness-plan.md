@@ -392,7 +392,8 @@ case, is gone. It lists any routes removed, and says that removing a route means
 - **Post-action reloads through `/me/home`.** After an action, the UI reloads exactly the lists that action changes
   (`Tournaments.thenListed`, `reload(d)`, joining). Widening those reloads to the whole of Home would save a request or
   two per action. But it would read lists the action didn't touch, and re-commit them over the section refreshes they
-  overlap with. Each action's reload list stays as it is.
+  overlap with. Each action's reload list stays as it is. *Superseded by `design/one-request-per-action-plan.md`: an
+  action names the lists it changes in its own request, and its answer carries only those.*
 - **Due and running matches in the game screen's request.** They are the caller's whole lists, filtered per game, and
   are read at sign-in and by every action that changes them. Putting them in the screen would add the engine checks
   `active` can make to every game opened.

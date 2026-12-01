@@ -80,6 +80,16 @@ The other half of that gap is that the second half cannot be undone by rolling b
 once the engine has made its game, the only way out is forward. Repairing rather than unwinding
 (`refresh`) is the pattern for that.
 
+## An action's lists are read after its commit
+
+A route a player's action calls goes through `Router.acting`, which gives it `include`: the lists the caller names
+(`Listed`), read for them once the action has committed and answered beside its result as `Acted`
+(design/one-request-per-action-plan.md). Without `include` the route answers as it always has. `ListedService` reads
+each list through the service call its own route makes, with the same `GameScope`, and never inside the action's
+transaction: the action's locks stay its own, and a list that fails fails only its own answer. A refusal (403, 404,
+409, 410) carries the lists in its error body too. A new action route goes through `acting`; the engines' callbacks
+do not.
+
 ## Challenges are tournaments
 
 A challenge is a tournament of the standard `challenge` model (`standard.Challenge`): one stage, played once, one

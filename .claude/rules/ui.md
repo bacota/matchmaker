@@ -50,6 +50,10 @@ game on the player page once sent about sixteen `GET /games/{id}/challenges` a s
 - Prefer fetching on navigation (`Store.show`) to fetching on mount.
 - A screen is asked for in one request on arrival, through `Store.loadScreen`, each list it carries a `Section`. Its
   sections' refreshes then ask their own routes, committed section by section.
+- An action asks for the lists it changes in its own request, through `Store.act`: it names them in `include` (a
+  `Listed` each), and its answer -- a refusal's too -- carries them, committed section by section. Nothing reloads
+  after an action's answer. A click that changes nothing but reloads several lists asks `GET /me/lists` the same way
+  (`Store.reloadListed`). A list a section's ↻ refreshes keeps its own route.
 
 ## Captions sit beside their fields
 
