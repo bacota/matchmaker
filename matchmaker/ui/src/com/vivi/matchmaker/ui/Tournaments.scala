@@ -421,7 +421,9 @@ object Tournaments {
                                     step = "start",
                                     include = include
                                   ),
-                              lists = rowLists(t.gameId)
+                              kind = ActionKind.StartCompetition,
+                              gameId = Some(t.gameId),
+                              tournamentId = Some(t.tournamentId)
                             ),
                             busy
                           )(_ => ())
@@ -432,7 +434,9 @@ object Tournaments {
                   Store.runSignedIn(
                     Store.act(
                       action = ApiClient.startRound(gameId = t.gameId, tournamentId = t.tournamentId, _),
-                      lists = rowLists(t.gameId)
+                      kind = ActionKind.StartRound,
+                      gameId = Some(t.gameId),
+                      tournamentId = Some(t.tournamentId)
                     ),
                     busy
                   )(_ => ())
@@ -499,12 +503,10 @@ object Tournaments {
                           characterId = None,
                           include = include
                         ),
-                    lists = Seq(
-                      Listed.Tournaments(t.gameId),
-                      Listed.MyTournaments,
-                      Listed.MyEndedTournaments(Store.endedFrame.now()),
-                      Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId))
-                    ),
+                    kind = ActionKind.Enter,
+                    gameId = Some(t.gameId),
+                    tournamentId = Some(t.tournamentId),
+                    extra = Seq(Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId))),
                     goTo = _ => Some(page)
                   ),
                   busy
@@ -621,26 +623,6 @@ object Tournaments {
       */
     private def stepBusy(t: Tournament, step: String): Var[Boolean] = heldBusy(s"$step tournament ${t.tournamentId}")
 
-    /* The lists an action on a competition's page changes for the caller: the competition, their competitions open
-     * and ended, and their role choices -- named in its request, and carried back in its answer (`Store.act`). */
-    private def pageLists(t: Tournament): Seq[Listed] =
-        Seq(
-          Listed.OneTournament(gameId = t.gameId, tournamentId = t.tournamentId),
-          Listed.MyTournaments,
-          Listed.MyEndedTournaments(Store.endedFrame.now()),
-          Listed.TournamentChoices
-        )
-
-    /* The same for an action from a competition's row, on the main page or a game's: the caller's lists, and the game's
-     * list of competitions, from which one started is no longer one to join. */
-    private def rowLists(gameId: GameId): Seq[Listed] =
-        Seq(
-          Listed.MyTournaments,
-          Listed.MyEndedTournaments(Store.endedFrame.now()),
-          Listed.TournamentChoices,
-          Listed.Tournaments(gameId)
-        )
-
     /** A tournament's page in two parts, above the Edit form and below it. */
     private case class Detail(top: HtmlElement, rest: HtmlElement)
 
@@ -697,16 +679,18 @@ object Tournaments {
                           step = name,
                           include = include
                         ),
-                    lists = pageLists(t)
+                    kind = ActionKind.StartCompetition,
+                    gameId = Some(t.gameId),
+                    tournamentId = Some(t.tournamentId)
                   ),
                   busy
                 )(_ => ())
             )
-        // `lists` are those the stop changes, and `goTo` where it leaves the owner if they are still on the page they
+        // `extra` is where the stop takes the owner, beside what it changes (`Store.act`), and `goTo` where it leaves the owner if they are still on the page they
         // pressed it on. `after` is told whether they are still there: the answer can come after they have gone
         // elsewhere, and must not speak about a page they have left. An answer that comes after a sign-out is dropped
         // whole; it is not the next player's.
-        def stopButton(label: String, question: String, lists: Seq[Listed], goTo: Option[Store.Page])(
+        def stopButton(label: String, question: String, extra: Seq[Listed], goTo: Option[Store.Page])(
             after: Boolean => Unit
         ) =
             busyButton(label = label, classes = Some("warn"), busy = heldBusy(s"stop tournament ${t.tournamentId}"))(
@@ -716,7 +700,10 @@ object Tournaments {
                       Store.runSignedIn(
                         Store.act(
                           action = ApiClient.stopTournament(gameId = t.gameId, tournamentId = t.tournamentId, _),
-                          lists = lists,
+                          kind = ActionKind.StopCompetition,
+                          gameId = Some(t.gameId),
+                          tournamentId = Some(t.tournamentId),
+                          extra = extra,
                           goTo = _ => goTo
                         ),
                         busy
@@ -767,7 +754,9 @@ object Tournaments {
                               Store.runSignedIn(
                                 Store.act(
                                   action = ApiClient.startRound(gameId = t.gameId, tournamentId = t.tournamentId, _),
-                                  lists = pageLists(t)
+                                  kind = ActionKind.StartRound,
+                                  gameId = Some(t.gameId),
+                                  tournamentId = Some(t.tournamentId)
                                 ),
                                 busy
                               )(_ => ())
@@ -801,7 +790,9 @@ object Tournaments {
                               Store.runSignedIn(
                                 Store.act(
                                   action = ApiClient.stopTournamentStage(t.gameId, t.tournamentId, _),
-                                  lists = pageLists(t)
+                                  kind = ActionKind.StopRepeating,
+                                  gameId = Some(t.gameId),
+                                  tournamentId = Some(t.tournamentId)
                                 ),
                                 busy
                               )(_ => Views.announce("This stage will not repeat again."))
@@ -828,11 +819,7 @@ object Tournaments {
                     stopButton(
                       label = Buttons.tournaments.cancel,
                       question = "Cancel this competition? It will be deleted, with its entries.",
-                      lists = Seq(
-                        Listed.MyTournaments,
-                        Listed.MyEndedTournaments(Store.endedFrame.now()),
-                        Listed.GameScreen(gameId = t.gameId, frame = Store.completedFrame.now())
-                      ),
+                      extra = Seq(Listed.GameScreen(gameId = t.gameId, frame = Store.completedFrame.now())),
                       goTo = Some(Store.Page.OneGame(t.gameId))
                     )(_ => ()).amend(aria.label := Buttons.tournaments.cancelNamed(competition = t.name))
                 case TournamentStatus.Running if !t.isStopped =>
@@ -841,7 +828,7 @@ object Tournaments {
                     stopButton(
                       label = Buttons.tournaments.stop,
                       question = "Stop this competition? Its current round is played out, and then it finishes.",
-                      lists = pageLists(t),
+                      extra = Nil,
                       goTo = None
                     )(isStillHere => if (isStillHere) Views.announce(stoppedNote))
                 case _ => emptyNode
@@ -901,7 +888,9 @@ object Tournaments {
                                           entrantId = e.entrantId,
                                           include = include
                                         ),
-                                    lists = pageLists(t)
+                                    kind = ActionKind.Withdraw,
+                                    gameId = Some(t.gameId),
+                                    tournamentId = Some(t.tournamentId)
                                   ),
                                   busy
                                 )(_ => Views.announce(s"${nameOf(d)(e.entrantId.value)} withdrawn."))
@@ -1022,9 +1011,13 @@ object Tournaments {
                         characterId = chosen.now(),
                         include = include
                       ),
-                  // The barred games too: a refusal may be the engine restricted since they were read, and the code box
-                  // then replaces an Enter that would be refused every time.
-                  lists = pageLists(t) :+ Listed.BarredGames
+                  kind = ActionKind.Enter,
+                  gameId = Some(t.gameId),
+                  tournamentId = Some(t.tournamentId),
+                  // The barred games too, which an entry does not change: a refusal may be the engine restricted since
+                  // they were read, and the code box then replaces an Enter that would be refused every time. Read with a
+                  // refusal's lists, which is what this is for.
+                  extra = Seq(Listed.BarredGames)
                 ),
                 busy,
                 onFailure = _ => if (Store.barredGames.now().contains(t.gameId)) onBarred()
@@ -1050,7 +1043,9 @@ object Tournaments {
                 Store.runSignedIn(
                   Store.act(
                     action = ApiClient.declineInvitations(gameId = t.gameId, tournamentId = t.tournamentId, _),
-                    lists = pageLists(t)
+                    kind = ActionKind.Decline,
+                    gameId = Some(t.gameId),
+                    tournamentId = Some(t.tournamentId)
                   ),
                   busy
                 )(_ => Views.announce("Invitation declined."))
@@ -1096,7 +1091,9 @@ object Tournaments {
                                     playerId = inv.playerId,
                                     include = include
                                   ),
-                              lists = pageLists(t)
+                              kind = ActionKind.Uninvite,
+                              gameId = Some(t.gameId),
+                              tournamentId = Some(t.tournamentId)
                             ),
                             busy
                           )(_ => Views.announce(s"Invitation of ${inv.nickname} removed."))
@@ -1120,7 +1117,9 @@ object Tournaments {
                                     characterId = inv.character.characterId,
                                     include = include
                                   ),
-                              lists = pageLists(t)
+                              kind = ActionKind.UninviteCharacter,
+                              gameId = Some(t.gameId),
+                              tournamentId = Some(t.tournamentId)
                             ),
                             busy
                           )(_ => Views.announce(s"Invitation of ${inv.character.name} removed."))
@@ -1157,7 +1156,9 @@ object Tournaments {
                                         characterId = c.characterId,
                                         include = include
                                       ),
-                                  lists = pageLists(t)
+                                  kind = ActionKind.InviteCharacter,
+                                  gameId = Some(t.gameId),
+                                  tournamentId = Some(t.tournamentId)
                                 ),
                                 busy
                               )(_ => ())
@@ -1180,7 +1181,9 @@ object Tournaments {
                                     playerId = p.playerId,
                                     include = include
                                   ),
-                              lists = pageLists(t)
+                              kind = ActionKind.Invite,
+                              gameId = Some(t.gameId),
+                              tournamentId = Some(t.tournamentId)
                             ),
                             busy
                           )(_ => Views.announce(s"${p.nickname} invited."))
@@ -1332,7 +1335,9 @@ object Tournaments {
                                 role = r,
                                 include = include
                               ),
-                          lists = pageLists(t)
+                          kind = ActionKind.ChooseRole,
+                          gameId = Some(t.gameId),
+                          tournamentId = Some(t.tournamentId)
                         ),
                         busy
                       )(_ => ())
@@ -1584,7 +1589,12 @@ object Tournaments {
                     Store.runSignedIn(
                       Store.act(
                         action = sending,
-                        lists = pageLists(t),
+                        kind = target match {
+                            case Preferring.InMatch(_)     => ActionKind.StatePreferences
+                            case Preferring.ForEntry(_, _) => ActionKind.StateEntryPreferences
+                        },
+                        gameId = Some(t.gameId),
+                        tournamentId = Some(t.tournamentId),
                         beforeCommit = {
                             case Success(_) =>
                                 draft.sent(preferences)
@@ -1826,7 +1836,9 @@ object Tournaments {
                                       ranks = typed.flatten.toList,
                                       include = include
                                     ),
-                                lists = pageLists(t)
+                                kind = ActionKind.DecideMatch,
+                                gameId = Some(t.gameId),
+                                tournamentId = Some(t.tournamentId)
                               ),
                               busy
                             )(_ => ())
@@ -2681,14 +2693,12 @@ object Tournaments {
                           settings = settings,
                           entry = Option.when(isJoining)(TournamentEntry(joinWith.now()))
                         )
-                        // The caller's lists, the game's and the competition's page come back with the save; a new
+                        // What the save changes comes back with it, and the competition's page it goes to; a new
                         // competition's page is named before its id is known, and read for the one the save made.
-                        val lists = Seq(
-                          Listed.MyTournaments,
-                          Listed.MyEndedTournaments(Store.endedFrame.now()),
-                          Listed.Tournaments(game.gameId),
-                          Listed.TournamentScreen(gameId = game.gameId, tournamentId = existing.map(_.tournamentId))
-                        )
+                        val extra =
+                            Seq(
+                              Listed.TournamentScreen(gameId = game.gameId, tournamentId = existing.map(_.tournamentId))
+                            )
                         def saving(include: Seq[Listed]): Future[Acted[Tournament]] = existing match {
                             case Some(t) =>
                                 ApiClient.updateTournament(
@@ -2706,7 +2716,12 @@ object Tournaments {
                           Store
                               .act(
                                 action = saving,
-                                lists = lists,
+                                kind =
+                                    if (existing.isDefined) ActionKind.EditCompetition
+                                    else ActionKind.CreateCompetition,
+                                gameId = Some(game.gameId),
+                                tournamentId = existing.map(_.tournamentId),
+                                extra = extra,
                                 goTo = _.map(pageOf),
                                 // After the move, which forgets the invitee as it leaves the game's screen, and before
                                 // the page is drawn, which takes it.
@@ -2829,7 +2844,8 @@ object Tournaments {
                       Store
                           .act(
                             action = ApiClient.syncTournamentModels(_),
-                            lists = Seq(Listed.AllTournamentModels, Listed.TournamentModels(game.gameId))
+                            kind = ActionKind.SyncFormats,
+                            gameId = Some(game.gameId)
                           )
                           .collect { case Some(done) => done },
                       busy

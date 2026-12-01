@@ -349,7 +349,9 @@ object Views {
               Store.run(
                 Store.act(
                   action = ApiClient.register(nickname.now().trim, _),
-                  lists = Seq(Store.homeListed(isWithGames = true))
+                  kind = ActionKind.Register,
+                  // Nothing is held yet for a new player: the main page they land on is where the click goes.
+                  extra = Seq(Store.homeListed(isWithGames = true))
                 ),
                 busy
               ) { registered =>

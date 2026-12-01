@@ -1232,9 +1232,12 @@ object Store {
           Section[TournamentJson.HomeScreen](fetch = Fetch.Games, commit = home => home.games.foreach(games.set))
         )
 
-    /** The main page as an action names it in `include`: what `loadHome` would ask for now -- the window of the
+    /** The main page as a request names it in `include`: what `loadHome` would ask for now -- the window of the
       * completed list the screen shows, if it shows one of the caller's, and the ended competitions of the frame chosen
-      * -- so that the action's answer redraws the page as a reload would. Without `isWithGames`, no games.
+      * -- so that the answer redraws the page as a reload would. Without `isWithGames`, no games.
+      *
+      * For the follow-up that asks the engines (`checkOwed`), and for a registration, which lands on the main page with
+      * nothing held yet. Not for what an action changes, which `includeFor` decides from `ActionEffects`.
       */
     def homeListed(isWithGames: Boolean): Listed = {
         val (page, asOf) = shownWindow()
@@ -1558,8 +1561,77 @@ object Store {
       * it is drawn again is.
       *
       * Only in the session that asked, as every commit is.
+      *
+      * The lists are what the action may change (`ActionEffects`, by its `kind`) that the store holds, for its game and
+      * competition (`includeFor`), and the screens in `extra` the click goes to, without a list one of them carries. A
+      * button names where it goes, never a list of its own.
       */
     def act[A](
+        action: Seq[Listed] => Future[Acted[A]],
+        kind: ActionKind,
+        gameId: Option[GameId] = None,
+        tournamentId: Option[TournamentId] = None,
+        extra: Seq[Listed] = Nil,
+        goTo: Option[A] => Option[Page] = (_: Option[A]) => None,
+        beforeCommit: Try[Option[A]] => Unit = (_: Try[Option[A]]) => ()
+    ): Future[Option[A]] =
+        actOn(
+          action = action,
+          lists = Includes.withExtra(includeFor(kind, gameId, tournamentId), extra),
+          goTo = goTo,
+          beforeCommit = beforeCommit
+        )
+
+    /** What `kind` may change that the store holds, as `act` names it in `include`: each kind of `ActionEffects`'s
+      * entry whose list the store holds -- for a game's lists, `gameId`'s -- with the parameters it is shown with: the
+      * history window on screen, the frame chosen for the ended competitions, the competition only while its page is
+      * open. See [[Includes]].
+      */
+    def includeFor(
+        kind: ActionKind,
+        gameId: Option[GameId] = None,
+        tournamentId: Option[TournamentId] = None
+    ): Seq[Listed] = {
+        val known = outcomes.now()
+        def isHeld(listKind: ListKind): Boolean = listKind match {
+            case ListKind.Due                  => known.contains(Fetch.Due)
+            case ListKind.Running              => known.contains(Fetch.Active)
+            case ListKind.MyTournaments        => known.contains(Fetch.MyTournaments)
+            case ListKind.MyEndedTournaments   => known.contains(Fetch.MyEndedTournaments)
+            case ListKind.TournamentChoices    => known.contains(Fetch.TournamentChoices)
+            case ListKind.TournamentStandings  => known.contains(Fetch.TournamentStandings)
+            case ListKind.GameTournaments      => gameId.exists(tournamentsByGame.now().contains)
+            case ListKind.TournamentModels     => gameId.exists(tournamentModelsByGame.now().contains)
+            case ListKind.AllTournamentModels  => known.contains(Fetch.AllTournamentModels)
+            case ListKind.BarredGames          => known.contains(Fetch.BarredGames)
+            case ListKind.EngineAccess         => gameId.exists(engineAccessByGame.now().contains)
+            case ListKind.Games                => known.contains(Fetch.Games)
+            case ListKind.NotificationSettings => notificationSettings.now().isDefined
+            // Decided by what is on screen, in `Includes.of`.
+            case ListKind.History | ListKind.Tournament => true
+        }
+        val (shownPage, asOf) = shownWindow()
+        Includes.of(
+          kinds = ActionEffects.mayChange(kind),
+          gameId = gameId,
+          tournamentId = tournamentId,
+          holdings = Includes.Holdings(
+            isHeld = isHeld,
+            endedFrame = endedFrame.now(),
+            history = completedFor(page.now()).map(shown =>
+                CompletedQuery(frame = completedFrame.now(), page = shownPage, asOf = asOf, gameId = shown.gameId)
+            ),
+            shownTournament = page.now() match {
+                case Page.OneTournament(_, shown) => Some(shown)
+                case _                            => None
+            },
+            codesThrough = gameId.flatMap(lastLiveCode)
+          )
+        )
+    }
+
+    /* An action and the lists named for it, as `act` and `reloadListed` send them. */
+    private def actOn[A](
         action: Seq[Listed] => Future[Acted[A]],
         lists: Seq[Listed],
         goTo: Option[A] => Option[Page] = (_: Option[A]) => None,
@@ -1604,7 +1676,7 @@ object Store {
       * with no action.
       */
     def reloadListed(lists: Seq[Listed], goTo: Option[Page] = None): Future[Unit] =
-        act[Unit](action = ApiClient.lists, lists = lists, goTo = _ => goTo).map(_ => ())
+        actOn[Unit](action = ApiClient.lists, lists = lists, goTo = _ => goTo).map(_ => ())
 
     /* An action's ask withdrawn, for an action that failed with no lists: each list whose newest stamp is still this
      * one's gets the one before it back, and a list that has had no answer at all is asked for through its own route. */

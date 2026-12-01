@@ -387,7 +387,8 @@ object MatchTables {
               Store.runSignedIn(
                 Store.act(
                   action = ApiClient.refreshMatch(summary.gameId, summary.matchId, _),
-                  lists = Seq(Store.homeListed(isWithGames = false))
+                  kind = ActionKind.RefreshMatch,
+                  gameId = Some(summary.gameId)
                 ),
                 busy
               )(_ => ())
@@ -404,7 +405,8 @@ object MatchTables {
                       Store.runSignedIn(
                         Store.act(
                           action = ApiClient.cancelMatch(summary.gameId, summary.matchId, _),
-                          lists = Seq(Store.homeListed(isWithGames = false))
+                          kind = ActionKind.CancelMatch,
+                          gameId = Some(summary.gameId)
                         ),
                         busy
                       )(_ => Views.announce("Match cancelled."))

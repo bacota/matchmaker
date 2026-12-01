@@ -7,6 +7,7 @@ import scala.util.{Failure, Success}
 import com.raquo.laminar.api.L.{*, given}
 import org.scalajs.dom
 import com.vivi.matchmaker.model.{
+    ActionKind,
     EmailSuppression,
     GameId,
     Listed,
@@ -838,7 +839,7 @@ object Account {
                   busy.set(true)
                   // The settings come back with it, the suppression it cleared gone from them.
                   Store.run(
-                    Store.act(action = ApiClient.retryNotifications(_), lists = Seq(Listed.NotificationSettings)),
+                    Store.act(action = ApiClient.retryNotifications(_), kind = ActionKind.RetryNotifications),
                     busy
                   )(_ => ())
               }
