@@ -17,6 +17,13 @@ instead of quietly compiling. That test is `ProtocolSpec`, the only place the tw
 | 2. a player moved | engine → matchmaker | posts `MoveNotification` to the url matchmaker sent |
 | 3. the match ended | engine → matchmaker | posts `MatchResults` to the url matchmaker sent |
 | 4. how is it going | matchmaker → engine | `GET /matches/{id}/status` |
+| 5. the match was forfeited | matchmaker → engine | `POST /matches/{id}/forfeit` |
+
+Step 5 is matchmaker ending a match that is not live because a time limit ran out. It names the
+seats that lost (`ForfeitRequest.lost`); every other seat won. The engine records the forfeit, marks
+the match complete, archives it and pushes the change to the page, which shows it as running out of
+time. It sends no results, since matchmaker has them, and refuses any later move. The create answer
+gives its url as `forfeitUrl`.
 
 Step 1 answers with three urls: `statusUrl` for step 4, `playUrl` for the players, and — only for a
 public game — `publicUrl` for anyone. Every move produces step 2; the move that ends the match

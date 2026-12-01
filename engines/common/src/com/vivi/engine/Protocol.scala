@@ -85,13 +85,26 @@ object Protocol {
 
     /** `cancelUrl` is where matchmaker says the match has been cancelled, so that the engine can drop it. Absent from
       * an engine that predates it, which is then simply not told.
+      *
+      * `forfeitUrl` is where matchmaker says it has ended the match by forfeit, with a [[ForfeitRequest]]: a time limit
+      * ran out on a match that is not live. The engine records the forfeit, marks the match complete and archives it,
+      * and refuses any later move. Absent from an engine that predates it.
       */
     case class CreateGameResponse(
         statusUrl: String,
         playUrl: String,
         publicUrl: Option[String],
-        cancelUrl: Option[String] = None
+        cancelUrl: Option[String] = None,
+        forfeitUrl: Option[String] = None
     )
+
+    /** Matchmaker has ended the match by forfeit: `lost` are the seats whose time ran out, by participant id. Every
+      * other seat the engine holds won. Never empty.
+      *
+      * No reason and no time: matchmaker's only forfeit is a time limit running out, and every game already words a
+      * forfeit so. A defaulted field can be added later without breaking either side.
+      */
+    case class ForfeitRequest(lost: List[Long])
 
     case class EngineParticipantStatus(
         participantId: Long,
@@ -270,6 +283,7 @@ object Protocol {
     given ReadWriter[LiveTerms] = macroRW
     given ReadWriter[CreateGameRequest] = macroRW
     given ReadWriter[CreateGameResponse] = macroRW
+    given ReadWriter[ForfeitRequest] = macroRW
     given ReadWriter[EngineParticipantStatus] = macroRW
     given ReadWriter[EngineTurn] = macroRW
     given ReadWriter[GameStatusResponse] = macroRW

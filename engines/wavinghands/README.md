@@ -116,7 +116,8 @@ the urls; the form wants:
 What the security reviewer checks this engine against, beside what every engine shares.
 
 - **Hidden:** the orders given for the turn being played. Every viewer learns only who has given orders
-  (`hasOrdered`). A turn's gestures are shown once every wizard has given orders. Blindness and invisibility, which
+  (`hasOrdered`). A turn's gestures are shown once every wizard has given orders, so a duel ended by forfeit — the clock's or
+  matchmaker's — never shows the orders given for its unfinished turn. Blindness and invisibility, which
   hide gestures in the full rules, are not played. Adding either one adds hidden information, and this section
   changes with it.
 - **Text players write:** the match's title and nicknames, which are the wizards' names and appear in the battle

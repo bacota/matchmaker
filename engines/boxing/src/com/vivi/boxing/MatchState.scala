@@ -3,7 +3,7 @@ package com.vivi.boxing
 import scala.util.control.NonFatal
 import upickle.default.{ReadWriter, macroRW}
 import java.time.Instant
-import com.vivi.engine.{Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
+import com.vivi.engine.{Forfeit, Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
 
 /** One corner of a bout.
   *
@@ -74,7 +74,11 @@ case class Bout(
     // were kept reads back as it was, and is titled by the game alone.
     override val gameDisplayName: Option[String] = None,
     override val description: Option[String] = None,
-    canTie: Boolean = true
+    canTie: Boolean = true,
+    /** Matchmaker's forfeit of a bout that is not live; defaulted, so a bout stored before it existed reads back as it
+      * was. An unfinished round is never resolved: neither corner's plan for it is shown.
+      */
+    forfeit: Option[Forfeit] = None
 ) extends MatchLike {
 
     def cornerOf(side: Side): Option[Corner] = corners.find(_.side == side)
@@ -115,7 +119,7 @@ case class Bout(
       * round's clock run out. A bout that may not be drawn and is level after its schedule fights [[roundLimit]]'s one
       * more.
       */
-    def isOver: Boolean = hasRunOut || knockout.isDefined || rounds.size >= roundLimit
+    def isOver: Boolean = isForfeited || knockout.isDefined || rounds.size >= roundLimit
 
     /** Whether the scheduled rounds have all been fought, and left the cards level. */
     private def isLevelAfterSchedule: Boolean =
@@ -139,10 +143,13 @@ case class Bout(
 
     /** Whether the bout was decided by lot: an extra round that was itself level. */
     def isDecidedByLot: Boolean =
-        isOver && !hasRunOut && knockout.isEmpty && hasExtraRound && points(Side.Red) == points(Side.Blue)
+        isOver && !isForfeited && knockout.isEmpty && hasExtraRound && points(Side.Red) == points(Side.Blue)
 
-    /** Whether a live bout's clock ended this one. */
-    def hasRunOut: Boolean = clock.exists(_.hasRunOut)
+    /** How a forfeit ended this bout, if one did: matchmaker's, or a live bout's clock. */
+    def ended: Option[Forfeit] = Forfeit.of(forfeit, clock)
+
+    /** Whether a forfeit ended this bout. */
+    def isForfeited: Boolean = ended.isDefined
 
     /** The round being planned now. Past the last one once the bout is over. */
     def currentRound: Int = rounds.size + 1
@@ -162,11 +169,11 @@ case class Bout(
 
     /** The winning corner once the bout is over: whoever scored the knockout, or failing one whoever is ahead on
       * points. `None` while the bout goes on, and `None` for a draw on points, which [[isDrawn]] tells apart. In a bout
-      * the clock ended, whichever corner did not run out — and nobody, if both did.
+      * a forfeit ended, whichever corner did not run out — and nobody, if both did.
       */
     def winner: Option[Corner] =
         if (!isOver) None
-        else if (hasRunOut) corners.find(c => clock.flatMap(_.outcomeOf(c.participantId)).contains(Outcome.Win))
+        else if (isForfeited) corners.find(c => ended.exists(_.outcomeOf(c.participantId) == Outcome.Win))
         else
             knockout.flatMap(_.outcome.winner) match {
                 case Some(side) => cornerOf(side)
@@ -178,14 +185,17 @@ case class Bout(
                     else None
             }
 
-    def isDrawn: Boolean = isOver && !hasRunOut && winner.isEmpty
+    def isDrawn: Boolean = isOver && !isForfeited && winner.isEmpty
 
-    /** How a finished bout was won — "knockout", "points" or, in a live bout, "forfeit" — as matchmaker records it and
-      * as the page says it.
+    /** How a finished bout was won — "knockout", "points" or, in a bout a forfeit ended, "forfeit" — as matchmaker
+      * records it and as the page says it.
       */
     def method: Option[String] =
         Option.when(isOver)(
-          if (hasRunOut) "forfeit" else if (knockout.isDefined) "knockout" else if (isDecidedByLot) "lot" else "points"
+          if (isForfeited) "forfeit"
+          else if (knockout.isDefined) "knockout"
+          else if (isDecidedByLot) "lot"
+          else "points"
         )
 
     /** The number a tournament's score tiebreak reads for a corner: its points on the cards, and 25 more for a corner
@@ -195,8 +205,8 @@ case class Bout(
         points(side) + (if (knockout.flatMap(_.outcome.winner).contains(side)) Bout.KnockoutScore else 0)
 
     def outcomeFor(corner: Corner): Outcome =
-        clock
-            .flatMap(_.outcomeOf(corner.participantId))
+        ended
+            .map(_.outcomeOf(corner.participantId))
             .getOrElse(winner match {
                 case Some(w) if w.participantId == corner.participantId => Outcome.Win
                 case Some(_)                                            => Outcome.Loss
@@ -311,6 +321,10 @@ object Bout extends Game[Bout, Corner, Plan] {
 
     def withClock(m: Bout, clock: TurnClock): Bout = m.copy(clock = Some(clock))
 
+    override def forfeit(m: Bout): Option[Forfeit] = m.forfeit
+
+    override def withForfeit(m: Bout, f: Forfeit): Bout = m.copy(forfeit = Some(f))
+
     /** What a record of a fight would carry: how it ended and when, and each corner's points and knockdowns. */
     def scores(m: Bout, corner: Corner): Map[String, ujson.Value] =
         Map(
@@ -332,7 +346,9 @@ object Bout extends Game[Bout, Corner, Plan] {
             def rounds(n: Int) = if (n == 1) "1 round" else s"$n rounds"
             val fought = m.rounds.size
             (m.winner, m.corners.find(c => !m.winner.contains(c))) match {
-                case (Some(w), Some(l)) if m.hasRunOut =>
+                case (Some(w), Some(l)) if m.isForfeited && fought == 0 =>
+                    s"${who(w)} won by forfeit: ${who(l)} ran out of time before the first round."
+                case (Some(w), Some(l)) if m.isForfeited =>
                     s"${who(w)} won by forfeit: ${who(l)} ran out of time after ${rounds(fought)}."
                 case (Some(w), Some(l)) if m.knockout.isDefined =>
                     s"${who(w)} knocked out ${who(l)} in round ${m.knockout.map(_.number).getOrElse(fought)}."
@@ -344,7 +360,7 @@ object Bout extends Game[Bout, Corner, Plan] {
                         s"after ${rounds(fought)}."
                 case (Some(w), Some(l)) =>
                     s"${who(w)} beat ${who(l)} on points, ${m.points(w.side)}–${m.points(l.side)} after ${rounds(fought)}."
-                case _ if m.hasRunOut => "Both corners ran out of time. Nobody wins."
+                case _ if m.isForfeited => "Both corners ran out of time. Nobody wins."
                 case _ =>
                     val names = m.corners.map(who).mkString(" and ")
                     val each = m.corners.headOption.map(c => m.points(c.side)).getOrElse(0)

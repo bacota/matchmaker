@@ -2,7 +2,7 @@ package com.vivi.tictactoe
 
 import upickle.default.{ReadWriter, macroRW}
 import java.time.Instant
-import com.vivi.engine.{Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
+import com.vivi.engine.{Forfeit, Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
 
 /** One player's seat in a match.
   *
@@ -28,7 +28,8 @@ case class TurnRecord(participantId: Long, takenAt: Instant, startedAt: Instant)
   * carry its game id and match id, and an engine serving several matchmaker installations would get different bases for
   * each.
   *
-  * `clock` is a live match's turn clock, and `None` for every other match.
+  * `clock` is a live match's turn clock, and `None` for every other match. `forfeit` is matchmaker's forfeit of a match
+  * that is not live, and `None` until matchmaker sends one.
   */
 case class TicTacToeMatch(
     matchId: String,
@@ -49,7 +50,9 @@ case class TicTacToeMatch(
     // What the match's pages are titled by (`MatchTitle`). Defaulted, so a match stored before they
     // were kept reads back as it was, and is titled by the game alone.
     override val gameDisplayName: Option[String] = None,
-    override val description: Option[String] = None
+    override val description: Option[String] = None,
+    // Defaulted, so a match stored before matchmaker could forfeit one reads back as it was.
+    forfeit: Option[Forfeit] = None
 ) extends MatchLike {
 
     def seatOf(mark: Mark): Option[Seat] = seats.find(_.mark == mark)
@@ -57,21 +60,25 @@ case class TicTacToeMatch(
     /** The seat belonging to a signed-in player, if they have one in this match. */
     def seatFor(cognitoId: String): Option[Seat] = seats.find(_.cognitoId == cognitoId)
 
-    /** Whoever has three in a row — or, in a live match the clock ended, whoever did not run out. */
+    /** Whoever has three in a row — or, in a match ended by forfeit, whoever did not run out. */
     def winner: Option[Mark] =
-        if (hasRunOut)
-            seats.find(s => clock.flatMap(_.outcomeOf(s.participantId)).contains(Outcome.Win)).map(_.mark)
-        else board.winner
+        ended match {
+            case Some(f) => seats.find(s => f.outcomeOf(s.participantId) == Outcome.Win).map(_.mark)
+            case None    => board.winner
+        }
 
-    /** A finished match is one that is won or has no empty cell left, or one whose clock ran out. Kept derived rather
-      * than stored so a board and a completion flag cannot disagree.
+    /** A finished match is one that is won or has no empty cell left, or one ended by forfeit. Kept derived rather than
+      * stored so a board and a completion flag cannot disagree.
       */
-    def isOver: Boolean = hasRunOut || winner.isDefined || board.isFull
+    def isOver: Boolean = isForfeited || winner.isDefined || board.isFull
 
-    def isDrawn: Boolean = !hasRunOut && winner.isEmpty && board.isFull
+    def isDrawn: Boolean = !isForfeited && winner.isEmpty && board.isFull
 
-    /** Whether a live match's clock ended this one. */
-    def hasRunOut: Boolean = clock.exists(_.hasRunOut)
+    /** How a forfeit ended this match, if one did: matchmaker's, or a live match's clock. */
+    def ended: Option[Forfeit] = Forfeit.of(forfeit, clock)
+
+    /** Whether a forfeit ended this match. */
+    def isForfeited: Boolean = ended.isDefined
 
     /** How many marks a seat has placed — the one thing worth scoring in a game this small, and enough to show that an
       * open `scores` map survives the round trip into matchmaker.
@@ -131,8 +138,8 @@ object TicTacToeMatch extends Game[TicTacToeMatch, Seat, TurnRecord] {
     def sequence(m: TicTacToeMatch): Long = m.board.moveCount.toLong
 
     def outcome(m: TicTacToeMatch, seat: Seat): Outcome =
-        m.clock
-            .flatMap(_.outcomeOf(seat.participantId))
+        m.ended
+            .map(_.outcomeOf(seat.participantId))
             .getOrElse(
               if (m.winner.contains(seat.mark)) Outcome.Win else if (m.isDrawn) Outcome.Draw else Outcome.Loss
             )
@@ -140,6 +147,10 @@ object TicTacToeMatch extends Game[TicTacToeMatch, Seat, TurnRecord] {
     def clock(m: TicTacToeMatch): Option[TurnClock] = m.clock
 
     def withClock(m: TicTacToeMatch, clock: TurnClock): TicTacToeMatch = m.copy(clock = Some(clock))
+
+    override def forfeit(m: TicTacToeMatch): Option[Forfeit] = m.forfeit
+
+    override def withForfeit(m: TicTacToeMatch, f: Forfeit): TicTacToeMatch = m.copy(forfeit = Some(f))
 
     /** `moves` is how many marks the seat placed. */
     /** "<strong>alice</strong> (X) got three in a row against <strong>bob</strong> (O)." */
@@ -152,10 +163,10 @@ object TicTacToeMatch extends Game[TicTacToeMatch, Seat, TurnRecord] {
                     case None           => ResultText.name(None, mark.toString)
                 }
             m.winner match {
-                case Some(w) if m.hasRunOut => s"${who(w)} won by forfeit: ${who(w.other)} ran out of time."
-                case None if m.hasRunOut    => "Both players ran out of time. Nobody wins."
-                case Some(w)                => s"${who(w)} got three in a row against ${who(w.other)}."
-                case None                   => s"${who(Mark.X)} and ${who(Mark.O)} filled the board. A draw."
+                case Some(w) if m.isForfeited => s"${who(w)} won by forfeit: ${who(w.other)} ran out of time."
+                case None if m.isForfeited    => "Both players ran out of time. Nobody wins."
+                case Some(w)                  => s"${who(w)} got three in a row against ${who(w.other)}."
+                case None                     => s"${who(Mark.X)} and ${who(Mark.O)} filled the board. A draw."
             }
         }
 

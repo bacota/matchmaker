@@ -23,7 +23,8 @@ object Protocol {
     /** The state the board page renders, and what a scripted client polls.
       *
       * `you` is the mark belonging to the seat that asked; absent on the public view, which belongs to nobody. `clock`
-      * is a live match's turn clock, and absent from any other.
+      * is a live match's turn clock, and absent from any other. `forfeited` is who lost by forfeit, by participant id —
+      * a live match's clock or matchmaker's time limit — and empty unless a forfeit ended the match.
       */
     case class StateResponse(
         matchId: String,
@@ -35,7 +36,8 @@ object Protocol {
         isDrawn: Boolean,
         winningLine: Option[Seq[Int]],
         players: List[SeatView],
-        clock: Option[ClockView] = None
+        clock: Option[ClockView] = None,
+        forfeited: List[Long] = Nil
     )
 
     /** `nickname` is what the page shows the seat as; a match created before matchmaker sent nicknames has none. */

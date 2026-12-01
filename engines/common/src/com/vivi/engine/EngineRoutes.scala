@@ -11,11 +11,11 @@ import Protocol.given
   * Transport-independent for the same reason matchmaker's own `Router` is: the local server and the Lambda handler are
   * two ways of delivering the same request, and neither should be able to answer differently from the other.
   *
-  * Three kinds of route, authorized three ways. The create and status calls are matchmaker's, and carry the API key the
-  * engine and matchmaker share — checked here, since nothing in front of the function checks it. The play routes are a
-  * player's, and carry a Cognito ID token from the same user pool matchmaker signs its players in with — [[PlayAuth]]
-  * turns that into a subject and [[GameEngine.seatOf]] turns the subject into a seat. The board is nobody's and needs
-  * no identity at all, which is why it is refused unless the match was created public.
+  * Three kinds of route, authorized three ways. The create, status, cancel and forfeit calls are matchmaker's, and
+  * carry the API key the engine and matchmaker share — checked here, since nothing in front of the function checks it.
+  * The play routes are a player's, and carry a Cognito ID token from the same user pool matchmaker signs its players in
+  * with — [[PlayAuth]] turns that into a subject and [[GameEngine.seatOf]] turns the subject into a seat. The board is
+  * nobody's and needs no identity at all, which is why it is refused unless the match was created public.
   *
   * Every engine serves the same routes. What a game supplies is what is its own: the state a player is shown and the
   * page that shows it, what its moves look like on the wire, and any route only it has.
@@ -124,6 +124,8 @@ abstract class EngineRoutes[M <: MatchLike, S <: SeatLike, V: Writer](
      * already stands. */
     private def pushIfChanged(request: EngineRequest, response: EngineResponse): Unit =
         (request.method.toUpperCase, request.segments) match {
+            // Matchmaker's forfeit tells its watchers itself, only when it changed the match.
+            case ("POST", "matches" :: _ :: "forfeit" :: Nil) => ()
             case ("POST", "matches" :: matchId :: _ :: _) if response.status / 100 == 2 || response.status == 409 =>
                 live.foreach(_.changed(matchId))
             case _ => ()
@@ -193,6 +195,21 @@ abstract class EngineRoutes[M <: MatchLike, S <: SeatLike, V: Writer](
             case ("POST", "matches" :: matchId :: "cancel" :: Nil) =>
                 engine.cancel(matchId)
                 EngineResponse(status = 204, body = "")
+
+            // Matchmaker saying it has ended the match by forfeit: a time limit ran out on a match that is not
+            // live. Matchmaker's alone, as cancel is. Its watchers are told here, and only when this is what
+            // recorded it: a repeat, which matchmaker's retries make ordinary, changes nothing worth a fetch.
+            case ("POST", "matches" :: matchId :: "forfeit" :: Nil) if !isFromMatchmaker(request) => unauthenticated
+
+            case ("POST", "matches" :: matchId :: "forfeit" :: Nil) =>
+                parse[Protocol.ForfeitRequest](request.body).left.map(Refusal.Invalid(_)).flatMap { forfeit =>
+                    engine.forfeit(matchId, forfeit.lost)
+                } match {
+                    case Left(refusal) => error(refusal)
+                    case Right(settled) =>
+                        if (settled.exists(_.isChanged)) live.foreach(_.changed(matchId))
+                        EngineResponse(status = 204, body = "")
+                }
 
             /* The play page itself, which is served to anyone who asks — signed in or not.
              *

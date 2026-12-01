@@ -40,7 +40,10 @@ object Protocol {
         waitingFor: List[Long],
         players: List[PlayerView],
         rounds: List[RoundView],
-        clock: Option[ClockView] = None
+        clock: Option[ClockView] = None,
+        // Who lost by forfeit, by participant id: a live match's clock or matchmaker's time limit. Empty
+        // unless a forfeit ended the match.
+        forfeited: List[Long] = Nil
     )
 
     given ReadWriter[MoveRequest] = macroRW

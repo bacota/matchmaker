@@ -56,7 +56,10 @@ object Protocol {
         maxMoves: Int,
         players: List[SeatView],
         clock: Option[ClockView] = None,
-        replay: Option[ReplayView] = None
+        replay: Option[ReplayView] = None,
+        // Who lost by forfeit, by participant id: a live match's clock or matchmaker's time limit. Empty
+        // unless a forfeit ended the match.
+        forfeited: List[Long] = Nil
     )
 
     /** The position both armies were deployed in, and every piece move since, oldest first: what the page replays.

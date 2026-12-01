@@ -66,6 +66,7 @@ the urls; the form wants:
 What the security reviewer checks this engine against, beside what every engine shares.
 
 - **Hidden:** the picks of the round being played, except the viewer's own (`yourPick`). Every viewer learns only
-  who has picked. A round's picks are shown once everyone has picked.
+  who has picked. A round's picks are shown once everyone has picked, so a match ended by forfeit — the clock's or matchmaker's —
+  keeps the picks of its unfinished round hidden for good.
 - **Text players write:** the match's title and nicknames. The page escapes them with `escapeHtml`.
 - **Routes of its own:** none.

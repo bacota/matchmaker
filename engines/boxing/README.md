@@ -98,8 +98,8 @@ back to 10. Anything outside 3–25 refuses the create.
 
 ## The four exchanges
 
-The same as `rps` (`POST /games`, the move and results callbacks, `GET /matches/{id}/status`), with
-simultaneous rounds:
+The same as `rps` (`POST /games`, the move and results callbacks, `GET /matches/{id}/status`, and
+matchmaker's forfeit at `POST /matches/{id}/forfeit`), with simultaneous rounds:
 
 - Both corners are pending from the start of each round, and each clock starts when the round did.
 - The **first plan of a round** is reported with `next` empty. The other corner stays pending by
@@ -206,7 +206,8 @@ What the security reviewer checks this engine against, beside what every engine 
 - **Hidden:** a fighter's characteristics, from everyone but its own corner, before, during and after the bout.
   The other corner and the public board get its `impression` instead. A corner's plan for a round is its own too,
   even after the round resolves: the round's totals are everyone's, and a plan beside them would give the
-  characteristics away. So the other corner learns only that a plan has been made (`isPlanned`).
+  characteristics away. So the other corner learns only that a plan has been made (`isPlanned`). A bout ended by forfeit — the clock's or
+  matchmaker's — never resolves its unfinished round, so neither corner's plan for it is shown to anyone else.
 - **Text players write:** the match's title, nicknames, a fighter's name and its description. The board escapes
   them with `escapeHtml`. The fighters page sets them as `textContent`.
 - **Routes of its own:** `GET /rules` and `GET /fighters` are pages anyone may load, and show nothing that is

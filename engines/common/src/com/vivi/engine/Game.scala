@@ -106,8 +106,8 @@ trait Game[M <: MatchLike, S <: SeatLike, T <: TurnLike] {
       */
     def sequence(m: M): Long
 
-    /** Only meaningful once the match is over. A match ended by its [[TurnClock]] must answer as the clock says — see
-      * [[TurnClock.outcomeOf]].
+    /** Only meaningful once the match is over. A match ended by forfeit — its [[TurnClock]] or matchmaker's — must
+      * answer as [[Forfeit.outcomeOf]] says, through [[Forfeit.of]].
       */
     def outcome(m: M, seat: S): Outcome
 
@@ -136,7 +136,19 @@ trait Game[M <: MatchLike, S <: SeatLike, T <: TurnLike] {
       *
       * Storing the clock is the whole of what a game does for it. What it must also do is honour it: a match whose
       * clock has [[TurnClock.hasRunOut run out]] is over, with nobody pending, and comes out as [[TurnClock.outcomeOf]]
-      * says, whatever the game's own rules would make of the position.
+      * says, whatever the game's own rules would make of the position. It reads the clock through [[Forfeit.of]],
+      * beside its stored [[forfeit]].
       */
     def withClock(m: M, clock: TurnClock): M
+
+    /** The forfeit matchmaker ended this match with ([[GameEngine.forfeit]]), and `None` for any other match — one
+      * ended by its own clock included, which is the clock's to say.
+      */
+    def forfeit(m: M): Option[Forfeit]
+
+    /** The match with matchmaker's forfeit stored. As with the clock, storing it is the whole of what a game does for
+      * it, and honouring it is the rest: a match with a forfeit — `Forfeit.of(forfeit(m), clock(m))` — is over, with
+      * nobody pending, and comes out as [[Forfeit.outcomeOf]] says, whatever the board says.
+      */
+    def withForfeit(m: M, f: Forfeit): M
 }

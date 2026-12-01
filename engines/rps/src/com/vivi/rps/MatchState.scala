@@ -2,7 +2,7 @@ package com.vivi.rps
 
 import upickle.default.{ReadWriter, macroRW}
 import java.time.Instant
-import com.vivi.engine.{Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
+import com.vivi.engine.{Forfeit, Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
 
 /** One player's seat in a match.
   *
@@ -33,7 +33,8 @@ case class ThrowRecord(participantId: Long, shape: Shape, takenAt: Instant, star
   * each.
   *
   * `clock` is a live match's turn clock, and `None` for every other match — defaulted, so that a match stored before
-  * live matches existed reads back as the match it was.
+  * live matches existed reads back as the match it was. `forfeit` is matchmaker's forfeit of a match that is not live,
+  * defaulted for the same reason.
   *
   * `canTie` is false for a match that must not end in a draw. Then a tied throw starts another: `throws` holds every
   * throw of every round, a round being each seat's next throw, and the match is over at the first round somebody wins.
@@ -53,7 +54,8 @@ case class RpsMatch(
     // were kept reads back as it was, and is titled by the game alone.
     override val gameDisplayName: Option[String] = None,
     override val description: Option[String] = None,
-    canTie: Boolean = true
+    canTie: Boolean = true,
+    forfeit: Option[Forfeit] = None
 ) extends MatchLike {
 
     def seatOf(side: Side): Option[Seat] = seats.find(_.side == side)
@@ -114,28 +116,32 @@ case class RpsMatch(
 
     /** Over the moment both players have thrown, which is the rule the game is: nobody waits for a turn, so there is
       * nothing to end but the pair being complete — or, when ties are not allowed, the moment a pair is thrown that
-      * somebody wins. Or, in a live match, the moment the clock ran out on whoever had not.
+      * somebody wins. Or the moment a forfeit ended it: a live match's clock, or matchmaker's time limit, ran out on
+      * whoever had not thrown.
       */
-    def isOver: Boolean = hasRunOut || (completeRounds > 0 && (canTie || decide(lastRound).isDefined))
+    def isOver: Boolean = isForfeited || (completeRounds > 0 && (canTie || decide(lastRound).isDefined))
 
-    /** Whether a live match's clock ended this one. */
-    def hasRunOut: Boolean = clock.exists(_.hasRunOut)
+    /** How a forfeit ended this match, if one did: matchmaker's, or a live match's clock. */
+    def ended: Option[Forfeit] = Forfeit.of(forfeit, clock)
+
+    /** Whether a forfeit ended this match. */
+    def isForfeited: Boolean = ended.isDefined
 
     /** The winning seat, once there is one. `None` while a throw is still to come, and `None` for a draw — which
-      * [[isDrawn]] is how to tell apart from an unfinished match. In a match the clock ended, whoever threw in time.
+      * [[isDrawn]] is how to tell apart from an unfinished match. In a match a forfeit ended, whoever threw in time.
       */
     def winner: Option[Seat] =
-        if (hasRunOut) seats.find(s => clock.flatMap(_.outcomeOf(s.participantId)).contains(Outcome.Win))
+        if (isForfeited) seats.find(s => ended.exists(_.outcomeOf(s.participantId) == Outcome.Win))
         else if (isOver) decide(lastRound)
         else None
 
-    /** Not a match the clock ended with nobody winning: two players who both ran out both lost. */
-    def isDrawn: Boolean = isOver && !hasRunOut && winner.isEmpty
+    /** Not a match a forfeit ended with nobody winning: two players who both ran out both lost. */
+    def isDrawn: Boolean = isOver && !isForfeited && winner.isEmpty
 
     /** How the match came out for one seat. Only meaningful once it is over. */
     def outcomeFor(seat: Seat): Outcome =
-        clock
-            .flatMap(_.outcomeOf(seat.participantId))
+        ended
+            .map(_.outcomeOf(seat.participantId))
             .getOrElse(winner match {
                 case Some(w) if w.participantId == seat.participantId => Outcome.Win
                 case Some(_)                                          => Outcome.Loss
@@ -199,6 +205,10 @@ object RpsMatch extends Game[RpsMatch, Seat, ThrowRecord] {
 
     def withClock(m: RpsMatch, clock: TurnClock): RpsMatch = m.copy(clock = Some(clock))
 
+    override def forfeit(m: RpsMatch): Option[Forfeit] = m.forfeit
+
+    override def withForfeit(m: RpsMatch, f: Forfeit): RpsMatch = m.copy(forfeit = Some(f))
+
     /** The throws are in the scores, because this is the first moment they may be told at all and because a result
       * nobody can read back is not much of a record.
       */
@@ -214,13 +224,13 @@ object RpsMatch extends Game[RpsMatch, Seat, ThrowRecord] {
                 case n => s", after $n tied throws"
             }
             (m.winner, m.seats) match {
-                case (Some(w), _) if m.hasRunOut =>
+                case (Some(w), _) if m.isForfeited =>
                     m.seats
                         .find(_ != w)
                         .fold(s"${who(w)} won by forfeit.")(l =>
                             s"${who(w)} won by forfeit: ${who(l)} did not throw in time."
                         )
-                case (None, _) if m.hasRunOut => "Neither player threw in time. Nobody wins."
+                case (None, _) if m.isForfeited => "Neither player threw in time. Nobody wins."
                 case (Some(w), _) =>
                     m.seats
                         .find(_ != w)

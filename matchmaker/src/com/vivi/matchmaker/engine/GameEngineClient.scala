@@ -83,8 +83,18 @@ case class CreateGameResponse(
     /** Where to tell the engine the match has been cancelled, so that it can drop it. Absent from an engine that offers
       * no such route, which is then not told: its board stays up, and matchmaker stops listening to it.
       */
-    cancelUrl: Option[String] = None
+    cancelUrl: Option[String] = None,
+    /** Where to tell the engine matchmaker has ended the match by forfeit ([[ForfeitRequest]]), so that its board shows
+      * the end and refuses later moves. Absent from an engine that predates it, which is then not told.
+      */
+    forfeitUrl: Option[String] = None
 )
+
+/** Matchmaker has ended the match by forfeit: `lost` are the seats whose time ran out, by participant id. Every other
+  * seat the engine holds won. Never empty. The engine records it, marks the match complete and archives it, sends no
+  * results callback, and refuses any later move.
+  */
+case class ForfeitRequest(lost: List[Long])
 
 /** One participant's state in the engine's answer to a status call (step 4).
   *
@@ -147,6 +157,7 @@ object EngineJson {
     given ReadWriter[LiveTerms] = macroRW
     given ReadWriter[CreateGameRequest] = macroRW
     given ReadWriter[CreateGameResponse] = macroRW
+    given ReadWriter[ForfeitRequest] = macroRW
     given ReadWriter[EngineParticipantStatus] = macroRW
     given ReadWriter[EngineTurn] = macroRW
     given ReadWriter[EngineResult] = macroRW
@@ -185,6 +196,12 @@ trait GameEngineClient {
       */
     def cancel(cancelUrl: String, apiKey: Option[String]): IO[Unit] =
         IO.raiseError(GameEngineError(s"this engine client cannot cancel a match ($cancelUrl)"))
+
+    /** Tells the engine matchmaker has ended its match by forfeit, at the `forfeitUrl` it gave when the game was
+      * created. Any 2xx is heard. Refused by a client that cannot, as [[cancel]] is.
+      */
+    def forfeit(forfeitUrl: String, apiKey: Option[String], request: ForfeitRequest): IO[Unit] =
+        IO.raiseError(GameEngineError(s"this engine client cannot forfeit a match ($forfeitUrl)"))
 }
 
 /** Raised when the game engine cannot be reached or answers with something other than success.

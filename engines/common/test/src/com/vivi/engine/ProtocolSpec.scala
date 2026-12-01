@@ -6,6 +6,7 @@ import com.vivi.matchmaker.engine.{
     EngineJson,
     CreateGameRequest => MmCreateGameRequest,
     CreateGameResponse => MmCreateGameResponse,
+    ForfeitRequest => MmForfeitRequest,
     GameStatusResponse => MmGameStatusResponse
 }
 import com.vivi.matchmaker.api.Json
@@ -110,13 +111,24 @@ class ProtocolSpec extends FunSuite {
             Protocol.CreateGameResponse(
               statusUrl = "http://engine/status",
               playUrl = "http://engine/play",
-              publicUrl = Some("http://engine/board")
+              publicUrl = Some("http://engine/board"),
+              cancelUrl = Some("http://engine/cancel"),
+              forfeitUrl = Some("http://engine/forfeit")
             )
         val asMatchmaker = read[MmCreateGameResponse](write(response))
 
         assertEquals(asMatchmaker.statusUrl, response.statusUrl)
         assertEquals(asMatchmaker.playUrl, response.playUrl)
         assertEquals(asMatchmaker.publicUrl, response.publicUrl)
+        assertEquals(asMatchmaker.cancelUrl, response.cancelUrl)
+        assertEquals(asMatchmaker.forfeitUrl, response.forfeitUrl)
+        // An engine that predates the forfeit url gives none, and matchmaker reads that as nothing to tell.
+        assertEquals(read[MmCreateGameResponse](write(response.copy(forfeitUrl = None))).forfeitUrl, None)
+    }
+
+    test("matchmaker's forfeit reads as the engine's") {
+        val asEngine = read[Protocol.ForfeitRequest](write(MmForfeitRequest(lost = List(11L, 12L))))
+        assertEquals(asEngine.lost, List(11L, 12L))
     }
 
     test("a move callback naming nobody as next reads as matchmaker's MoveNotification") {

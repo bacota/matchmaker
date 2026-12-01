@@ -33,7 +33,8 @@ object Protocol {
       * `waitingFor` is who has yet to throw, by side, which is this game's answer to "whose turn is it" — plural, and
       * empty once the match is over.
       *
-      * `clock` is a live match's turn clock, and absent from any other.
+      * `clock` is a live match's turn clock, and absent from any other. `forfeited` is who lost by forfeit, by
+      * participant id — a live match's clock or matchmaker's time limit — and empty unless a forfeit ended the match.
       *
       * `tiedRounds` is what was thrown in each round that tied before this one, in a match that does not allow ties — a
       * tie is the same shape twice, so one shape each. Both throws of a tied round are already known to both players,
@@ -49,7 +50,8 @@ object Protocol {
         isDrawn: Boolean,
         players: List[SeatView],
         clock: Option[ClockView] = None,
-        tiedRounds: List[String] = Nil
+        tiedRounds: List[String] = Nil,
+        forfeited: List[Long] = Nil
     )
 
     /** One seat as a viewer may see it. `shape` is `None` until the match is over, whoever is asking — including of the

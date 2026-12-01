@@ -99,7 +99,10 @@ object Protocol {
         reports: List[ReportView],
         yourTurn: Option[YourTurn],
         spells: List[SpellView],
-        clock: Option[ClockView] = None
+        clock: Option[ClockView] = None,
+        // Who lost by forfeit, by participant id: a live duel's clock or matchmaker's time limit. Empty
+        // unless a forfeit ended the duel.
+        forfeited: List[Long] = Nil
     )
 
     given ReadWriter[MoveRequest] = macroRW

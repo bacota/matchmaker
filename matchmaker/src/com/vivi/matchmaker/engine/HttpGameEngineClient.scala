@@ -36,6 +36,9 @@ class HttpGameEngineClient(
     override def cancel(cancelUrl: String, apiKey: Option[String]): IO[Unit] =
         send(method = "POST", url = cancelUrl, key = apiKey, body = Some("{}")).void
 
+    override def forfeit(forfeitUrl: String, apiKey: Option[String], request: ForfeitRequest): IO[Unit] =
+        send(method = "POST", url = forfeitUrl, key = apiKey, body = Some(write(request))).void
+
     /* `since` goes on the query string rather than in a body, because this is a GET and the engine
      * is free to ignore it: one that does not report turns answers the same either way. Appended
      * with the right separator, since the status url is the engine's own and may already carry a

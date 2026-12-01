@@ -17,7 +17,12 @@ case class MoveApplied[M, S, T](state: M, moved: S, turn: T, next: List[S], isFi
   */
 case class Settled[M](state: M, isChanged: Boolean)
 
-/** The four exchanges of `interaction-design.txt` from an engine's side, for any [[Game]].
+/* What one attempt at recording matchmaker's forfeit decided: the match as it then stood, whether this attempt changed
+ * it, and whether the change overrode an ending by play. */
+private case class ForfeitDecided[M](settled: Settled[M], isOverridingPlay: Boolean)
+
+/** The four exchanges of `interaction-design.txt` from an engine's side, for any [[Game]], and matchmaker's word that
+  * it has ended a match by forfeit ([[forfeit]]).
   *
   * Knows nothing about HTTP — an engine's `Routes` is what turns requests into these calls — and nothing about where
   * matches are kept or how matchmaker is reached, which is what lets a whole match be played through in a test with a
@@ -36,6 +41,10 @@ case class Settled[M](state: M, isChanged: Boolean)
   * so a turn that has run out is noticed by the first request to look at the match: a read of any kind, matchmaker's
   * status call, or the late move itself. The play page counts down and asks again the moment its clock reaches nothing,
   * which is what makes "the first request" arrive on time while anybody is watching.
+  *
+  * A match that is not live has matchmaker's time limit instead, and when that runs out matchmaker ends the match and
+  * tells the engine ([[forfeit]]). The engine stores it beside where a clock would be, and every game reads the two
+  * alike, through [[Forfeit.of]].
   */
 class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
     game: Game[M, S, T],
@@ -89,7 +98,8 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
           statusUrl = s"$base/matches/${m.matchId}/status",
           playUrl = playUrl(m),
           publicUrl = Option.when(m.isPublic)(s"$base/matches/${m.matchId}/board"),
-          cancelUrl = Some(s"$base/matches/${m.matchId}/cancel")
+          cancelUrl = Some(s"$base/matches/${m.matchId}/cancel"),
+          forfeitUrl = Some(s"$base/matches/${m.matchId}/forfeit")
         )
 
     /** Whether a stored match seats exactly the players `request` names: the same create sent again. */
@@ -104,6 +114,52 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
       * harmless.
       */
     def cancel(matchId: String): Unit = store.delete(matchId)
+
+    /** Matchmaker has ended match `matchId` by forfeit: `lost` are the seats whose time limit ran out, and every other
+      * seat won. The engine's copy is brought into line — the forfeit stored, the match marked complete and archived —
+      * so that its pages show the end and refuse any later move.
+      *
+      * Recorded through `store.modify`, so a forfeit and a move cannot both land, and decided again against the latest
+      * copy. `None` for a match not held here — never created, archived and dropped, or cancelled — since there is
+      * nothing left to correct. A match already ended by a forfeit, matchmaker's or its own clock's, is answered as it
+      * stands: a repeat, which matchmaker's at-least-once delivery makes ordinary.
+      *
+      * A match that ended by play is overridden on purpose. Matchmaker checks the engine's status before it forfeits,
+      * so a match can only have ended by play if a move landed after that check, and matchmaker's forfeit is the
+      * record: its results, ratings and mail have gone out. That is logged, with the match id.
+      *
+      * No results callback is sent: matchmaker has the results already.
+      */
+    def forfeit(matchId: String, lost: List[Long]): Either[Refusal, Option[Settled[M]]] =
+        if (lost.isEmpty) Left(Refusal.Invalid(ErrorText.matches.forfeitNamesNobody))
+        else {
+            val decided = store.modify(matchId) { latest =>
+                val seated = game.seats(latest).map(_.participantId).toSet
+                if (!lost.forall(seated)) (None, Left(Refusal.Invalid(ErrorText.matches.forfeitStranger)))
+                else if (Forfeit.of(game.forfeit(latest), game.clock(latest)).isDefined)
+                    (None, Right(ForfeitDecided(Settled(latest, isChanged = false), isOverridingPlay = false)))
+                else {
+                    val ended = game.markCompleted(game.withForfeit(latest, Forfeit(lost.distinct)))
+                    (
+                      Some(ended),
+                      Right(ForfeitDecided(Settled(ended, isChanged = true), isOverridingPlay = game.isOver(latest)))
+                    )
+                }
+            }
+            decided match {
+                case None                => Right(None)
+                case Some(Left(refusal)) => Left(refusal)
+                case Some(Right(d)) =>
+                    if (d.isOverridingPlay)
+                        Log.note(
+                          s"match '$matchId' had ended by play when matchmaker's forfeit arrived; the forfeit stands"
+                        )
+                    if (d.settled.isChanged) ArchivingMatchStore.bestEffort(matchId)(store.finished(matchId))
+                    Right(Some(d.settled))
+            }
+        }
+
+    private def isForfeited(m: M): Boolean = Forfeit.of(game.forfeit(m), game.clock(m)).isDefined
 
     /** The match as it stands now, with any turn that has run out recorded. `archived` is a request's word that the
       * match has been archived, which reads the archive first — see [[MatchStore.getArchived]].
@@ -290,7 +346,8 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
       * repair — step 4 is the engine's permission to be imperfect here.
       *
       * In a live match, a move made once the turn has run out is refused with [[Refusal.TimedOut]], and the forfeit it
-      * found is recorded in its place — in the same write, so that a move and the clock cannot both win.
+      * found is recorded in its place — in the same write, so that a move and the clock cannot both win. A move on a
+      * match matchmaker has ended by forfeit ([[forfeit]]) is refused with [[ErrorText.matches.forfeited]].
       */
     def applyMove(matchId: String, cognitoId: String)(
         decide: (M, S, Instant) => Either[Refusal, (M, T)]
@@ -326,14 +383,18 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
         }
 
         val outcome = store.modify(matchId) { current =>
-            timedOut(current, at) match {
-                case Some(ended) =>
-                    (
-                      Some(ended),
-                      Left(Refusal.TimedOut(ErrorText.clock.ranOut))
-                    )
-                case None => attempt(current)
-            }
+            // Matchmaker ended it by forfeit: refused before the game decides anything, and in words of its own,
+            // since a game's "match is over" would not say why.
+            if (game.forfeit(current).isDefined) (None, Left(Refusal.Conflict(ErrorText.matches.forfeited)))
+            else
+                timedOut(current, at) match {
+                    case Some(ended) =>
+                        (
+                          Some(ended),
+                          Left(Refusal.TimedOut(ErrorText.clock.ranOut))
+                        )
+                    case None => attempt(current)
+                }
         }
 
         outcome.toRight(Refusal.NotFound(ErrorText.matches.notFound)).flatten match {
@@ -437,10 +498,10 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
       * ([[Game.rank]]).
       *
       * Every seat's scores carry its `outcome` (win/loss/draw), and whatever else the game keeps about it. A match
-      * ended by its clock is a forfeit on every seat, as matchmaker records its own.
+      * ended by forfeit — its clock's or matchmaker's — is a forfeit on every seat, as matchmaker records its own.
       */
     def resultsOf(m: M): MatchResults = {
-        val forfeit = game.clock(m).exists(_.hasRunOut)
+        val forfeit = isForfeited(m)
         MatchResults(
           results = game.seats(m).map { seat =>
               val outcome = game.outcome(m, seat)

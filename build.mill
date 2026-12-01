@@ -587,8 +587,11 @@ object engines extends Module {
       * Ivy repository with `mill -j 4 --ticker false engines.common.publishLocal`, and depended on as
       * `mvn"com.vivi::engines-common:<publishVersion>"`. The generated text objects are compiled in, so it needs nothing
       * from this repository at run time.
+      *
+      * 0.4.0 brings `CreateGameResponse.forfeitUrl` and `ForfeitRequest`: where matchmaker tells an engine it has ended
+      * a match by forfeit, and what it says.
       */
-    def publishVersion = "0.3.0"
+    def publishVersion = "0.4.0"
 
     def pomSettings = PomSettings(
       description = "What every vivi game engine shares: the Lambda event, signed HTTP, DynamoDB, S3, sign-in",

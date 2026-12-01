@@ -83,7 +83,11 @@ object Protocol {
         /** Whether the bout is past its schedule: an extra round, fought because the bout may not be drawn and was
           * level after the rounds it was scheduled for.
           */
-        hasExtraRound: Boolean = false
+        hasExtraRound: Boolean = false,
+        /** Who lost by forfeit, by participant id — a live bout's clock or matchmaker's time limit — once a forfeit
+          * ended the bout; empty otherwise.
+          */
+        forfeited: List[Long] = Nil
     )
 
     /** One corner as a viewer may see it. `fighter` is the fighter's characteristics, and only in the viewer's own

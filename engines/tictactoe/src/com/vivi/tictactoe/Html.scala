@@ -182,7 +182,6 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
       : "";
   }
 
-  /* The marks whose clock ran out in a live match, which is how it ended if there are any. */
   /* "win" or "lose" for a player viewing their finished match, and nothing for a draw, a match
    * still being played, or the public board. Decided as the status line decides it: by whoever ran
    * out of time where somebody did, otherwise by the winner. */
@@ -194,9 +193,11 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
     return state.winner === state.you ? "win" : "lose";
   }
 
+  /* The marks that lost by forfeit -- a live match's clock, or matchmaker's time limit -- which is how
+   * it ended if there are any. */
   function ranOut() {
-    if (!state || !state.clock) return [];
-    return state.players.filter(p => state.clock.timedOut.includes(p.participantId)).map(p => p.mark);
+    if (!state || !state.forfeited) return [];
+    return state.players.filter(p => state.forfeited.includes(p.participantId)).map(p => p.mark);
   }
 
   function show(message) { document.getElementById("error").textContent = message || ""; }
@@ -292,7 +293,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
     }
 
     private def outcome(state: Protocol.StateResponse): String =
-        if (state.clock.exists(_.timedOut.nonEmpty)) "time ran out"
+        if (state.forfeited.nonEmpty) "time ran out"
         else if (state.isDrawn) "drawn"
         else state.winner.map(w => s"$w wins").getOrElse("over")
 }

@@ -253,7 +253,8 @@ class Engine(
                 bluePoints = r.outcome.score.map(_.blue)
               )
           ),
-          clock = core.clockView(m)
+          clock = core.clockView(m),
+          forfeited = m.ended.toList.flatMap(_.lost)
         )
     }
 }

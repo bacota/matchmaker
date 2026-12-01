@@ -18,4 +18,12 @@ object Log {
         System.err.println(s"ERROR handling $subject: ${error.getClass.getName}: ${error.getMessage}\n$trace")
         System.err.flush()
     }
+
+    /** One line to stderr about something worth knowing that is not a failure: no trace, since nothing went wrong in
+      * the code.
+      */
+    def note(message: String): Unit = {
+        System.err.println(message)
+        System.err.flush()
+    }
 }

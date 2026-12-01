@@ -26,6 +26,7 @@ object Html {
         publicView: Boolean = false
     ): String = {
         val heading = state match {
+            case Some(s) if s.isCompleted && s.forfeited.nonEmpty => "the match is over: time ran out"
             case Some(s) if s.isCompleted                         => "the match is over"
             case Some(s) if s.you.isDefined && s.yourPick.isEmpty => "pick a number"
             case Some(_)                                          => "waiting for the others"
@@ -186,7 +187,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
     }).join("");
   }
 
-  function ranOut() { return state && state.clock ? state.clock.timedOut : []; }
+  function ranOut() { return state && state.forfeited ? state.forfeited : []; }
 
   function result() {
     if (!state || !state.isCompleted || !state.you || publicView) return null;

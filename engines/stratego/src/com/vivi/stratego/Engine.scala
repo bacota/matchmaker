@@ -207,7 +207,8 @@ class Engine(
               )
           ),
           clock = core.clockView(m),
-          replay = replayOf(m, viewer)
+          replay = replayOf(m, viewer),
+          forfeited = m.forfeited.toList.flatMap(_.lost)
         )
     }
 

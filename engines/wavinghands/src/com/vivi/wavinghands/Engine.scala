@@ -91,7 +91,8 @@ class Engine(
           reports = battle.reports.map(r => ReportView(r.turn, r.events)).reverse,
           yourTurn = you.filter(_ => !m.isOver).filter(_.isActive).map(w => Engine.yourTurn(m, w, names)),
           spells = Spells.all.map(s => SpellView(s.name, s.series.map(_.notation), Spells.about.getOrElse(s.id, ""))),
-          clock = core.clockView(m)
+          clock = core.clockView(m),
+          forfeited = m.ended.toList.flatMap(_.lost)
         )
     }
 }

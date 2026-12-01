@@ -25,9 +25,10 @@ import upickle.default.{ReadWriter, macroRW}
   * time, so that a match ended by its clock stays ended the same way however late it is next read — the same reason a
   * match's completion is stored.
   *
-  * Each game keeps one of these on its match and reads [[outcomeOf]] before its own rules: a forfeit decides the match
-  * whatever the board says. Everything else — when a turn has run out, recording it, reporting it — is
-  * [[GameEngine]]'s, which is what lets every game have a clock without any of them implementing one.
+  * Each game keeps one of these on its match and reads its forfeit before its own rules: a forfeit decides the match
+  * whatever the board says. It reads it through [[Forfeit.of]], which reads matchmaker's forfeit of a match that is not
+  * live the same way. Everything else — when a turn has run out, recording it, reporting it — is [[GameEngine]]'s,
+  * which is what lets every game have a clock without any of them implementing one.
   */
 case class TurnClock(
     limitSeconds: Long,

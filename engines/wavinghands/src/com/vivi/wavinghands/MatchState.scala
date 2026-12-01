@@ -2,7 +2,7 @@ package com.vivi.wavinghands
 
 import upickle.default.{ReadWriter, macroRW}
 import java.time.Instant
-import com.vivi.engine.{Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock}
+import com.vivi.engine.{Forfeit, Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock}
 
 /** A wizard's place in a duel. `cognitoId` is who may give its orders; `participantId` is matchmaker's key for it.
   * `nickname` is what the player is shown as, as matchmaker sent it.
@@ -14,7 +14,9 @@ case class Wizard(cognitoId: String, participantId: Long, nickname: Option[Strin
   * Nothing else is stored. The battle — every wizard's wounds and gestures, the monsters, what each turn did — is
   * [[Rules.replay]] of the orders, so it cannot disagree with them. `turns` are the turns played, each every active
   * wizard's orders for it; `current` are the orders given so far for the turn being played, kept hidden until the last
-  * wizard has given theirs.
+  * wizard has given theirs — and for good, if a forfeit ends the duel first: that turn never resolves. `forfeit` is
+  * matchmaker's forfeit of a duel that is not live, defaulted so that a duel stored before it existed reads back as it
+  * was.
   */
 case class Duel(
     matchId: String,
@@ -29,7 +31,8 @@ case class Duel(
     clock: Option[TurnClock] = None,
     override val gameDisplayName: Option[String] = None,
     override val description: Option[String] = None,
-    canTie: Boolean = true
+    canTie: Boolean = true,
+    forfeit: Option[Forfeit] = None
 ) extends MatchLike {
 
     /** What a wizard is called: their nickname, or their place at the table. */
@@ -43,9 +46,12 @@ case class Duel(
 
     def hasOrdered(w: Wizard): Boolean = current.exists(_.participantId == w.participantId)
 
-    def hasRunOut: Boolean = clock.exists(_.hasRunOut)
+    /** How a forfeit ended this duel, if one did: matchmaker's, or a live duel's clock. */
+    def ended: Option[Forfeit] = Forfeit.of(forfeit, clock)
 
-    def isOver: Boolean = hasRunOut || battle.isOver
+    def isForfeited: Boolean = ended.isDefined
+
+    def isOver: Boolean = isForfeited || battle.isOver
 
     /** Every wizard still fighting who has yet to give this turn's orders. */
     def pending: List[Wizard] =
@@ -63,14 +69,14 @@ case class Duel(
       */
     def winners: List[Wizard] =
         if (!isOver) Nil
-        else if (hasRunOut) wizards.filter(w => clock.flatMap(_.outcomeOf(w.participantId)).contains(Outcome.Win))
+        else if (isForfeited) wizards.filter(w => ended.exists(_.outcomeOf(w.participantId) == Outcome.Win))
         else {
             val first = wizards.filter(w => ranks.get(w.participantId).contains(1))
             if (first.sizeIs <= 1 || canTie) first
             else first.minByOption(w => battle.wizard(w.participantId).fold(Int.MaxValue)(_.damage)).toList
         }
 
-    def isDrawn: Boolean = isOver && !hasRunOut && winners.sizeIs > 1
+    def isDrawn: Boolean = isOver && !isForfeited && winners.sizeIs > 1
 }
 
 object Duel extends Game[Duel, Wizard, Orders] {
@@ -115,8 +121,8 @@ object Duel extends Game[Duel, Wizard, Orders] {
     def sequence(m: Duel): Long = turns(m).size.toLong
 
     def outcome(m: Duel, seat: Wizard): Outcome =
-        m.clock
-            .flatMap(_.outcomeOf(seat.participantId))
+        m.ended
+            .map(_.outcomeOf(seat.participantId))
             .getOrElse(
               if (m.winners.exists(_.participantId == seat.participantId))
                   (if (m.isDrawn) Outcome.Draw else Outcome.Win)
@@ -125,7 +131,7 @@ object Duel extends Game[Duel, Wizard, Orders] {
 
     /** Where the wizard finished: the winners first, then the others by how long they lasted. */
     override def rank(m: Duel, seat: Wizard): Option[Int] =
-        Option.when(m.isOver && !m.hasRunOut) {
+        Option.when(m.isOver && !m.isForfeited) {
             if (m.winners.exists(_.participantId == seat.participantId)) 1
             else m.ranks.getOrElse(seat.participantId, m.wizards.size).max(2)
         }
@@ -146,17 +152,21 @@ object Duel extends Game[Duel, Wizard, Orders] {
             val turns = m.battle.turnsPlayed
             val after = if (turns == 1) "after one turn" else s"after $turns turns"
             m.winners match {
-                case _ if m.hasRunOut && m.winners.isEmpty => "Nobody gave their orders in time. Nobody wins."
-                case w :: Nil if m.hasRunOut => s"${who(w)} wins: the others did not give their orders in time."
-                case w :: Nil                => s"${who(w)} wins, $after."
-                case Nil                     => s"Nobody wins, $after."
-                case ws                      => s"${ws.map(who).mkString(" and ")} draw, $after."
+                case _ if m.isForfeited && m.winners.isEmpty => "Nobody gave their orders in time. Nobody wins."
+                case w :: Nil if m.isForfeited => s"${who(w)} wins: the others did not give their orders in time."
+                case w :: Nil                  => s"${who(w)} wins, $after."
+                case Nil                       => s"Nobody wins, $after."
+                case ws                        => s"${ws.map(who).mkString(" and ")} draw, $after."
             }
         }
 
     def clock(m: Duel): Option[TurnClock] = m.clock
 
     def withClock(m: Duel, clock: TurnClock): Duel = m.copy(clock = Some(clock))
+
+    override def forfeit(m: Duel): Option[Forfeit] = m.forfeit
+
+    override def withForfeit(m: Duel, f: Forfeit): Duel = m.copy(forfeit = Some(f))
 
     given ReadWriter[Instant] = upickle.default.readwriter[String].bimap(_.toString, Instant.parse)
     given ReadWriter[Gesture] = upickle.default.readwriter[String].bimap(_.code, s => Gesture.parse(s).get)

@@ -702,9 +702,10 @@
     return state.winner === state.you ? "win" : "lose";
   }
 
+  /* The sides that lost by forfeit -- a live match's clock, or matchmaker's time limit. */
   function ranOut() {
-    if (!state || !state.clock) return [];
-    return state.players.filter(p => state.clock.timedOut.includes(p.participantId)).map(p => p.side);
+    if (!state || !state.forfeited) return [];
+    return state.players.filter(p => state.forfeited.includes(p.participantId)).map(p => p.side);
   }
 
   function show(message) { document.getElementById("error").textContent = message || ""; }

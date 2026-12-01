@@ -83,6 +83,7 @@ class Engine(
                 winner = Rules.winnerOf(round).map(_.participantId)
               )
           }.reverse,
-          clock = core.clockView(m)
+          clock = core.clockView(m),
+          forfeited = m.ended.toList.flatMap(_.lost)
         )
 }

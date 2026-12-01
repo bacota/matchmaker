@@ -335,6 +335,10 @@ abstract class RoutesContract extends FunSuite with QuietTests {
         assertEquals(created.status, 401)
         assertEquals(routes(EngineRequest(method = "GET", path = "/matches/m-9/status")).status, 401)
         assertEquals(routes(EngineRequest(method = "POST", path = "/matches/m-9/cancel")).status, 401)
+        assertEquals(
+          routes(EngineRequest(method = "POST", path = "/matches/m-9/forfeit", body = write(forfeitOf(1L)))).status,
+          401
+        )
     }
 
     test("a wrong key is refused exactly as a missing one is") {
@@ -385,6 +389,107 @@ abstract class RoutesContract extends FunSuite with QuietTests {
         assertEquals(served(EngineRequest(method = "POST", path = "/matches/m-1/cancel", headers = keyed)).status, 204)
         assertEquals(served(EngineRequest(method = "GET", path = "/matches/m-1/status", headers = keyed)).status, 404)
         assertEquals(served(EngineRequest(method = "POST", path = "/matches/m-1/cancel", headers = keyed)).status, 204)
+    }
+
+    // ---------------------------------------------------------------------------
+    // Matchmaker's forfeit
+    // ---------------------------------------------------------------------------
+
+    private def forfeitOf(lost: Long*) = Protocol.ForfeitRequest(lost.toList)
+
+    private def forfeiting(routes: EngineRequest => EngineResponse, body: String, matchId: String = "m-9") =
+        routes(EngineRequest(method = "POST", path = s"/matches/$matchId/forfeit", body = body))
+
+    /** A match that is not live, between alice and bob, calling back to a recorder. */
+    private def calledBackMatch(live: Option[Live] = None) = {
+        val matchmaker = RecordingMatchmaker()
+        val served = routes(
+          playAuth = PlayAuth.Trusted,
+          matchmakerKey = None,
+          live = live,
+          matchmaker = matchmaker,
+          now = () => kickOff,
+          handOffs = HandOffs.none
+        )
+        val created =
+            served(EngineRequest(method = "POST", path = "/games", query = Map.empty, body = write(calledBack(None))))
+        assertEquals(created.status, 201)
+        (served, matchmaker, read[Protocol.CreateGameResponse](created.body))
+    }
+
+    test("the create answer says where matchmaker sends its forfeit") {
+        val (_, _, created) = calledBackMatch()
+        assertEquals(created.forfeitUrl, Some("http://engine.test/matches/m-9/forfeit"))
+    }
+
+    test("a forfeit of a match the engine does not hold is answered 204, with nothing to correct") {
+        val (routes, _, _) = calledBackMatch()
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(1L)), matchId = "m-unknown").status, 204)
+    }
+
+    test("a forfeit that names nobody, names a stranger, or cannot be read is a 400 that changes nothing") {
+        val (routes, _, _) = calledBackMatch()
+        val before = get(routes = routes, path = "/matches/m-9/state", query = as("sub-alice")).body
+        val nobody = forfeiting(routes = routes, body = write(forfeitOf()))
+        assertEquals(nobody.status, 400)
+        assertEquals(ujson.read(nobody.body)("error").str, ErrorText.matches.forfeitNamesNobody)
+        val stranger = forfeiting(routes = routes, body = write(forfeitOf(1L, 99L)))
+        assertEquals(stranger.status, 400)
+        assertEquals(ujson.read(stranger.body)("error").str, ErrorText.matches.forfeitStranger)
+        assertEquals(forfeiting(routes = routes, body = """{"nonsense":true}""").status, 400)
+        assertEquals(get(routes = routes, path = "/matches/m-9/state", query = as("sub-alice")).body, before)
+    }
+
+    test("a forfeit ends the match in play, and both players' states say who lost") {
+        val (routes, _, _) = calledBackMatch()
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(1L))).status, 204)
+        List("sub-alice", "sub-bob").foreach { player =>
+            val state = stateOf(routes, player)
+            assert(state("isCompleted").bool, s"$player sees the match over")
+            assertEquals(state("forfeited").arr.map(_.num.toLong).toList, List(1L))
+        }
+    }
+
+    test("a forfeited match's status is complete, every seat with it, and every result a forfeit") {
+        val (routes, _, _) = calledBackMatch()
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(1L))).status, 204)
+        val status = statusOf(routes)
+        assert(status.isCompleted)
+        assert(status.participants.forall(p => p.isCompleted && !p.isPending), status.participants.toString)
+        val results = status.results.getOrElse(fail("a finished match's status carries its results")).results
+        assertEquals(results.map(r => r.participantId -> r.isForfeit).toMap, Map(1L -> true, 2L -> true))
+        assertEquals(results.map(r => r.participantId -> r.isWinner).toMap, Map(1L -> false, 2L -> true))
+    }
+
+    test("a forfeit sends matchmaker no results: it has them already") {
+        val (routes, matchmaker, _) = calledBackMatch()
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(1L, 2L))).status, 204)
+        assertEquals(matchmaker.results, Nil)
+    }
+
+    test("a move after a forfeit is refused in the common words, and the refusal is pushed") {
+        val (routes, channel) = liveFixture()
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(2L))).status, 204)
+        connecting(routes = routes, id = "alice", query = Map("match" -> "m-9", "as" -> "sub-alice"))
+        val refused = moving(routes, "sub-alice")
+        assertEquals(refused.status, 409)
+        assertEquals(ujson.read(refused.body)("error").str, ErrorText.matches.forfeited)
+        assertEquals(channel.sent.map(_._1).toList, List("alice"))
+    }
+
+    test("a forfeit is pushed to the watchers once, and a second one changes nothing") {
+        val (routes, channel) = liveFixture()
+        connecting(routes = routes, id = "alice", query = Map("match" -> "m-9", "as" -> "sub-alice"))
+        connecting(routes = routes, id = "watcher", query = Map("match" -> "m-9", "board" -> "1"))
+
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(1L))).status, 204)
+        assertEquals(channel.sent.map(_._1).toSet, Set("alice", "watcher"))
+        assertEquals(channel.sent.size, 2)
+        val after = get(routes = routes, path = "/matches/m-9/state", query = as("sub-alice")).body
+
+        assertEquals(forfeiting(routes = routes, body = write(forfeitOf(2L))).status, 204)
+        assertEquals(channel.sent.size, 2)
+        assertEquals(get(routes = routes, path = "/matches/m-9/state", query = as("sub-alice")).body, after)
     }
 
     test("a player route is not protected by matchmaker's key") {

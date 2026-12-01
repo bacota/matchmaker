@@ -363,7 +363,7 @@ $script
 </defs></svg>"""
 
     private def outcome(state: Protocol.StateResponse): String =
-        if (state.clock.exists(_.timedOut.nonEmpty)) "time ran out"
+        if (state.forfeited.nonEmpty) "time ran out"
         else if (state.isDrawn) "drawn"
         else if (state.ending.contains("conceded"))
             state.winner.flatMap(Side.parse).map(w => s"${w.other} conceded — $w wins").getOrElse("over")

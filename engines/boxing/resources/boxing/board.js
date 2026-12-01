@@ -211,7 +211,7 @@
   function result() {
     if (!state || !state.isCompleted || !state.you || publicView) return null;
     if (state.method === "forfeit") {
-      const late = state.corners.filter(c => state.clock && state.clock.timedOut.includes(c.participantId)).map(c => c.side);
+      const late = state.corners.filter(c => (state.forfeited || []).includes(c.participantId)).map(c => c.side);
       if (late.length) return late.includes(state.you) ? "lose" : "win";
     }
     if (state.isDrawn || !state.winner) return null;
@@ -222,7 +222,7 @@
     if (!state) return login ? "sign in to fight" : "not your bout";
     if (state.isCompleted) {
       if (state.method === "forfeit") {
-        const late = state.corners.filter(c => state.clock && state.clock.timedOut.includes(c.participantId)).map(c => c.side);
+        const late = state.corners.filter(c => (state.forfeited || []).includes(c.participantId)).map(c => c.side);
         if (!state.you) return late.join(" and ") + " ran out of time";
         return late.includes(state.you) ? "your time ran out — you lose" : "their time ran out — you win";
       }

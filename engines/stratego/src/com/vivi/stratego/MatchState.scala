@@ -2,7 +2,7 @@ package com.vivi.stratego
 
 import upickle.default.{ReadWriter, macroRW}
 import java.time.Instant
-import com.vivi.engine.{Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
+import com.vivi.engine.{Forfeit as MatchForfeit, Game, MatchLike, Outcome, ResultText, SeatLike, TurnClock, TurnLike}
 
 /** One player's seat in a match.
   *
@@ -88,7 +88,10 @@ case class StrategoMatch(
     // were kept reads back as it was, and is titled by the game alone.
     override val gameDisplayName: Option[String] = None,
     override val description: Option[String] = None,
-    canTie: Boolean = true
+    canTie: Boolean = true,
+    // Matchmaker's forfeit of a match that is not live. Defaulted, so a match stored before it existed
+    // reads back as it was.
+    forfeit: Option[MatchForfeit] = None
 ) extends MatchLike {
 
     def seatOf(side: Side): Option[Seat] = seats.find(_.side == side)
@@ -125,17 +128,21 @@ case class StrategoMatch(
     /** Whether the side to move has made every move its limit allows without winning. */
     private def isOutOfMoves: Boolean = moveLimit(toMove).exists(limit => moves.count(_.side == toMove) >= limit)
 
-    /** Whether a live match's clock ended this one. */
-    def hasRunOut: Boolean = clock.exists(_.hasRunOut)
+    /** How a forfeit ended this match, if one did: matchmaker's, or a live match's clock. */
+    def forfeited: Option[MatchForfeit] = MatchForfeit.of(forfeit, clock)
+
+    /** Whether a forfeit ended this match. */
+    def isForfeited: Boolean = forfeited.isDefined
 
     /** Why the match is over, or `None` while it is not.
       *
-      * In order: the clock, which overrides the position; a concession, which may come at any point, setup included; a
-      * flag taken, so that one taken on the last move a limit allows wins; the side to move having nothing it may move;
-      * the side to move having made every move its bid allowed; and the move cap.
+      * In order: a forfeit — the clock's or matchmaker's — which overrides the position, and ends a match still in
+      * setup too; a concession, which may come at any point, setup included; a flag taken, so that one taken on the
+      * last move a limit allows wins; the side to move having nothing it may move; the side to move having made every
+      * move its bid allowed; and the move cap.
       */
     def ending: Option[Ending] =
-        if (hasRunOut) Some(Ending.Forfeit)
+        if (isForfeited) Some(Ending.Forfeit)
         else if (conceded.isDefined) Some(Ending.Conceded)
         else if (!isInPlay) None
         else if (Side.values.exists(s => !board.hasFlag(s))) Some(Ending.FlagTaken)
@@ -147,12 +154,12 @@ case class StrategoMatch(
     def isOver: Boolean = ending.isDefined
 
     /** Whoever took the flag, or whoever's opponent could not move — unless neither side could, which is a draw. In a
-      * match the clock ended, whoever did not run out; in one conceded, whoever did not concede.
+      * match a forfeit ended, whoever did not run out; in one conceded, whoever did not concede.
       */
     def winner: Option[Side] =
         ending match {
             case Some(Ending.Forfeit) =>
-                seats.find(s => clock.flatMap(_.outcomeOf(s.participantId)).contains(Outcome.Win)).map(_.side)
+                seats.find(s => forfeited.exists(_.outcomeOf(s.participantId) == Outcome.Win)).map(_.side)
             case Some(Ending.Conceded)                          => conceded.map(_.other)
             case Some(Ending.FlagTaken)                         => Side.values.find(board.hasFlag)
             case Some(Ending.NoMoves) if !isStuck(toMove.other) => Some(toMove.other)
@@ -178,8 +185,8 @@ case class StrategoMatch(
     private def isDrawByRules: Boolean =
         ending.contains(Ending.MoveCap) || (ending.contains(Ending.NoMoves) && isStuck(toMove.other))
 
-    /** Not a match the clock ended with nobody winning: two players who both ran out both lost. */
-    def isDrawn: Boolean = isOver && !hasRunOut && winner.isEmpty
+    /** Not a match a forfeit ended with nobody winning: two players who both ran out both lost. */
+    def isDrawn: Boolean = isOver && !isForfeited && winner.isEmpty
 
     /** How many enemy pieces `side` has taken: every battle it won, and every one where both pieces fell. */
     def captured(side: Side): Int = taken(side).size
@@ -336,8 +343,8 @@ object StrategoMatch extends Game[StrategoMatch, Seat, MoveRecord] {
     def sequence(m: StrategoMatch): Long = m.turns.size.toLong
 
     def outcome(m: StrategoMatch, seat: Seat): Outcome =
-        m.clock
-            .flatMap(_.outcomeOf(seat.participantId))
+        m.forfeited
+            .map(_.outcomeOf(seat.participantId))
             .getOrElse(
               if (m.winner.contains(seat.side)) Outcome.Win else if (m.isDrawn) Outcome.Draw else Outcome.Loss
             )
@@ -345,6 +352,10 @@ object StrategoMatch extends Game[StrategoMatch, Seat, MoveRecord] {
     def clock(m: StrategoMatch): Option[TurnClock] = m.clock
 
     def withClock(m: StrategoMatch, clock: TurnClock): StrategoMatch = m.copy(clock = Some(clock))
+
+    override def forfeit(m: StrategoMatch): Option[MatchForfeit] = m.forfeit
+
+    override def withForfeit(m: StrategoMatch, f: MatchForfeit): StrategoMatch = m.copy(forfeit = Some(f))
 
     /** "<strong>alice</strong> captured <strong>bob</strong>'s flag in 87 moves." — who won and how the match ended. */
     override def summary(m: StrategoMatch): Option[String] =
