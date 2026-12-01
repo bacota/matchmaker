@@ -1493,8 +1493,9 @@ object Tournaments {
 
     /** The caller's preferences for the roles, in a game whose roles are bid for: a rank for each role, and a bid on
       * any role ranked. For a match (`Preferring.InMatch`), its roles, changeable until they are settled; for an entry
-      * (`Preferring.ForEntry`), every role the game seats, which each match of the entry starts from. It stays on the
-      * page once sent, filled in with what was sent (`saved`), so that it can be changed.
+      * (`Preferring.ForEntry`), every role the game seats, which each match of the entry starts from. A save takes the
+      * player to the game's page; back on the competition's, the form is filled in with what was sent (`saved`), so
+      * that it can be changed.
       */
     private def preferencesForm(
         t: Tournament,
@@ -1575,6 +1576,9 @@ object Tournaments {
                     // nor moves the focus, there or on their next visit.
                     val from = Store.page.now()
                     def isStillHere = Store.page.now() == from
+                    // Where a save leaves the player, if they are still on the page they sent it from: the game's page,
+                    // which comes with the answer.
+                    val gamePage = Store.Page.OneGame(t.gameId)
                     // What is being sent, by the edits it holds: one typed while it is out is not what was saved.
                     val asOf = draft.edits
                     // The match whose row takes the focus when its form goes: none for an entry's, which stays.
@@ -1615,6 +1619,10 @@ object Tournaments {
                         },
                         gameId = Some(t.gameId),
                         tournamentId = Some(t.tournamentId),
+                        extra = Seq(Listed.GameScreen(gameId = t.gameId, frame = Store.completedFrame.now())),
+                        goTo = _ => Some(gamePage),
+                        // Told after the move to the game's page, so a save that took the player there readies no focus
+                        // for a form no longer on screen.
                         beforeCommit = {
                             case Success(_) =>
                                 draft.sent(preferences, edits = asOf)
@@ -1651,9 +1659,9 @@ object Tournaments {
                           case _ => ()
                       }
                     ) { _ =>
-                        // Through the page's one announcer, which outlives the redraw this save brings, and says the
-                        // same words again on each save.
-                        if (isStillHere && draft.isUnchangedSince(asOf)) Views.announce(note)
+                        // Through the one announcer, which outlives the move to the game's page, and says the same
+                        // words again on each save. Not once the player has gone somewhere else meanwhile.
+                        if (Store.page.now() == gamePage && draft.isUnchangedSince(asOf)) Views.announce(note)
                     }
             }
 
