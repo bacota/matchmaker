@@ -22,8 +22,9 @@ enum Settlement {
   *     prompted through the engine's status call, as an engine is prompted to archive a finished match it still holds
   *     (`GameEngine.archiveIfFinished`).
   *   - A match matchmaker ended by forfeit has its engine told ([[ForfeitRequest]]), so that its board shows the end
-  *     and refuses later moves, and that it heard is recorded. Told before the archive is looked at: the engine
-  *     archives as it hears.
+  *     and refuses later moves, and that it heard is recorded. Told before the archive is looked at: matchmaker refuses
+  *     the archive until the engine has heard, since its copy may say the match ended by play, and prompts it straight
+  *     after.
   *   - A cancelled match's engine is told, so that it drops the match, and that it heard is recorded.
   *   - A completed match's players are placed on the game's leaderboard (`RankingService`), with anybody else in the
   *     game waiting to be.
@@ -58,8 +59,11 @@ class EndingService(
             // Placed first: it is the database's alone, and a player is waiting to see it, where the archive may be
             // waiting on its engine.
             case Some(row) if row.completedAt.isDefined =>
-                (rank(gameId), tournament(gameId, matchId), tellForfeit(row), archive(row))
-                    .mapN((a, b, c, d) => List(b, c, d).foldLeft(a)(EndingService.both))
+                (
+                  rank(gameId),
+                  tournament(gameId, matchId),
+                  tellForfeit(row).flatMap(told => archive(row = row, told = told).map(EndingService.both(told, _)))
+                ).mapN((a, b, c) => List(b, c).foldLeft(a)(EndingService.both))
             // Not over, or not there: nothing about its end is owed, and nothing would come of asking again.
             case _ => IO.pure(Settlement.Settled)
         }
@@ -76,12 +80,18 @@ class EndingService(
       */
     def rank(gameId: GameId): IO[Settlement] = ranking.rank(gameId)
 
-    private def archive(row: EndingRow): IO[Settlement] =
+    /* `told` is how telling the engine of matchmaker's forfeit went, for a match that owed it. Until the engine has
+     * heard, matchmaker refuses its archive (ArchiveService.requestUpload): its copy may say the match ended by play.
+     * Once it has, it is prompted at once rather than after the grace, since hearing a forfeit is not something the
+     * engine archives on by itself. */
+    private def archive(row: EndingRow, told: Settlement): IO[Settlement] =
         (row.archivedAt, row.statusUrl, row.completedAt) match {
             case (Some(_), _, _) => IO.pure(Settlement.Settled)
             // Never created in the engine, or created by one that gave no status url: nothing to prompt.
             case (_, None, _) => IO.pure(Settlement.Settled)
-            case (_, _, Some(at)) if now().isBefore(at.plus(grace)) =>
+            case _ if row.isForfeitOwed && told != Settlement.Settled =>
+                IO.pure(Settlement.Owed("its archive waits for its engine to hear the forfeit"))
+            case (_, _, Some(at)) if !row.isForfeitOwed && now().isBefore(at.plus(grace)) =>
                 IO.pure(Settlement.Owed("it finished moments ago, and its engine is archiving it"))
             case (_, Some(url), _) =>
                 for {
@@ -106,9 +116,7 @@ class EndingService(
      * that is not live. An engine that gave no forfeit url is not told, as with a cancel. What is recorded afterwards
      * is a single conditional update, which needs no lock. */
     private def tellForfeit(row: EndingRow): IO[Settlement] =
-        row.forfeitUrl.filter(_ =>
-            !row.isCancelled && !row.isLive && row.forfeitLost.nonEmpty && !row.isForfeitTold
-        ) match {
+        row.forfeitUrl.filter(_ => row.isForfeitOwed) match {
             case None => IO.pure(Settlement.Settled)
             case Some(url) =>
                 sessionPool

@@ -7,7 +7,7 @@ import cats.effect.unsafe.implicits.global
 import java.nio.file.Files
 import java.time.{Duration, Instant}
 import munit.FunSuite
-import com.vivi.matchmaker.{QuietTests, TestMigration}
+import com.vivi.matchmaker.{ErrorText, QuietTests, TestMigration}
 import com.vivi.matchmaker.archive.{ArchiveStore, LocalArchiveStore}
 import com.vivi.matchmaker.engine.{
     CreateGameRequest,
@@ -349,8 +349,9 @@ class EndingServiceSpec extends FunSuite with QuietTests {
           List(s"https://engine/matches/${matchId.value}/forfeit" -> ForfeitRequest(lost = List(ids.head.value)))
         )
         assert(isTold(game, matchId))
-        // The engine is told before the archive is looked at, since it archives as it hears.
+        // The engine is told before the archive is looked at, since the archive is refused until it has heard.
         assertEquals(engine.calls, List("forfeit", "status"))
+        assert(archivedAt(game, matchId).isDefined)
 
         // Told already: a second delivery tells it nothing more.
         assertEquals(run(endingOf(engine).settle(game.gameId, matchId)), Settlement.Settled)
@@ -366,15 +367,63 @@ class EndingServiceSpec extends FunSuite with QuietTests {
         }
         val services = TestServices.servicesWith(engine = engine, archiveStore = store)
         val (game, matchId, _) = run(endedMatch(services = services, seats = List(lostByForfeit, wonByForfeit)))
+        engine.archiving = Some(matchId -> game.externalId)
+        engine.services = Some(services)
 
         val owed = run(endingOf(engine).settle(game.gameId, matchId))
         assert(owed.toString.contains("telling its engine of the forfeit failed"), owed.toString)
         assert(!isTold(game, matchId))
+        // Its archive is not prompted while the engine has yet to hear: matchmaker would refuse it.
+        assertEquals(engine.asked, Nil)
+        assert(archivedAt(game, matchId).isEmpty)
 
         isDown = false
-        run(endingOf(engine).settle(game.gameId, matchId))
+        assertEquals(run(endingOf(engine).settle(game.gameId, matchId)), Settlement.Settled)
         assertEquals(engine.forfeits.size, 1)
         assert(isTold(game, matchId))
+        assert(archivedAt(game, matchId).isDefined)
+    }
+
+    test("an archive asked for before the engine has heard matchmaker's forfeit is refused, and granted after") {
+        val engine = Engine()
+        val services = TestServices.servicesWith(engine = engine, archiveStore = store)
+        val (game, matchId, _) = run(endedMatch(services = services, seats = List(lostByForfeit, wonByForfeit)))
+        val body = """{"matchId":"m"}""".getBytes
+        def ask = services.archives.requestUpload(
+          matchId = matchId,
+          size = body.length.toLong,
+          sha256 = ArchiveStore.sha256(body),
+          formatVersion = None,
+          callerExternalId = game.externalId
+        )
+
+        // The engine's copy may say the match ended by play, from a move that landed after matchmaker's check.
+        run(ask.attempt) match {
+            case Left(e: ConflictError) => assertEquals(e.getMessage, ErrorText.archive.forfeitOwed)
+            case other                  => fail(s"expected the archive refused while the forfeit is owed, got $other")
+        }
+
+        run(TestSession.resource.use(session => new ArchiveRepo(session).recordForfeitTold(game.gameId, matchId)))
+        assert(run(ask).isInstanceOf[UploadAnswer.Upload])
+    }
+
+    test("a forfeit just heard has its archive prompted at once, without waiting out the grace") {
+        val engine = Engine()
+        val services = TestServices.servicesWith(engine = engine, archiveStore = store)
+        val (game, matchId, _) = run(endedMatch(services = services, seats = List(lostByForfeit, wonByForfeit)))
+        engine.archiving = Some(matchId -> game.externalId)
+        engine.services = Some(services)
+        // A minute after it completed: inside the grace a match that ended by play is left to its engine.
+        val completedAt = run(
+          TestSession.resource.use(session => new ArchiveRepo(session).ending(game.gameId, matchId))
+        ).flatMap(_.completedAt).getOrElse(fail("the match is completed"))
+
+        assertEquals(
+          run(endingOf(engine, now = completedAt.plusSeconds(60)).settle(game.gameId, matchId)),
+          Settlement.Settled
+        )
+        assertEquals(engine.calls, List("forfeit", "status"))
+        assert(archivedAt(game, matchId).isDefined)
     }
 
     test("a match ended by play, a live forfeit, a cancel, and a match with no forfeit url are never told") {

@@ -59,7 +59,8 @@ class ArchiveService(
 
     /** Asks for a url to upload match `matchId`'s archive to: `size` bytes whose SHA-256 is `sha256`, base64.
       *
-      * Refused for a match that is not over, and for a cancelled one, which is not archived. A match already archived
+      * Refused for a match that is not over, for a cancelled one, which is not archived, and for one matchmaker ended
+      * by forfeit while its engine has yet to hear the forfeit ([[ArchiveRepo.forfeitOwed]]). A match already archived
       * is answered as such rather than refused, so that an engine retrying after a lost confirm learns it may drop its
       * copy. A second request before the confirm signs a fresh url for the same key: the first may simply have run out.
       */
@@ -97,7 +98,13 @@ class ArchiveService(
                         )
                         answer <- row.archivedAt match {
                             case Some(at) => IO.pure(Left(archivedOf(row, at)))
-                            case None     =>
+                            // Matchmaker's forfeit not yet heard: the engine's copy may say the match ended by a
+                            // move that landed after matchmaker's check, which the forfeit overrides. Refused, the
+                            // engine keeps its copy until the forfeit corrects it, and EndingService prompts the
+                            // archive once the engine has heard.
+                            case None if row.isForfeitOwed =>
+                                IO.raiseError(ConflictError(ErrorText.archive.forfeitOwed))
+                            case None =>
                                 // The key is fixed the first time it is chosen: a game renamed meanwhile does
                                 // not move an archive half-way through being made.
                                 val key = row.key.getOrElse(
@@ -296,7 +303,7 @@ class ArchiveService(
             .use(session => Repos(session).archives.read(gameId, matchId))
             .flatMap {
                 case Some(row) if row.expiredAt.isDefined => IO.pure(true)
-                case Some(row @ ArchiveRow(_, _, _, _, _, _, Some(key), _, _, Some(_), _, _)) =>
+                case Some(row @ ArchiveRow(_, _, _, _, _, _, Some(key), _, _, Some(_), _, _, _)) =>
                     store
                         .head(bucketOf(row), key)
                         .timeout(checkTimeout)
@@ -323,7 +330,7 @@ class ArchiveService(
       */
     def prepareMove(gameId: GameId, matchId: MatchId): IO[Option[PreparedMove]] =
         sessionPool.use(session => Repos(session).archives.read(gameId, matchId)).flatMap {
-            case Some(row @ ArchiveRow(_, _, _, _, _, _, Some(key), _, _, Some(_), None, _))
+            case Some(row @ ArchiveRow(_, _, _, _, _, _, Some(key), _, _, Some(_), None, _, _))
                 if bucketOf(row).isFriendly =>
                 store.copy(from = ArchiveBucket.Friendly, to = ArchiveBucket.Permanent, key = key).flatMap {
                     case true  => IO.pure(Some(PreparedMove(gameId = gameId, matchId = matchId, key = key)))

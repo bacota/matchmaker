@@ -116,13 +116,18 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
     def cancel(matchId: String): Unit = store.delete(matchId)
 
     /** Matchmaker has ended match `matchId` by forfeit: `lost` are the seats whose time limit ran out, and every other
-      * seat won. The engine's copy is brought into line — the forfeit stored, the match marked complete and archived —
-      * so that its pages show the end and refuse any later move.
+      * seat won. The engine's copy is brought into line — the forfeit stored and the match marked complete — so that
+      * its pages show the end and refuse any later move.
+      *
+      * It is not archived here. Matchmaker refuses the archive of a match whose forfeit it has not yet heard the engine
+      * acknowledge, so that a copy that ended by play is never the one archived, and once this call has answered it
+      * prompts the archive through the status route ([[archiveIfFinished]]).
       *
       * Recorded through `store.modify`, so a forfeit and a move cannot both land, and decided again against the latest
-      * copy. `None` for a match not held here — never created, archived and dropped, or cancelled — since there is
-      * nothing left to correct. A match already ended by a forfeit, matchmaker's or its own clock's, is answered as it
-      * stands: a repeat, which matchmaker's at-least-once delivery makes ordinary.
+      * copy. `None` for a match not held here — never created, or cancelled. Because of the refusal above, the engine
+      * cannot have archived and dropped a match matchmaker has forfeited before hearing so. A match already ended by a
+      * forfeit, matchmaker's or its own clock's, is answered as it stands: a repeat, which matchmaker's at-least-once
+      * delivery makes ordinary.
       *
       * A match that ended by play is overridden on purpose. Matchmaker checks the engine's status before it forfeits,
       * so a match can only have ended by play if a move landed after that check, and matchmaker's forfeit is the
@@ -154,7 +159,6 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
                         Log.note(
                           s"match '$matchId' had ended by play when matchmaker's forfeit arrived; the forfeit stands"
                         )
-                    if (d.settled.isChanged) ArchivingMatchStore.bestEffort(matchId)(store.finished(matchId))
                     Right(Some(d.settled))
             }
         }

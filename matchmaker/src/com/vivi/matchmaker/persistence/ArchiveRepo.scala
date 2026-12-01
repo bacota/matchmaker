@@ -32,12 +32,13 @@ class ArchiveRepo(session: Session[IO]) {
         Option[Instant],
         Option[Instant],
         Option[Instant],
-        Option[Boolean]
+        Option[Boolean],
+        Boolean
     )
 
     private val row =
         int4 *: int8 *: text *: instant.opt *: bool *: bool *: text.opt *: text.opt *: instant.opt *: instant.opt *:
-            instant.opt *: bool.opt
+            instant.opt *: bool.opt *: bool
 
     private def toRow(r: Row): ArchiveRow = {
         val (
@@ -52,7 +53,8 @@ class ArchiveRepo(session: Session[IO]) {
           requestedAt,
           archivedAt,
           expiredAt,
-          archiveFriendly
+          archiveFriendly,
+          forfeitOwed
         ) = r
         ArchiveRow(
           gameId = GameId(game),
@@ -66,7 +68,8 @@ class ArchiveRepo(session: Session[IO]) {
           requestedAt = requestedAt,
           archivedAt = archivedAt,
           expiredAt = expiredAt,
-          isInFriendlyBucket = archiveFriendly
+          isInFriendlyBucket = archiveFriendly,
+          isForfeitOwed = forfeitOwed
         )
     }
 
@@ -77,7 +80,7 @@ class ArchiveRepo(session: Session[IO]) {
     private val selectForEngine: Query[(MatchId, String), Row] =
         sql"""SELECT m.game_id, m.match_id, g.name, m.completed_at, m.is_cancelled, m.is_friendly,
                  m.archive_key, m.archive_sha256, m.archive_requested, m.archived_at, #${ArchiveRepo.expiredAt("m")},
-                 m.is_in_friendly_bucket
+                 m.is_in_friendly_bucket, #${ArchiveRepo.forfeitOwed("m")}
           FROM match m
           JOIN game g ON g.game_id = m.game_id
           WHERE m.match_id = $matchId AND g.external_id = $text""".query(row)
@@ -85,7 +88,7 @@ class ArchiveRepo(session: Session[IO]) {
     private val selectForEngineForUpdate: Query[(MatchId, String), Row] =
         sql"""SELECT m.game_id, m.match_id, g.name, m.completed_at, m.is_cancelled, m.is_friendly,
                  m.archive_key, m.archive_sha256, m.archive_requested, m.archived_at, #${ArchiveRepo.expiredAt("m")},
-                 m.is_in_friendly_bucket
+                 m.is_in_friendly_bucket, #${ArchiveRepo.forfeitOwed("m")}
           FROM match m
           JOIN game g ON g.game_id = m.game_id
           WHERE m.match_id = $matchId AND g.external_id = $text
@@ -94,7 +97,7 @@ class ArchiveRepo(session: Session[IO]) {
     private val selectByIds: Query[(GameId, MatchId), Row] =
         sql"""SELECT m.game_id, m.match_id, g.name, m.completed_at, m.is_cancelled, m.is_friendly,
                  m.archive_key, m.archive_sha256, m.archive_requested, m.archived_at, #${ArchiveRepo.expiredAt("m")},
-                 m.is_in_friendly_bucket
+                 m.is_in_friendly_bucket, #${ArchiveRepo.forfeitOwed("m")}
           FROM match m
           JOIN game g ON g.game_id = m.game_id
           WHERE m.game_id = $gameId AND m.match_id = $matchId""".query(row)
@@ -172,16 +175,12 @@ class ArchiveRepo(session: Session[IO]) {
           Arr[Long]
       )
     ] =
-        /* The forfeit's losers: seats whose result is a forfeit lost, leaving out a manual result, which is a
-         * tournament seat forfeited before play -- one the engine never seated. */
+        /* The forfeit's losers: see ArchiveRepo.forfeitLostFrom. */
         sql"""SELECT m.completed_at, m.is_cancelled, m.archived_at, m.status_url, m.cancel_url,
                  m.engine_released IS NOT NULL, m.forfeit_url, m.engine_forfeit_told IS NOT NULL, m.is_live,
                  COALESCE(
                    (SELECT array_agg(p.participant_id ORDER BY p.participant_id)
-                      FROM participant p
-                      JOIN result r ON r.game_id = p.game_id AND r.participant_id = p.participant_id
-                     WHERE p.game_id = m.game_id AND p.match_id = m.match_id
-                       AND r.is_forfeit AND NOT r.is_winner AND NOT r.is_manual),
+                      #${ArchiveRepo.forfeitLostFrom("m")}),
                    '{}')
           FROM match m WHERE m.game_id = $gameId AND m.match_id = $matchId"""
             .query(
@@ -261,6 +260,27 @@ object ArchiveRepo {
     def expiredAt(table: String): String =
         s"CASE WHEN COALESCE($table.is_in_friendly_bucket, $table.is_friendly) THEN $table.archive_expired_at END"
 
+    /** The `FROM` and `WHERE` of a query over the seats that lost matchmaker's own forfeit of the match `table` names:
+      * seats whose result is a forfeit lost, leaving out a manual result, which is a tournament seat forfeited before
+      * play -- one the engine never seated. `p` is the seat.
+      */
+    def forfeitLostFrom(table: String): String =
+        s"""FROM participant p
+             JOIN result r ON r.game_id = p.game_id AND r.participant_id = p.participant_id
+            WHERE p.game_id = $table.game_id AND p.match_id = $table.match_id
+              AND r.is_forfeit AND NOT r.is_winner AND NOT r.is_manual"""
+
+    /** Whether matchmaker ended the match `table` names by its own forfeit and its engine has not yet heard it: the
+      * match is not live (a live match's forfeit is the engine's), not cancelled (a cancel's forfeits are not told),
+      * has a forfeit url, a seat that lost by forfeit, and no record of the engine hearing it. The condition
+      * `EndingService` tells the engine under, stated once in SQL so that `ArchiveService` can hold the archive back on
+      * it: until the engine has heard, its copy may say the match ended by play, and that is not the copy to archive.
+      */
+    def forfeitOwed(table: String): String =
+        s"""($table.forfeit_url IS NOT NULL AND NOT $table.is_live AND NOT $table.is_cancelled
+              AND $table.engine_forfeit_told IS NULL
+              AND EXISTS (SELECT 1 ${forfeitLostFrom(table)}))"""
+
     /** Whether the match's archive has expired, by the same rule as [[expiredAt]]. */
     def expired(table: String): String = s"(${expiredAt(table)}) IS NOT NULL"
 
@@ -283,7 +303,9 @@ object ArchiveRepo {
         expiredAt: Option[Instant],
         // Which bucket the archive is in, or is to be uploaded to: true for the friendly one. None until an
         // upload has been asked for. Not `isFriendly`: a move to match a change of that takes time.
-        isInFriendlyBucket: Option[Boolean]
+        isInFriendlyBucket: Option[Boolean],
+        // Matchmaker ended the match by forfeit and has not yet told its engine: see [[ArchiveRepo.forfeitOwed]].
+        isForfeitOwed: Boolean
     )
 
     /** A match as its ending is settled: see [[ArchiveRepo.ending]]. */
@@ -300,5 +322,12 @@ object ArchiveRepo {
         isForfeitTold: Boolean,
         isLive: Boolean,
         forfeitLost: List[ParticipantId]
-    )
+    ) {
+
+        /** Whether matchmaker ended the match by its own forfeit and the engine has yet to hear it: the same condition
+          * as [[ArchiveRepo.forfeitOwed]], read from this row.
+          */
+        def isForfeitOwed: Boolean =
+            forfeitUrl.isDefined && !isCancelled && !isLive && forfeitLost.nonEmpty && !isForfeitTold
+    }
 }
