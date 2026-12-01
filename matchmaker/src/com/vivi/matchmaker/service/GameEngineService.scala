@@ -671,7 +671,13 @@ class GameEngineService[T](
                      * deliveries of it cannot both find nothing recorded. */
                     recorded <-
                         if (existing.isCompleted) repos.results.existsForMatch(gameId, matchId) else IO.pure(false)
-                    _ <- turns.filterNot(_ => existing.isCancelled).traverse_ { reported =>
+                    /* A match whose results are already recorded -- a repeated callback, or matchmaker's own
+                     * forfeit above all -- takes no turn from it. Every turn made before the forfeit is matchmaker's
+                     * already: `enforceTimeouts` applies the engine's status, history and all, before it forfeits,
+                     * and a move after that check is recorded by its own callback before the forfeit or refused after
+                     * it. What is left are moves the engine accepted before it heard, in a match already over. Not
+                     * cut at `completed_at`, which is the database's clock where a turn's time is the engine's. */
+                    _ <- turns.filterNot(_ => existing.isCancelled || recorded).traverse_ { reported =>
                         for {
                             seats <- repos.participants.listForMatch(gameId, matchId)
                             known = seats.map(_._1.participantId.value).toSet
@@ -679,13 +685,7 @@ class GameEngineService[T](
                             _ <- IO.raiseUnless(strangers.isEmpty)(
                               ValidationError(ErrorText.matches.turnsByStrangers)
                             )
-                            /* A match already over, with its results recorded -- matchmaker's own forfeit,
-                             * above all -- takes no turn made after it ended: those are moves the engine
-                             * accepted before it heard, in a match that was already over. */
-                            kept =
-                                if (!recorded) reported
-                                else reported.filter(t => existing.completedAt.forall(end => !t.takenAt.isAfter(end)))
-                            _ <- recordTurns(repos = repos, m = existing, turns = kept, since = None)
+                            _ <- recordTurns(repos = repos, m = existing, turns = reported, since = None)
                         } yield ()
                     }
                     // Whether this call is what ended the match, rather than a late or repeated

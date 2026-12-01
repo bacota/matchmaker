@@ -2159,8 +2159,9 @@ class GameEngineServiceSpec extends PropertySuite {
 
     // An engine that heard of the forfeit late -- Blue & Gray's, which still sends its results -- may report turns
     // its players made after matchmaker had ended the match. They were moves in a match already over, and are not
-    // recorded; the turns from before it still are.
-    property("a results callback after matchmaker's forfeit records the turns before it, and none after") {
+    // recorded; the turns from before it are matchmaker's already. Nor is a turn matchmaker never heard of that the
+    // engine's clock puts before the end: the two clocks are not compared.
+    property("a results callback after matchmaker's forfeit records no turn: those before it are recorded already") {
         forAll(genUniqueString, genUniqueString, genUniqueString, genUniqueString) {
             (nickname, externalId, gameExternalId, otherExternalId) =>
                 val engine = StubEngine()
@@ -2217,6 +2218,12 @@ class GameEngineServiceSpec extends PropertySuite {
                             participantId = mine.participantId.value,
                             takenAt = later,
                             startedAt = Some(longAgo)
+                          ),
+                          // Stamped before the end by the engine's clock, but never heard of here.
+                          EngineTurn(
+                            participantId = mine.participantId.value,
+                            takenAt = longAgo.plusSeconds(1),
+                            startedAt = Some(longAgo)
                           )
                         )
                       )
@@ -2227,7 +2234,8 @@ class GameEngineServiceSpec extends PropertySuite {
                     results.toSet == forfeited.toSet &&
                     turns.map(_.takenAt).toSet == turnsBefore.map(_.takenAt).toSet &&
                     turns.exists(_.takenAt == longAgo) &&
-                    !turns.exists(_.takenAt == later)
+                    !turns.exists(_.takenAt == later) &&
+                    !turns.exists(_.takenAt == longAgo.plusSeconds(1))
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }
