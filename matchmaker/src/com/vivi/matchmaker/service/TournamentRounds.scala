@@ -187,12 +187,6 @@ class TournamentRounds[T](
                           game = t.gameId,
                           seats = seatedMatches.flatMap(_.ranked).map(s => (s.participantId, s.preferences))
                         )
-                        // Likewise each match's status, but for one whose bids were settled as it was seated, which
-                        // settling wrote.
-                        _ <- repos.tournamentMatches.setStatuses(
-                          game = t.gameId,
-                          statuses = seatedMatches.flatMap(_.status)
-                        )
                         // Likewise each match's status, but for those whose bids were settled as they were seated,
                         // which settling wrote.
                         _ <- repos.tournamentMatches.setStatuses(
