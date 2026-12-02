@@ -231,7 +231,9 @@ object Challenges {
       * A match reads as started from its claim, before its engine is asked (`TournamentMatchRepo.launch`), and is given
       * the engine's urls only once the engine has answered. So a started match is waited for until it has them: a test
       * that read it at the first sight of started would, when the engine's fiber had not yet answered, find a match
-      * with no status or play url.
+      * with no status or play url. And what the engine's answer sets off -- its first status asked, its players told
+      * that it has begun -- is waited for too, through [[MatchCreations]], where the services recorded the try: a test
+      * that looked at whose turn it is or at the mail would otherwise race it.
       */
     def choose(
         services: Services[String],
@@ -266,7 +268,7 @@ object Challenges {
                                         step(remaining - 1)
                                 // Created in the engine, or decided without it, unless the caller waits for less.
                                 case _ if settled(m.status) =>
-                                    isAnswered(m).ifM(
+                                    MatchCreations.finished(m.matchId) *> isAnswered(m).ifM(
                                       IO.pure(m.matchId),
                                       IO.sleep(50.millis) *> step(remaining - 1)
                                     )

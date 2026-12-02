@@ -54,7 +54,8 @@ object TestServices {
         Services.fromPool[String](pool = pool, archiveStore = ArchiveStore.Unavailable)
 
     /** Services whose game-engine calls go to `engine` instead of over the network. A game engine is a remote system no
-      * test can stand up, so the tests of the engine flow drive a stub.
+      * test can stand up, so the tests of the engine flow drive a stub. Without `matchEndings`, the queue settles in
+      * this process, as the services' own would, and records each try at creating a match in [[MatchCreations]].
       */
     def servicesWith(
         engine: GameEngineClient,
@@ -64,17 +65,30 @@ object TestServices {
         archiveStore: ArchiveStore = ArchiveStore.Unavailable,
         matchEndings: Option[MatchEndings] = None,
         draw: com.vivi.matchmaker.model.tournament.Draw = SecureDraw
-    ): Services[String] =
-        Services.fromPool[String](
-          pool = pool,
-          engineClient = engine,
-          callbackBaseUrl = callbackBaseUrl,
-          notifier = notifier,
-          mail = mail,
-          archiveStore = archiveStore,
-          matchEndings = matchEndings,
-          draw = draw
+    ): Services[String] = {
+        lazy val built: Services[String] =
+            Services.fromPool[String](
+              pool = pool,
+              engineClient = engine,
+              callbackBaseUrl = callbackBaseUrl,
+              notifier = notifier,
+              mail = mail,
+              archiveStore = archiveStore,
+              matchEndings = Some(matchEndings.getOrElse(tracked)),
+              draw = draw
+            )
+        /* The inline queue the services would build themselves, each try at creating a match recorded in
+         * [[MatchCreations]], for a fixture to wait for. */
+        lazy val tracked: MatchEndings = MatchEndings.inline(
+          settle = (g, m) => built.ending.settle(g, m).void,
+          rank = built.ending.rank(_).void,
+          matchDue = (g, t, m) =>
+              MatchCreations.tracked(m)(built.rounds.createMatch(gameId = g, tournamentId = t, matchId = m).void),
+          roundDue = (g, t) => built.rounds.autoStart(g, t).void,
+          roundCheck = (g, t) => built.rounds.runCheck(g, t).void
         )
+        built
+    }
 
     /** As [[servicesWith]], with every ending, round and match the queue would settle settled in the call that says it,
       * rather than on a fiber of its own that nothing waits for.
