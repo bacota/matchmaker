@@ -883,9 +883,17 @@ object Tournaments {
                       if (
                         !e.isWithdrawn && (mine
                             .contains(e) || d.summary.isOwner) && t.status != TournamentStatus.Finished
-                      )
-                          busyButton(label = Buttons.tournaments.withdraw, busy = heldBusy(s"withdraw ${e.entrantId}"))(
-                            busy =>
+                      ) {
+                          val withdrawTip = freshTipId("withdraw-tip")
+                          withTip(
+                            id = withdrawTip,
+                            subject = Buttons.tournaments.withdraw,
+                            text = Tips.competition.withdraw
+                          )(
+                            busyButton(
+                              label = Buttons.tournaments.withdraw,
+                              busy = heldBusy(s"withdraw ${e.entrantId}")
+                            )(busy =>
                                 Store.runSignedIn(
                                   Store.act(
                                     action = include =>
@@ -901,10 +909,12 @@ object Tournaments {
                                   ),
                                   busy
                                 )(_ => Views.announce(s"${nameOf(d)(e.entrantId.value)} withdrawn."))
-                          ).amend(
-                            aria.label := Buttons.tournaments.withdrawNamed(entrant = nameOf(d)(e.entrantId.value))
-                          )
-                      else emptyNode
+                            ).amend(
+                              aria.label := Buttons.tournaments.withdrawNamed(entrant = nameOf(d)(e.entrantId.value)),
+                              aria.describedBy := withdrawTip
+                            )
+                          ).amend(cls := "inline-tip")
+                      } else emptyNode
                     )
                 }
               ),
