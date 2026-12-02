@@ -173,40 +173,38 @@ object Tournaments {
 
     private def isChallenge(s: TournamentSummary): Boolean = s.tournament.tournamentModelId == challengeModelId
 
-    /** The main page's tournament sections: seats waiting on the caller to choose a role, and their tournaments. */
+    /** One seat waiting on the caller to choose a role, or to state their preferences for roles bid for, as a row of
+      * "Your turn": the competition, by when, and the way to its page, where the choice is made. `showGame` names the
+      * game, for the main page's list of every game's.
+      */
+    private[ui] def choiceRow(c: TournamentChoice, showGame: Boolean): HtmlElement =
+        li(
+          cls := "row",
+          div(cls := "title", if (showGame) s"${c.tournamentName} (${c.gameName})" else c.tournamentName),
+          div(
+            cls := "detail",
+            if (c.hasRoleBids) "State your preferences for roles to start the match"
+            else "Choose your role to start the match",
+            c.chooseBy.fold("")(by => s" · by ${when(by)}")
+          ),
+          button(
+            tpe := "button",
+            if (c.hasRoleBids) Buttons.tournaments.statePreferences
+            else Buttons.tournaments.chooseRole,
+            aria.label := (
+              if (c.hasRoleBids)
+                  Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName)
+              else Buttons.tournaments.chooseRoleNamed(competition = c.tournamentName)
+            ),
+            onClick --> (_ => Store.show(Store.Page.OneTournament(c.gameId, c.tournamentId)))
+          )
+        )
+
+    /** The main page's tournament sections: the caller's tournaments. The seats waiting on them to choose a role are
+      * under "Your turn" ([[MatchSections.dueSection]]).
+      */
     def mainSections: HtmlElement =
         div(
-          // Redrawn only when the choices change: a rebuild by its own ↻ would take the button's focus with it.
-          child <-- Store.tournamentChoices.signal.distinct.map { choices =>
-              if (choices.isEmpty) emptyNode
-              else
-                  Views.refreshableSection(
-                    heading = Headings.tournaments.chooseRole,
-                    reload = () => Store.reloadTournamentChoices(),
-                    subsection = false
-                  )(
-                    ul(
-                      choices.map { c =>
-                          li(
-                            cls := "row",
-                            span(s"${c.tournamentName} (${c.gameName})"),
-                            c.chooseBy.fold(emptyNode)(by => span(cls := "detail", s" · by ${when(by)}")),
-                            button(
-                              tpe := "button",
-                              if (c.hasRoleBids) Buttons.tournaments.statePreferences
-                              else Buttons.tournaments.chooseRole,
-                              aria.label := (
-                                if (c.hasRoleBids)
-                                    Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName)
-                                else Buttons.tournaments.chooseRoleNamed(competition = c.tournamentName)
-                              ),
-                              onClick --> (_ => Store.show(Store.Page.OneTournament(c.gameId, c.tournamentId)))
-                            )
-                          )
-                      }
-                    )
-                  )
-          },
           // Which rounds wait on this player, said when that changes. Out here, mounted before it has anything to say:
           // a live region drawn together with the rows it is about is never read out.
           div(
@@ -394,9 +392,26 @@ object Tournaments {
                 .distinct
                 .map(game => (parameters(game) ++ ticked).mkString(" · "))
           ),
+          waitingToChoose(s),
           div(actions(s))
         )
     }
+
+    /* Who the round waits on to choose a role before its match can begin, for its owner, who can do nothing about it
+     * but chase them: the owner themselves as "you", whose own choice is under "Your turn". */
+    private def waitingToChoose(s: TournamentSummary): Modifier[HtmlElement] =
+        if (s.waitingToChoose.isEmpty) emptyNode
+        else
+            p(
+              cls := "pending",
+              child.text <-- Store.currentPlayer.map(_.map(_.nickname)).distinct.map { me =>
+                  val names = s.waitingToChoose.map(n => if (me.contains(n)) "you" else n)
+                  val who =
+                      if (names.size == 1) names.head
+                      else s"${names.init.mkString(", ")} and ${names.last}"
+                  s"Waiting on $who to choose a role before the match can start"
+              }
+            )
 
     /* The Manage button of one of the caller's own tournaments, and the step it waits on them for. */
     private def actions(s: TournamentSummary): Seq[Modifier[HtmlElement]] = {

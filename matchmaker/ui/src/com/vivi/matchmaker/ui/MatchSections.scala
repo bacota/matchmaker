@@ -33,20 +33,43 @@ object MatchSections {
       * has rather than fetched per game, for the reason [[gameHistory]] is: it is the same list in the same order, and
       * a second request would only be a second chance for the two screens to disagree about it.
       */
-    private[ui] def dueSection(game: Option[Game] = None): HtmlElement =
+    private[ui] def dueSection(game: Option[Game] = None): HtmlElement = {
+        // A turn is a move owed in a match, or a role to choose -- or preferences to state for roles bid for -- in a
+        // competition's match, which waits for it before it can begin. Choices first: theirs is the match that has not
+        // started at all.
+        val waiting: Signal[Seq[Either[TournamentChoice, MatchSummary]]] =
+            Store.due.signal
+                .combineWith(Store.tournamentChoices.signal)
+                .map { (matches, choices) =>
+                    choices.filter(c => game.forall(_.gameId == c.gameId)).map(Left(_)) ++
+                        matchesIn(game)(matches).map(Right(_))
+                }
+                .distinct
+        val isLoading = Store
+            .loading(Store.Fetch.Due)
+            .combineWith(Store.loading(Store.Fetch.TournamentChoices))
+            .map(_ || _)
+            .distinct
         refreshableSection(
           heading = Headings.matches.yourTurn,
           refreshing = refreshingDue,
-          reload = () => Store.reloadDue(),
+          // Both of its lists in one request.
+          reload = () => Store.reloadListed(Seq(Listed.Due, Listed.TournamentChoices)),
           subsection = false
         )(
-          listing(Store.due.signal.map(matchesIn(game)), Store.loading(Store.Fetch.Due))(
+          listing(waiting, isLoading)(
             p(
               cls := "empty",
               game.fold("Nothing is waiting on you.")(g => s"Nothing is waiting on you in ${g.displayName}.")
             )
-          )(matches => ul(matches.map(MatchTables.matchRow)))
+          )(rows =>
+              ul(rows.map {
+                  case Left(choice)   => Tournaments.choiceRow(choice, showGame = game.isEmpty)
+                  case Right(summary) => MatchTables.matchRow(summary)
+              })
+          )
         )
+    }
 
     /* One game's matches, or all of them. The game screens show a slice of each list rather than a
      * list of their own, so this is the slice. */

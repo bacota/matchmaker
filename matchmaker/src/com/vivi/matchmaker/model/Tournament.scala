@@ -258,7 +258,11 @@ case class TournamentSummary(
     isInvited: Boolean,
     isRoundOver: Boolean = false,
     formatName: String = "",
-    round: Option[Int] = None
+    round: Option[Int] = None,
+    /** The players its round waits on to choose a role, or to state their preferences for roles bid for, by nickname:
+      * the matches still choosing cannot begin until they do.
+      */
+    waitingToChoose: List[String] = Nil
 )
 
 /** A seat of a match being played in a tournament's round, as its page shows it: the entrant, the role (once chosen),

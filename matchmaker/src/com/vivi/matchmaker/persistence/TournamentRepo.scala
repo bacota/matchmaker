@@ -339,7 +339,8 @@ class TournamentRepo(session: Session[IO]) {
     // What a list shows beside each tournament, for a viewer: its game's name, its owner's nickname, how many
     // entries are still in it, whether the viewer has an entry or an invitation, whether it is under way
     // with every match of its round over -- waiting, unless its rounds start themselves, on its owner -- the name
-    // of its format, and the round being played.
+    // of its format, the round being played, and who that round waits on to choose a role or state their preferences
+    // for roles bid for: the seats `TournamentMatchRepo.choosingFor` finds for their player, by nickname.
     private val summaryColumns =
         sql"""g.display_name, o.nickname,
               (SELECT count(*) FROM entrant e
@@ -357,18 +358,28 @@ class TournamentRepo(session: Session[IO]) {
                        WHERE m.game_id = t.game_id AND m.tournament_id = t.tournament_id
                          AND m.round = t.current_round AND m.status <> 'F'),
               (SELECT f.name FROM tournament_model f WHERE f.tournament_model_id = t.tournament_model_id),
-              t.current_round"""
+              t.current_round,
+              COALESCE((SELECT array_agg(DISTINCT pl.nickname ORDER BY pl.nickname) FROM match m
+                         JOIN participant s ON s.game_id = m.game_id AND s.match_id = m.match_id
+                         JOIN player pl ON pl.player_id = s.player_id
+                         WHERE m.game_id = t.game_id AND m.tournament_id = t.tournament_id
+                           AND m.round = t.current_round AND m.status = 'C'
+                           AND s.game_role_id IS NULL AND NOT s.is_forfeit AND s.chosen_at IS NULL
+                           AND s.choose_order = (SELECT min(o.choose_order) FROM participant o
+                                                  WHERE o.game_id = s.game_id AND o.match_id = s.match_id
+                                                    AND o.game_role_id IS NULL AND NOT o.is_forfeit)),
+                       '{}')"""
 
-    private val summaryRow = text *: text *: int8 *: bool *: bool *: bool *: text *: int4.opt
+    private val summaryRow = text *: text *: int8 *: bool *: bool *: bool *: text *: int4.opt *: _text
 
-    // The row decodes as one element, its summary as eight more: (game, id, row, game name, owner, entries,
-    // entered, invited, round over, format, round).
+    // The row decodes as one element, its summary as nine more: (game, id, row, game name, owner, entries,
+    // entered, invited, round over, format, round, waiting to choose).
     private type SummaryRow =
-        (GameId, TournamentId, Row, String, String, Long, Boolean, Boolean, Boolean, String, Option[Int])
+        (GameId, TournamentId, Row, String, String, Long, Boolean, Boolean, Boolean, String, Option[Int], Arr[String])
     private val summaryCodec: Codec[SummaryRow] = gameId *: tournamentId *: row *: summaryRow
 
     private def summaryOf(viewer: PlayerId)(s: SummaryRow): TournamentSummary = {
-        val (game, id, r, gameName, owner, entrants, entered, invited, roundOver, formatName, round) = s
+        val (game, id, r, gameName, owner, entrants, entered, invited, roundOver, formatName, round, choosing) = s
         val t = tournamentOf(game = game, id = id, r = r)
         TournamentSummary(
           tournament = t,
@@ -380,7 +391,8 @@ class TournamentRepo(session: Session[IO]) {
           isInvited = invited,
           isRoundOver = roundOver,
           formatName = formatName,
-          round = round
+          round = round,
+          waitingToChoose = choosing.flattenTo(List)
         )
     }
 

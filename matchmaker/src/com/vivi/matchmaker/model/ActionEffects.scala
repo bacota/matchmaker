@@ -124,7 +124,9 @@ object ActionEffects {
         // And how many have entered; the caller's standings list the competitions they are in.
         case ActionKind.Enter | ActionKind.Withdraw =>
             Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
-        case ActionKind.ChooseRole | ActionKind.StatePreferences => Set(Tournament, TournamentChoices)
+        // The caller's competitions say who their rounds wait on to choose (`TournamentSummary.waitingToChoose`), the
+        // caller among them until they have.
+        case ActionKind.ChooseRole | ActionKind.StatePreferences => Set(Tournament, MyTournaments, TournamentChoices)
         // A decided match moves its seats' standings, one under way is called off as a cancel ends it, and deciding the
         // last match ends its competition there and then.
         case ActionKind.DecideMatch =>
