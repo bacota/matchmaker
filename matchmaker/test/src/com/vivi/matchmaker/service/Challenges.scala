@@ -6,7 +6,7 @@ import cats.syntax.all._
 import java.time.Duration
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.model.tournament.standard.SingleMatch
-import com.vivi.matchmaker.persistence.{GameAdminRepo, TestSession}
+import com.vivi.matchmaker.persistence.{GameAdminRepo, MatchRepo, TestSession}
 import com.vivi.matchmaker.util.Site
 
 /** Challenges for specs: one offered, entered and started as players would, through the services, up to its match being
@@ -227,6 +227,11 @@ object Challenges {
       * which here settles each on a fiber of its own that the call that set it off does not wait for. So this asks
       * again until each has happened, and gives up after a while -- a fixture that never gets there has a bug to
       * report, not a test to hang.
+      *
+      * A match reads as started from its claim, before its engine is asked (`TournamentMatchRepo.launch`), and is given
+      * the engine's urls only once the engine has answered. So a started match is waited for until it has them: a test
+      * that read it at the first sight of started would, when the engine's fiber had not yet answered, find a match
+      * with no status or play url.
       */
     def choose(
         services: Services[String],
@@ -260,11 +265,22 @@ object Challenges {
                                     ) *>
                                         step(remaining - 1)
                                 // Created in the engine, or decided without it, unless the caller waits for less.
-                                case _ if settled(m.status) => IO.pure(m.matchId)
-                                case _                      => IO.sleep(50.millis) *> step(remaining - 1)
+                                case _ if settled(m.status) =>
+                                    isAnswered(m).ifM(
+                                      IO.pure(m.matchId),
+                                      IO.sleep(50.millis) *> step(remaining - 1)
+                                    )
+                                case _ => IO.sleep(50.millis) *> step(remaining - 1)
                             }
                     }
                 }
+        /* Whether a started match has its engine's answer recorded; any other is as settled as its status says. */
+        def isAnswered(m: TournamentMatchView): IO[Boolean] =
+            if (m.status != TournamentMatchStatus.Started) IO.pure(true)
+            else
+                TestSession.resource.use(session =>
+                    new MatchRepo(session).read(game.gameId, m.matchId).map(_.exists(_.statusUrl.isDefined))
+                )
         step(600)
     }
 }
