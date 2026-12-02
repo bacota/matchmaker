@@ -1144,15 +1144,21 @@ object Store {
 
     /** A single-game site's opening: the games, which the API narrows to the site's one, and then that game's screen. A
       * game the list lacks is one not registered yet, or inactive, which the placeholder main page then says.
+      *
+      * From `loadAll`'s `/me`, and from a registration, which lands on the same placeholder with nothing held.
+      *
+      * Moves to the game only while the placeholder is still on screen: the menu is drawn as soon as the player is
+      * known, so they may have chosen another screen while `/games` was out, and it is not this answer's to take them
+      * off it.
       */
-    private def openSiteGame(): Unit =
+    private[ui] def openSiteGame(): Unit =
         Config.current.siteGame.foreach(name =>
             load(ApiClient.games(activeOnly = true), Fetch.Games) { listed =>
                 games.set(listed)
                 listed.find(_.name == name) match {
                     case Some(game) =>
                         siteGameMissing.set(false)
-                        show(Page.OneGame(game.gameId))
+                        if (page.now() == Page.Home) show(Page.OneGame(game.gameId))
                     case None => siteGameMissing.set(true)
                 }
             }
@@ -1368,7 +1374,11 @@ object Store {
                         case (what, Some(earlier)) => latestAsk.update(what, earlier)
                         case (what, None)          => latestAsk.remove(what)
                     }
-                    if (restored.nonEmpty && overtaken.exists(_.isCompleted)) reloadTournamentModels(gameId)
+                    // The answer it overtook was dropped, so the list is asked again -- by the settle below, as
+                    // an overlap, rather than here: a reload asked while this change is still counted out would
+                    // mark the overlap itself and be followed by a second.
+                    if (restored.nonEmpty && overtaken.exists(_.isCompleted))
+                        formatChanges.get(gameId).foreach((left, _) => formatChanges.update(gameId, (left, true)))
             }
             val (left, wasOverlapped) = formatChanges.getOrElse(gameId, (1, false))
             if (left > 1) formatChanges.update(gameId, (left - 1, wasOverlapped))

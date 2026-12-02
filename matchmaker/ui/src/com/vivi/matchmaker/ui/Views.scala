@@ -350,13 +350,15 @@ object Views {
                 Store.act(
                   action = ApiClient.register(nickname.now().trim, _),
                   kind = ActionKind.Register,
-                  // Nothing is held yet for a new player: the main page they land on is where the click goes.
-                  extra = Seq(Store.homeListed(isWithGames = true))
+                  // Nothing is held yet for a new player: the main page they land on is where the click goes. A
+                  // single-game site has no main page, so it asks for nothing here and opens its game after.
+                  extra = if (Store.isSingleGameSite) Seq.empty else Seq(Store.homeListed(isWithGames = true))
                 ),
                 busy
               ) { registered =>
                   if (Store.isStillSignedInAs(signIn)) registered.foreach { player =>
                       Store.player.set(Store.PlayerState.Registered(player))
+                      if (Store.isSingleGameSite) Store.openSiteGame()
                   }
               }
           }
@@ -477,11 +479,17 @@ object Views {
     private def siteGamePlaceholder: HtmlElement =
         div(
           h2(Config.current.siteHeading.getOrElse(Headings.app.title)),
-          child <-- Store.siteGameMissing.signal.combineWith(Store.loading(Store.Fetch.Games)).distinct.map {
-              case (true, _)      => p(cls := "empty", ErrorText.loading.siteGame)
-              case (false, true)  => p(cls := "empty", "Loading…")
-              case (false, false) => emptyNode
-          }
+          // Mounted once, with only its text swapped, so that a screen reader announces the line when it arrives:
+          // on a site whose game is not open yet it is the whole screen.
+          p(
+            cls := "empty",
+            role := "status",
+            child.text <-- Store.siteGameMissing.signal.combineWith(Store.loading(Store.Fetch.Games)).distinct.map {
+                case (true, _)      => ErrorText.loading.siteGame
+                case (false, true)  => "Loading…"
+                case (false, false) => ""
+            }
+          )
         )
 
     /** A game's entry in the menu, with a button beside it that goes to the game's screen and reloads all of it.
