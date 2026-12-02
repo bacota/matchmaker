@@ -79,17 +79,20 @@ variable "lambda_snap_start" {
 }
 
 variable "db_pool_size" {
-  description = "Database connections each api Lambda container keeps open in its pool."
+  description = <<-EOT
+    Database connections each api Lambda container keeps open in its pool. Eight, for the main
+    page's eight lists, read at once (HomeScreenService), so an ordinary page load reuses them.
+  EOT
   type        = number
-  default     = 4
+  default     = 8
 }
 
 variable "db_pool_max" {
   description = <<-EOT
     The most database connections an api or ending Lambda container may hold at once. Past its
     pool's size, a container opens a connection for one borrow and closes it as that is released,
-    so a request that holds one connection while it asks for another does not wait on itself. A
-    safety net, not capacity: each of those pays a full connect.
+    so a request that holds one connection while it asks for another does not wait on itself. Past
+    db_pool_size it is a safety net, not capacity: each of those pays a full connect.
 
     The worst case against the database is this times the containers running at once, which is
     the number to check against the instance's max_connections.

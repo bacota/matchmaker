@@ -42,9 +42,11 @@ case class Services[T](
 object Services {
 
     /** Default pool size: the sessions kept open between borrows, for one Lambda container, which handles a single
-      * request at a time. A request that reads more at once opens the rest (`defaultPoolMax`).
+      * request at a time. Eight, for the most an ordinary request reads at once: the main page's eight lists
+      * (`HomeScreenService`), so a page load reuses its sessions rather than connecting afresh for half of them. A
+      * request that reads more at once opens the rest (`defaultPoolMax`).
       */
-    val defaultPoolSize: Int = 4
+    val defaultPoolSize: Int = 8
 
     /** Default most sessions lent at once: the pool's, and those opened past it as a request needs more, each closed as
       * it is released (see `DbSession.pooled`). The pool grows to this as needed; its size is only what it keeps.
