@@ -38,12 +38,10 @@ case class GameScreenSections[T](
   *
   * Composed from the services each section's own route calls, so that what a section is allowed to see is decided in
   * one place, theirs. Read-only, so no transaction: the sections may see slightly different moments, as the separate
-  * requests did. One after another, since each borrows a session of its own from a pool of four, and they are a few
-  * milliseconds each -- but for the main page's four lists, which are read at once: they are what arriving at a game
-  * added to the screen, every game's rather than this one's, and read in turn they lengthened every load by four reads.
-  * Four at once is the whole pool, which is sized for a container serving one request at a time: nothing else is
-  * waiting on it, and a borrow past it opens an overflow session rather than waiting. All or nothing: a section that
-  * fails fails the call.
+  * requests did. One after another, as they are a few milliseconds each -- but for the main page's four lists, which
+  * are read at once: they are what arriving at a game added to the screen, every game's rather than this one's, and
+  * read in turn they lengthened every load by four reads. Each is a session of its own, and the pool grows past the
+  * sessions it keeps as a request needs more. All or nothing: a section that fails fails the call.
   */
 class GameScreenService[T](
     players: PlayerService,

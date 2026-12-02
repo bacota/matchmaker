@@ -41,13 +41,13 @@ case class Services[T](
 
 object Services {
 
-    /** Default pool size. Sized for one Lambda container, which handles a single request at a time, plus a little
-      * headroom for the concurrency within a request.
+    /** Default pool size: the sessions kept open between borrows, for one Lambda container, which handles a single
+      * request at a time. A request that reads more at once opens the rest (`defaultPoolMax`).
       */
     val defaultPoolSize: Int = 4
 
-    /** Default most sessions lent at once: the pool's, and an overflow opened past it and closed as each is released
-      * (see `DbSession.pooled`). A safety net for work that holds a session while it borrows another, not capacity.
+    /** Default most sessions lent at once: the pool's, and those opened past it as a request needs more, each closed as
+      * it is released (see `DbSession.pooled`). The pool grows to this as needed; its size is only what it keeps.
       */
     val defaultPoolMax: Int = 20
 

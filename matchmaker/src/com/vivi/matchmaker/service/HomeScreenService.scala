@@ -28,15 +28,9 @@ case class HomeSections(
   *
   * Shaped as [[GameScreenService]] is. Composed from the services each list's own route calls, with the scope that
   * route passes, so that what a list may show is decided in one place, theirs. Read-only, so no transaction; all or
-  * nothing. The lists are read four at a time, since each borrows a session of its own: four is the whole pool, which
-  * is sized for a container serving one request at a time, so nothing else is waiting on it, and a group no larger
-  * never opens an overflow session, which would pay a handshake. Read one after another, they made every arrival at the
-  * main page eight reads long.
-  *
-  * One list stays out: `/me`, because its 403 is how an unregistered player is recognised, and folded in here any
-  * section's failure would look like that. No section asks an engine, so none waits on one: the running matches and the
-  * history report the matches an engine should be asked about, and `POST /me/matches/check` asks
-  * (design/engine-checks-follow-up-plan.md).
+  * nothing. The lists are read at once, each on a session of its own: the pool grows past the sessions it keeps as a
+  * request needs more. Read one after another, they made every arrival at the main page eight reads long. `/me` is
+  * still asked first, alone, so that an unregistered caller fails as it always has.
   */
 class HomeScreenService[T](
     players: PlayerService,
@@ -64,25 +58,22 @@ class HomeScreenService[T](
     ): IO[HomeSections] =
         for {
             _ <- players.me(callerExternalId)
-            // Four at a time: see the class's note.
+            // All at once: see the class's note.
             lists <- (
               matches.due(callerExternalId, scope),
               matches.running(callerExternalId, scope),
-              tournaments.mine(callerExternalId, scope),
-              rounds.choicesFor(callerExternalId, scope)
-            ).parTupled
-            (due, running, mine, choices) = lists
-            rest <- (
               query.traverse(window =>
                   matches.completedWithResults(callerExternalId = callerExternalId, games = scope, query = window)
               ),
+              tournaments.mine(callerExternalId, scope),
               tournaments.endedOwned(callerExternalId = callerExternalId, frame = endedFrame, games = scope),
+              rounds.choicesFor(callerExternalId, scope),
               tournaments.standings(callerExternalId, scope),
               Option
                   .when(withGames)(games.list(callerExternalId = callerExternalId, games = scope, activeOnly = true))
                   .sequence
             ).parTupled
-            (history, ended, standings, active) = rest
+            (due, running, history, mine, ended, choices, standings, active) = lists
         } yield HomeSections(
           due = due,
           running = running,

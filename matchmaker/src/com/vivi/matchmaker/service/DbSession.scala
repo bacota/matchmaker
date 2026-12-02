@@ -26,10 +26,11 @@ private[service] object DbSession {
       * the network closes one in a Lambda container frozen between requests -- so each is also checked as it is
       * borrowed ([[checked]]).
       *
-      * A borrow made while all `size` are lent opens a session of its own, closed again as it is released, so that work
-      * holding one session while it borrows another cannot wait forever on itself. Those are the overflow, up to `max -
-      * size` at once; past that, a borrow waits for a pooled session. A `max` no larger than `size` is a plain pool
-      * that only ever waits. The overflow pays a handshake per borrow, so it is a safety net, not capacity.
+      * `size` is what the pool keeps; it grows past that as needed. A borrow made while all `size` are lent opens a
+      * session of its own, closed again as it is released -- so that a request reading several lists at once is not
+      * held to `size`, and work holding one session while it borrows another cannot wait forever on itself. Those are
+      * the overflow, up to `max - size` at once; past that, a borrow waits for a pooled session. A `max` no larger than
+      * `size` is a plain pool that only ever waits. Each overflow borrow pays a handshake, which keeping it would not.
       */
     def pooled(config: DbConfig, size: Int, max: Int): Resource[IO, SessionPool] =
         for {
