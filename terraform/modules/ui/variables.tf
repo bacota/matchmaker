@@ -138,11 +138,13 @@ variable "sites" {
   description = <<-EOT
     Game sites: this UI on further domains, each showing only some games. Keyed by domain name (no
     scheme, no slash). Each is an alias of the same distribution, so each must be covered by
-    certificate_arn and sit in hosted_zone_id. See design/game-sites-plan.md.
+    certificate_arn and sit in hosted_zone_id. See design/game-sites-plan.md. A site listing one
+    game opens on it (design/blue-and-gray-site-plan.md); `is_home` matters only to the API.
   EOT
   type = map(object({
     heading = string
     games   = list(string)
+    is_home = optional(bool, false)
   }))
   default = {}
 }

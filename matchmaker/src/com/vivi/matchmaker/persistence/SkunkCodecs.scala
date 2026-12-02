@@ -7,6 +7,7 @@ import skunk.data.{Arr, Type}
 import java.time.{Instant, OffsetDateTime, ZoneOffset}
 import com.vivi.matchmaker.model.{
     BidWins,
+    GameId,
     GameScope,
     GameType,
     MatchStatus,
@@ -23,15 +24,20 @@ import com.vivi.matchmaker.util.JsonValues
 
 object SkunkCodecs {
 
-    /** `column` is in `scope`: `(TRUE OR …)` for every game, `(FALSE OR column = ANY(ids))` for some. Interpolate it
-      * into a query as `AND ${inGameScope("p.game_id")}`. `column` is SQL text, never user input — always a literal at
-      * the call site. See design/game-sites-plan.md.
+    /** `column` is in `scope`: `(TRUE OR …) AND NOT (column = ANY('{}'))` for every game, `(FALSE OR column = ANY(ids))
+      * AND NOT …` for some, `(TRUE OR …) AND NOT (column = ANY(excluded))` for all but some. `x = ANY('{}')` is false,
+      * so an empty exclusion costs nothing. Interpolate it into a query as `AND ${inGameScope("p.game_id")}`. `column`
+      * is SQL text, never user input — always a literal at the call site. See design/game-sites-plan.md and
+      * design/blue-and-gray-site-plan.md.
       */
     def inGameScope(column: String): Fragment[GameScope] =
-        sql"(${bool} OR #$column = ANY(${_int4}))".contramap[GameScope] {
-            case GameScope.All         => (true, Arr.empty[Int])
-            case GameScope.Only(games) => (false, Arr.fromFoldable(games.toList.map(_.value)))
+        sql"((${bool} OR #$column = ANY(${_int4})) AND NOT (#$column = ANY(${_int4})))".contramap[GameScope] {
+            case GameScope.All           => (true, Arr.empty[Int], Arr.empty[Int])
+            case GameScope.Only(games)   => (false, ids(games), Arr.empty[Int])
+            case GameScope.AllBut(games) => (true, Arr.empty[Int], ids(games))
         }
+
+    private def ids(games: Set[GameId]): Arr[Int] = Arr.fromFoldable(games.toList.map(_.value))
 
     val instant: Codec[Instant] =
         timestamptz.imap(_.toInstant)(i => OffsetDateTime.ofInstant(i, ZoneOffset.UTC))

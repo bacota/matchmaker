@@ -34,6 +34,7 @@ class GameScopeSpec extends FunSuite {
         def both: Set[GameId] = Set(first.gameId, second.gameId)
         def onlyFirst: GameScope = GameScope.only(first.gameId)
         def noGames: GameScope = GameScope.Only(Set.empty)
+        def allButSecond: GameScope = GameScope.allBut(Set(second.gameId))
     }
 
     private lazy val fixture: Fixture = run(for {
@@ -134,14 +135,18 @@ class GameScopeSpec extends FunSuite {
             )
         } yield written
 
-    /** `list` asked of one game's scope, of every game's, and of none: the first answers rows of the first game only,
-      * and at least one; the second rows of both; the last nothing.
+    /** `list` asked of one game's scope, of every game but the second (the main domain when the second lives on a home
+      * site), of every game's, and of none: the first two answer rows of the first game only (of these two games), and
+      * at least one; the third rows of both; the last nothing.
       */
     private def check(what: String)(list: GameScope => IO[List[GameId]]): Unit = {
         val f = fixture
-        val (onlyFirst, all, none) = run((list(f.onlyFirst), list(GameScope.All), list(f.noGames)).tupled)
+        val (onlyFirst, allButSecond, all, none) =
+            run((list(f.onlyFirst), list(f.allButSecond), list(GameScope.All), list(f.noGames)).tupled)
         assert(onlyFirst.nonEmpty, s"$what: nothing for the first game")
         assertEquals(onlyFirst.toSet, Set(f.first.gameId), s"$what: narrowed to the first game")
+        val leftIn = allButSecond.toSet.intersect(f.both)
+        assertEquals(leftIn, Set(f.first.gameId), s"$what: every game but the second")
         assertEquals(all.toSet.intersect(f.both), f.both, s"$what: every game")
         assertEquals(none, Nil, s"$what: no game")
     }
@@ -197,6 +202,7 @@ class GameScopeSpec extends FunSuite {
         }
         assertEquals(check(f.onlyFirst).toSet, Set(f.first.gameId))
         assertEquals(check(GameScope.All).toSet, f.both)
+        assertEquals(check(f.allButSecond).toSet.intersect(f.both), Set(f.first.gameId))
         assertEquals(check(f.noGames), Nil)
     }
 

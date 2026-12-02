@@ -32,7 +32,8 @@ object Router {
         services: => Services[String],
         request: Request,
         authenticator: Authenticator,
-        onAction: ActionKind => Unit = _ => ()
+        onAction: ActionKind => Unit = _ => (),
+        sites: Sites = Sites.current
     ): IO[Response] = {
         val where = s"${request.method} ${request.path}"
         // An authenticator that has to look a key up can fail as any database read can, and that
@@ -51,20 +52,67 @@ object Router {
                         request = request,
                         caller = caller,
                         verifiedEmail = authenticator.verifiedEmailOf(request),
-                        onAction = onAction
+                        onAction = onAction,
+                        sites = sites
                       )
                     ).flatten
             }
             .handleError(Errors.toResponse(_, where))
     }
 
-    /** The games this request may see: its site's, by the Origin header, or every game. See design/game-sites-plan.md.
+    /** The games this request may see: its site's, by the Origin header, or the main domain's — every game but those
+      * living on a home site. See design/game-sites-plan.md and design/blue-and-gray-site-plan.md.
       */
-    private def gameScope(services: Services[String], request: Request): IO[GameScope] =
-        Sites.current.forOrigin(request.header("origin")) match {
-            case None       => IO.pure(GameScope.All)
+    private def gameScope(services: Services[String], request: Request, sites: Sites): IO[GameScope] =
+        sites.forOrigin(request.header("origin")) match {
+            case None       => services.games.mainScope(sites)
             case Some(site) => services.games.scopeFor(site)
         }
+
+    /** The site gate (design/blue-and-gray-site-plan.md, step 3): a request from a game site for a route about a game
+      * the site does not show is refused before the route runs, an edit of such a game through `POST /games` included,
+      * and so is one no site may make (`POST /games` adding a game). A request from no site, the engines' callbacks
+      * among them, is never gated and reads no scope.
+      */
+    private def route(
+        services: Services[String],
+        request: Request,
+        caller: String,
+        verifiedEmail: Option[String],
+        onAction: ActionKind => Unit,
+        sites: Sites
+    ): IO[Response] = {
+        def pass: IO[Response] =
+            routed(
+              services = services,
+              request = request,
+              caller = caller,
+              verifiedEmail = verifiedEmail,
+              onAction = onAction,
+              sites = sites
+            )
+        sites.forOrigin(request.header("origin")) match {
+            case None => pass
+            case Some(_)
+                if !SiteGate.isOpenToSites(method = request.method, segments = request.segments, body = request.body) =>
+                IO.raiseError(UnauthorizedError(ErrorText.site.notHere))
+            case Some(_) =>
+                // A game segment that is not a number is left to the route, which refuses it as it always has.
+                SiteGate
+                    .gameOf(request.segments)
+                    .flatMap(_.toIntOption)
+                    .orElse(
+                      SiteGate.savedGameOf(method = request.method, segments = request.segments, body = request.body)
+                    ) match {
+                    case None => pass
+                    case Some(id) =>
+                        gameScope(services, request, sites).flatMap(scope =>
+                            if (scope.isShowing(GameId(id))) pass
+                            else IO.raiseError(NotFoundError(ErrorText.site.gameNotHere))
+                        )
+                }
+        }
+    }
 
     /* A case added here is only half of a new endpoint.
      *
@@ -77,15 +125,16 @@ object Router {
      * To tell the two apart from outside: curl the path with no credentials. An enumerated route
      * answers 401, an unregistered one answers 404.
      */
-    private def route(
+    private def routed(
         services: Services[String],
         request: Request,
         caller: String,
         verifiedEmail: Option[String],
-        onAction: ActionKind => Unit
+        onAction: ActionKind => Unit,
+        sites: Sites
     ): IO[Response] = {
         // Who is acting, for an action's `include` (see `acting`).
-        val asker = Asker(services = services, request = request, caller = caller, onAction = onAction)
+        val asker = Asker(services = services, request = request, caller = caller, sites = sites, onAction = onAction)
         (request.method.toUpperCase, request.segments) match {
 
             // The address is the one the authenticator vouches for, never one the body names: an address a
@@ -124,7 +173,7 @@ object Router {
             // everywhere, and in one game. The per-match level is on the match's own route below,
             // because that is where it is set from and what it is about.
             case ("GET", "me" :: "notifications" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.notifications.mine(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.notifications.mine(caller, games)))
 
             /* Try my address again: clears the suppression a bounce left behind, so the next
              * notification is sent rather than held back.
@@ -179,7 +228,7 @@ object Router {
             // From the database only, as every list is: the matches that may have ended are reported, and
             // `POST /me/matches/check` asks their engines.
             case ("GET", "me" :: "matches" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.matches.running(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.matches.running(caller, games)))
 
             /* The one follow-up a list's answer may set off (design/engine-checks-follow-up-plan.md): asks the engines
              * about the running matches a list reported may have ended and the finished ones it reported owed their
@@ -188,7 +237,7 @@ object Router {
              * lists an ending changes. */
             case ("POST", "me" :: "matches" :: "check" :: Nil) =>
                 body[Json.OwedRequest](request).flatMap(r =>
-                    gameScope(services, request).flatMap(games =>
+                    gameScope(services, request, sites).flatMap(games =>
                         acting(asker, ActionKind.CheckOwedMatches, 200)(
                           services.matches.checkOwed(
                             callerExternalId = caller,
@@ -201,7 +250,7 @@ object Router {
                 )
 
             case ("GET", "me" :: "matches" :: "due" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.matches.due(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.matches.due(caller, games)))
 
             /* Completed lists are a window of time at a time -- `CompletedQuery`, read from
              * `?frame=day|week|month|year&page=<n>&asOf=<instant>&gameId=<id>`, every one optional.
@@ -209,7 +258,7 @@ object Router {
              * `asOf`, so the window and its tables are one request rather than two in a row. */
             case ("GET", "me" :: "matches" :: "completed" :: Nil) =>
                 withCompletedQuery(request)(query =>
-                    gameScope(services, request).flatMap(games =>
+                    gameScope(services, request, sites).flatMap(games =>
                         ok(
                           services.matches
                               .completedWithResults(callerExternalId = caller, games = games, query = query)
@@ -229,7 +278,7 @@ object Router {
                 def home(query: Option[CompletedQuery]): IO[Response] =
                     withSection(request, "games")(withGames =>
                         withEndedFrame(request.query.get("endedFrame"))(endedFrame =>
-                            gameScope(services, request).flatMap(games =>
+                            gameScope(services, request, sites).flatMap(games =>
                                 ok(
                                   services.homeScreen
                                       .home(
@@ -275,7 +324,7 @@ object Router {
             case ("GET", "players" :: playerId :: "screen" :: Nil) =>
                 withPlayerId(playerId)(id =>
                     withCompletedQuery(request)(query =>
-                        gameScope(services, request).flatMap(games =>
+                        gameScope(services, request, sites).flatMap(games =>
                             ok(
                               services.publicScreens
                                   .player(callerExternalId = caller, playerId = id, games = games, query = query)
@@ -290,7 +339,7 @@ object Router {
             case ("GET", "players" :: playerId :: "matches" :: "completed" :: Nil) =>
                 withPlayerId(playerId)(id =>
                     withCompletedQuery(request)(query =>
-                        gameScope(services, request).flatMap(games =>
+                        gameScope(services, request, sites).flatMap(games =>
                             ok(
                               services.matches
                                   .publicCompleted(
@@ -305,7 +354,7 @@ object Router {
                 )
 
             case ("GET", "games" :: Nil) =>
-                gameScope(services, request).flatMap(games =>
+                gameScope(services, request, sites).flatMap(games =>
                     ok(
                       services.games.list(
                         callerExternalId = caller,
@@ -338,7 +387,7 @@ object Router {
             case ("GET", "games" :: gameId :: "screen" :: Nil) =>
                 withGameId(gameId)(gid =>
                     withCompletedQuery(request)(query =>
-                        gameScope(services, request).flatMap(games =>
+                        gameScope(services, request, sites).flatMap(games =>
                             ok(
                               services.gameScreen
                                   .screen(gameId = gid, callerExternalId = caller, games = games, query = query)
@@ -449,7 +498,7 @@ object Router {
 
             // The games the caller may not play, so the UI offers a code where it would offer an entry.
             case ("GET", "me" :: "engine-access" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.engineAccess.barred(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.engineAccess.barred(caller, games)))
 
             /* Players' Elo ratings in a game: anybody registered may see its leaderboard, a page
              * at a time from `page` 0, and any one player's standing on it; an admin, or an admin of this game, may set one. A PUT, because
@@ -776,19 +825,19 @@ object Router {
 
             // The caller's own: owned, entered or invited to, in every game the request's site shows.
             case ("GET", "me" :: "tournaments" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.tournaments.mine(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.tournaments.mine(caller, games)))
 
             // The tournaments the caller owns that ended within the last `frame` (a day if not given).
             case ("GET", "me" :: "tournaments" :: "ended" :: Nil) =>
                 withEndedFrame(request.query.get("frame"))(frame =>
-                    gameScope(services, request).flatMap(games =>
+                    gameScope(services, request, sites).flatMap(games =>
                         ok(services.tournaments.endedOwned(caller, frame, games))
                     )
                 )
 
             // Where the caller stands in every tournament they have entered.
             case ("GET", "me" :: "tournament-standings" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.tournaments.standings(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.tournaments.standings(caller, games)))
 
             case ("GET", "games" :: gameId :: "tournaments" :: Nil) =>
                 withGameId(gameId)(gid => ok(services.tournaments.listForGame(gid, caller)))
@@ -809,7 +858,7 @@ object Router {
                             request = r,
                             callerExternalId = caller,
                             // Only an origin that is a configured site is stored; any other, or none, is the main domain.
-                            site = Sites.current.forOrigin(request.header("origin"))
+                            site = sites.forOrigin(request.header("origin"))
                           )
                         )
                     )
@@ -824,7 +873,7 @@ object Router {
              * need. The per-section routes stay, for its sections' refreshes; its actions read it back with `include`. */
             case ("GET", "games" :: gameId :: "tournaments" :: tid :: "screen" :: Nil) =>
                 withTournament(gameId, tid)((gid, t) =>
-                    gameScope(services, request).flatMap(games =>
+                    gameScope(services, request, sites).flatMap(games =>
                         ok(
                           services.tournamentScreen
                               .screen(gameId = gid, tournamentId = t, callerExternalId = caller, games = games)
@@ -1076,7 +1125,7 @@ object Router {
                 )
 
             case ("GET", "me" :: "tournament-choices" :: Nil) =>
-                gameScope(services, request).flatMap(games => ok(services.rounds.choicesFor(caller, games)))
+                gameScope(services, request, sites).flatMap(games => ok(services.rounds.choicesFor(caller, games)))
 
             // A completed match's archive, the engine's to move and matchmaker's to keep track of
             // (archiving-matches-plan.md). Authorized as the game, like the callbacks above, but addressed
@@ -1172,6 +1221,7 @@ object Router {
         services: Services[String],
         request: Request,
         caller: String,
+        sites: Sites,
         onAction: ActionKind => Unit = _ => ()
     )
 
@@ -1270,7 +1320,7 @@ object Router {
         error.isInstanceOf[ServiceError] && Set(403, 404, 409, 410).contains(Errors.statusFor(error))
 
     private def readLists(asker: Asker, wanted: Seq[Listed], made: Option[TournamentId]): IO[Seq[ListedAnswer]] =
-        gameScope(asker.services, asker.request).flatMap(scope =>
+        gameScope(asker.services, asker.request, asker.sites).flatMap(scope =>
             asker.services.listed
                 .read(callerExternalId = asker.caller, scope = scope, wanted = wanted, made = made)
                 .map(_.map(answerOf(_, where = s"${asker.request.method} ${asker.request.path} include")))

@@ -320,7 +320,11 @@ resource "aws_s3_object" "config" {
   clientId       = var.user_pool_client_id
   region         = var.cognito_region
   # Each game site's heading, by origin: the page served on one shows it. See design/game-sites-plan.md.
-  sites = { for domain, site in var.sites : "https://${domain}" => { heading = site.heading } }
+  # `game` is a single-game site's one game, which the page opens on: design/blue-and-gray-site-plan.md.
+  sites = { for domain, site in var.sites : "https://${domain}" => {
+    heading = site.heading
+    game    = length(site.games) == 1 ? site.games[0] : null
+  } }
 })};
   EOT
 

@@ -13,6 +13,7 @@ window.matchmakerConfig = {
   localExternalId: "local-dev-1",
   apiEndpoint: "http://localhost:8080",
   // To try a game site locally: open http://127.0.0.1:5173 (not localhost) and start LocalServer
-  // with UI_SITES='{"http://127.0.0.1:5173":{"heading":"Boxing","games":["boxing"]}}'.
-  // sites: { "http://127.0.0.1:5173": { heading: "Boxing" } },
+  // with UI_SITES='{"http://127.0.0.1:5173":{"heading":"Boxing","games":["boxing"],"isHome":true}}'.
+  // `game` names a single-game site's one game, which the page opens on.
+  // sites: { "http://127.0.0.1:5173": { heading: "Boxing", game: "boxing" } },
 };

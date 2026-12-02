@@ -35,6 +35,13 @@ ui_domain_name     = "matchmaker.example.com"
 hosted_zone_id     = "Z1234567890ABC"
 ui_certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
 
+// Blue & Gray's site (design/blue-and-gray-site-plan.md), in the same zone and on the same *.vivi.com
+// certificate as ui_domain_name. Add "https://play.blueandgray.vivi.com/" to callback_urls and
+// logout_urls for vascala's play pages.
+// ui_sites = {
+//   "blueandgray.vivi.com" = { heading = "Blue & Gray", games = ["blue-and-gray"], is_home = true }
+// }
+
 // Additions only. The UI's own URL is always allowed — ../main.tf concatenates module.ui.url,
 // which follows ui_domain_name — so do not repeat it here. These are for anything *else* that
 // hosted login may return to.

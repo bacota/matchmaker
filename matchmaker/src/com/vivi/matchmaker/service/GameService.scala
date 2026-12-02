@@ -8,7 +8,7 @@ import cats.syntax.all._
 import skunk.SqlState
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.auth.ApiKeys
-import com.vivi.matchmaker.util.Site
+import com.vivi.matchmaker.util.{Site, Sites}
 import com.vivi.matchmaker.persistence.{GameRepo, PlayerRepo, Repos, TextCodec, TournamentRepo}
 
 /** Creates or updates a Game, together with all of its roles, parameters, and parameter values. Only an admin may do
@@ -180,6 +180,33 @@ class GameService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
                         )
             }
         }
+
+    /* The main domain's scope as last looked up, by the home games' names, and when. */
+    private val mainScopes = new ConcurrentHashMap[Set[String], GameService.SiteScope]()
+
+    /** The games the main domain shows: every game but those a home site lists (design/blue-and-gray-site-plan.md).
+      * Every game, with no query, when no site is a home; a home game's name that matches no game is skipped. Kept for
+      * [[GameService.SiteScopeLifetime]], as [[scopeFor]]'s answers are.
+      */
+    def mainScope(sites: Sites = Sites.current): IO[GameScope] = {
+        val names = sites.homeGameNames
+        if (names.isEmpty) IO.pure(GameScope.All)
+        else
+            IO.monotonic.flatMap { now =>
+                Option(mainScopes.get(names)).filter(kept =>
+                    now - kept.lookedUpAt < GameService.SiteScopeLifetime
+                ) match {
+                    case Some(kept) => IO.pure(kept.scope)
+                    case None =>
+                        sessionPool
+                            .use(session => Repos(session).games[T].idsNamed(names.toList))
+                            .map(ids => GameScope.allBut(ids.toSet))
+                            .flatTap(scope =>
+                                IO(mainScopes.put(names, GameService.SiteScope(scope = scope, lookedUpAt = now))).void
+                            )
+                }
+            }
+    }
 
     /** What an update may do to a game's roles: rename them, make them optional or not, and add new ones. Not remove
       * one — except by doing without roles altogether.

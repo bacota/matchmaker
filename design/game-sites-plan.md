@@ -32,6 +32,8 @@ everything. The point is that people who care about one game are not shown, or c
    sent to the same place. A mail links to that site and calls it by its heading **when that site
    lists the mail's game**; otherwise it links to `UI_BASE_URL` and says "matchmaker", as now.
    Tournaments made before this, or on the main domain, have no site, so their mail is unchanged.
+   Except a home game (design/blue-and-gray-site-plan.md): mail about one of its tournaments with no site of its own
+   goes to its home site.
 7. Routes under `/games/{gameId}/...` are about one game already and are **not** changed. A site does
    not block them.
 
@@ -561,7 +563,8 @@ copy `config.local.js` to `config.js` with the `sites` line uncommented, and com
 ## Out of scope
 
 - Per-site Cognito branding for the hosted sign-up and password-reset pages (shared by every site).
-- Blocking `/games/{id}/...` routes for games outside a site.
+- Blocking `/games/{id}/...` routes for games outside a site. *Done by design/blue-and-gray-site-plan.md, step 3: the
+  site gate.*
 - Per-site anything beyond the heading: styles, logos, help text.
 - Registering real sites in any environment's tfvars, issuing a certificate, or deploying.
 - Choosing a site per recipient. Everyone in a tournament gets its site, including a player who

@@ -274,12 +274,27 @@ variable "ui_sites" {
     (no scheme, no slash), e.g. "capture-the-flag.vivi.com". `games` are game names (Game.name),
     the same in every environment. Each domain must be covered by ui_certificate_arn and sit in
     hosted_zone_id. See design/game-sites-plan.md.
+
+    `is_home`: the site is where its games live. They are left out of the main domain's lists, and
+    mail about one of their tournaments made elsewhere goes to the site. A game has at most one
+    home site. A site listing one game opens on it, with no main page. See
+    design/blue-and-gray-site-plan.md.
   EOT
   type = map(object({
     heading = string
     games   = list(string)
+    is_home = optional(bool, false)
   }))
   default = {}
+
+  # Written inline, since a validation may refer only to its own variable.
+  validation {
+    condition = (
+      length(flatten([for s in values(var.ui_sites) : s.games if s.is_home])) ==
+      length(distinct(flatten([for s in values(var.ui_sites) : s.games if s.is_home])))
+    )
+    error_message = "A game can have only one home site: two sites with is_home list the same game."
+  }
 }
 
 variable "ui_price_class" {

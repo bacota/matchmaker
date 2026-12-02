@@ -36,6 +36,32 @@ class MailSitesSpec extends FunSuite {
         assertEquals(sites.choose(origin = None, gameHandle = "capture-the-flag"), main)
     }
 
+    private val blueAndGray =
+        Site(origin = "https://bg.example", heading = "Blue & Gray", games = List("blue-and-gray"), isHome = true)
+    private val homeSites = new MailSites(
+      main = main,
+      sites = Sites(Map(ctf.origin -> ctf, fights.origin -> fights, blueAndGray.origin -> blueAndGray))
+    )
+    private val home = MailSite(name = "Blue & Gray", url = "https://bg.example")
+
+    test("a home game's tournament made on the main domain sends its mail to the home site") {
+        assertEquals(homeSites.choose(origin = None, gameHandle = "blue-and-gray"), home)
+    }
+
+    test("a home game's tournament made on a site no longer configured sends its mail to the home site") {
+        assertEquals(homeSites.choose(origin = Some("https://gone.example"), gameHandle = "blue-and-gray"), home)
+    }
+
+    test("a home game's tournament made on a site that does not list it sends its mail to the home site") {
+        assertEquals(homeSites.choose(origin = Some("https://ctf.example"), gameHandle = "blue-and-gray"), home)
+    }
+
+    test("a game with no home site still sends those mails to the main site") {
+        assertEquals(homeSites.choose(origin = None, gameHandle = "capture-the-flag"), main)
+        assertEquals(homeSites.choose(origin = Some("https://gone.example"), gameHandle = "capture-the-flag"), main)
+        assertEquals(homeSites.choose(origin = Some("https://fights.example"), gameHandle = "capture-the-flag"), main)
+    }
+
     test("whether any site is configured") {
         assert(!sites.isEmpty)
         assert(new MailSites(main = main, sites = Sites.none).isEmpty)

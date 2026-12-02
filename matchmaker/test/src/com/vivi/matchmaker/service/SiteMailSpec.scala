@@ -90,10 +90,11 @@ class SiteMailSpec extends FunSuite {
         blue: Player
     )
 
-    private def fixture(): IO[Fixture] =
+    /** `isHome`: the site is the game's home, so mail about a tournament made on the main domain goes to it too. */
+    private def fixture(isHome: Boolean = false): IO[Fixture] =
         for {
             game <- makeGame()
-            site = Site(origin = siteOrigin, heading = siteHeading, games = List(game.name))
+            site = Site(origin = siteOrigin, heading = siteHeading, games = List(game.name), isHome = isHome)
             mail = MailSettings(
               sender = Some("matchmaker@example.com"),
               uiBaseUrl = Some(mainUrl),
@@ -165,6 +166,16 @@ class SiteMailSpec extends FunSuite {
         val starts = startMails(f)
         assertEquals(starts.map(_.recipient).toSet, Set(f.red.email.get, f.blue.email.get), f.notifier.messages)
         assert(f.notifier.messages.forall(isOnMain), f.notifier.messages.map(_.body).mkString("\n---\n"))
+    }
+
+    // design/blue-and-gray-site-plan.md, step 4: a home game's mail goes to its home site whatever site it was made on.
+    test("a match in a home game's challenge made on the main domain sends every seat to the home site") {
+        val f = run(fixture(isHome = true))
+        run(started(f, None))
+
+        val starts = startMails(f)
+        assertEquals(starts.map(_.recipient).toSet, Set(f.red.email.get, f.blue.email.get), f.notifier.messages)
+        assert(f.notifier.messages.forall(isOnSite), f.notifier.messages.map(_.body).mkString("\n---\n"))
     }
 
     test("a site that does not show the game is not where its mail goes") {

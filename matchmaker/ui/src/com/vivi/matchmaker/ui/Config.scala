@@ -21,7 +21,8 @@ case class Config(
     redirectUri: String,
     authMode: String,
     localExternalId: String,
-    siteHeading: Option[String]
+    siteHeading: Option[String],
+    siteGame: Option[String]
 ) {
 
     /** True in the local development mode, where there is no Cognito and the caller's identity is asserted rather than
@@ -71,6 +72,8 @@ object Config {
               s"matchmakerConfig.authMode is '$mode'; expected '$CognitoAuth' or '$HeaderAuth'"
             )
 
+        val site = siteOf(raw, dom.window.location.origin)
+
         Config(
           apiEndpoint = field("apiEndpoint").stripSuffix("/"),
           // The Cognito settings are only needed to sign in, so header mode does not require them —
@@ -95,25 +98,23 @@ object Config {
           // Whoever you are when there is nothing to prove it. Configurable so two browser profiles
           // can be two players, which is what testing a challenge and an acceptance needs.
           localExternalId = optional("localExternalId").getOrElse("local-dev-1"),
-          siteHeading = siteHeadingOf(raw)
+          siteHeading = site.heading,
+          siteGame = site.game
         )
     }
 
-    /** The heading of the game site this page is served as, when it is one: `sites` is keyed by origin, each value `{
-      * heading }`, and the page's own origin picks one. A site shows only some games, but the API is what narrows the
-      * lists, by the request's origin; the page only shows the heading. See design/game-sites-plan.md.
+    /** The game site this page is served as, when it is one: `sites` is keyed by origin, each value `{ heading, game
+      * }`, and the page's own origin picks one. `game` is the name (`Game.name`) of a single-game site's one game,
+      * which the page opens on (design/blue-and-gray-site-plan.md); absent, null or empty, each is none. A site shows
+      * only some games, but the API is what narrows the lists, by the request's origin. See design/game-sites-plan.md.
       */
-    private def siteHeadingOf(raw: js.Dynamic): Option[String] = {
-        val sites = raw.selectDynamic("sites")
-        if (js.isUndefined(sites) || sites == null) None
-        else {
-            val site = sites.selectDynamic(dom.window.location.origin)
-            if (js.isUndefined(site) || site == null) None
-            else {
-                val heading = site.selectDynamic("heading")
-                if (js.isUndefined(heading) || heading == null || heading.toString.isEmpty) None
-                else Some(heading.toString)
-            }
+    def siteOf(raw: js.Dynamic, origin: String): SiteConfig = {
+        def present(value: js.Dynamic): Option[js.Dynamic] = Option.when(!js.isUndefined(value) && value != null)(value)
+        def text(value: js.Dynamic): Option[String] = present(value).map(_.toString).filter(_.nonEmpty)
+        present(raw.selectDynamic("sites")).flatMap(sites => present(sites.selectDynamic(origin))) match {
+            case None => SiteConfig(heading = None, game = None)
+            case Some(site) =>
+                SiteConfig(heading = text(site.selectDynamic("heading")), game = text(site.selectDynamic("game")))
         }
     }
 
@@ -132,3 +133,7 @@ object Config {
         s"${location.protocol}//${location.host}${location.pathname}"
     }
 }
+
+/** What `matchmakerConfig.sites` says of the site this page is served as: its heading, and a single-game site's game.
+  */
+case class SiteConfig(heading: Option[String], game: Option[String])

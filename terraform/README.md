@@ -199,15 +199,16 @@ comparing it against `ui_url` separates a DNS problem from a CloudFront one.
 A game site is the same UI on a domain of its own, showing only some games:
 `boxing.vivi.com` with Boxing and nothing else. It is the same deployment — the same distribution,
 bucket, `main.js`, API, user pool and database — so a player has one account, one set of ratings and
-one set of matches wherever they sign in. It is not a security boundary: the main domain still
-shows everything. The design is `design/game-sites-plan.md`.
+one set of matches wherever they sign in. It is not a security boundary: the API is shared, and
+the main domain still answers a home game's own routes. The design is `design/game-sites-plan.md`,
+and home sites and single-game sites are `design/blue-and-gray-site-plan.md`.
 
 Sites are one variable, `ui_sites` in `environments/<env>.tfvars`, keyed by domain name (no
 scheme, no slash):
 
 ```hcl
 ui_sites = {
-  "boxing.vivi.com" = { heading = "Boxing", games = ["boxing"] }
+  "boxing.vivi.com" = { heading = "Boxing", games = ["boxing"], is_home = true }
 }
 ```
 
@@ -216,6 +217,15 @@ ui_sites = {
   `capture-the-flag`), never numeric ids, so the same list works in every environment. A name
   that matches no registered game is skipped, and a site none of whose games are registered shows
   nothing — register them first (`./init-games.sh <env>`).
+- `is_home` (optional, false by default) makes the site the home of its games: they are left out
+  of the main domain's lists, and mail about one of their tournaments made elsewhere (or before
+  the site existed) goes to the site. A game can have only one home site; the variable's
+  validation refuses two.
+- A site listing exactly one game opens on that game's screen after sign-in. It has no main page,
+  and its menu holds only that game and Find Players.
+
+Whatever the site, a request from it for a game it does not list (`/games/{id}/...`) is refused,
+and so is adding a game; "Add a Game" stays on the main domain.
 
 Leave it empty, the default, and nothing changes. With sites set, one apply:
 
@@ -223,7 +233,8 @@ Leave it empty, the default, and nothing changes. With sites set, one apply:
    as for the main domain.
 2. Adds each site to the user pool's callback and logout URLs and to the API's CORS origins. Do not
    repeat them in `callback_urls` / `cors_allowed_origins`.
-3. Writes each site's heading into `config.js`, keyed by origin, so the page knows which site it is.
+3. Writes each site's heading into `config.js`, keyed by origin, so the page knows which site it is,
+   and a single-game site's `game`, which the page opens on.
 4. Sets `UI_SITES` (JSON keyed by origin) on the API function and the ending function. The API
    narrows every cross-game list to the site's games, by the request's `Origin` header; mail about
    a tournament made on a site links to that site and calls it by its heading.
@@ -235,7 +246,8 @@ site) and sit in **`hosted_zone_id`**. A certificate is replaced, not edited, to
 the new one, validate it, then point `ui_certificate_arn` at it in the same apply that adds the site.
 
 Removing a site later is safe. Tournaments made on it keep its origin, but mail only uses a site
-that is still configured and still lists the game; otherwise it links to the main domain.
+that is still configured and still lists the game; otherwise it links to the game's home site, if
+it has one, and to the main domain if not.
 
 ## Match archives
 

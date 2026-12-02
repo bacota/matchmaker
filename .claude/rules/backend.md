@@ -149,6 +149,11 @@ request's `Origin` (`Sites.current.forOrigin`), and mail uses it to send everyon
 tournament to the site it was made on. A path that makes a tournament without it sends that
 tournament's mail to the main domain.
 
+**A site turns away other games.** A request from a site for `/games/{id}/...` of a game it does not list is
+refused by `Router`'s site gate (`SiteGate`). A new route about one game puts the game's id in its path under
+`/games/{id}/`, or adds its shape to `SiteGate.gameOf`. A home site's games (`is_home`) are left out of the main
+domain's lists (`GameService.mainScope`), and their mail goes to the home site.
+
 ## Errors
 
 Failure is a `Throwable`: services raise `ServiceError` into `IO`, and `api/Errors.toResponse` maps a `Throwable`

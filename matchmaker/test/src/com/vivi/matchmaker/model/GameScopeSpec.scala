@@ -34,4 +34,20 @@ class GameScopeSpec extends FunSuite {
         assert(!GameScope.only(a).isShowing(b))
         assert(!GameScope.Only(Set.empty).isShowing(a))
     }
+
+    test("all but some games shows every other game") {
+        assert(GameScope.AllBut(Set(a)).isShowing(b))
+        assert(!GameScope.AllBut(Set(a)).isShowing(a))
+    }
+
+    test("narrowing all but some games to one gives that one, or none if it is left out") {
+        assertEquals(GameScope.AllBut(Set(a)).narrowedTo(Some(b)), GameScope.only(b))
+        assertEquals(GameScope.AllBut(Set(a)).narrowedTo(Some(a)), GameScope.Only(Set.empty))
+        assertEquals(GameScope.AllBut(Set(a)).narrowedTo(None), GameScope.AllBut(Set(a)))
+    }
+
+    test("all but no games is every game") {
+        assertEquals(GameScope.allBut(Set.empty), GameScope.All)
+        assertEquals(GameScope.allBut(Set(a)), GameScope.AllBut(Set(a)))
+    }
 }

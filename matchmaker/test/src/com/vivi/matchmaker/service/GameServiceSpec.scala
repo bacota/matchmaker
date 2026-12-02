@@ -13,7 +13,7 @@ import scala.concurrent.duration._
 import skunk._
 import skunk.codec.all.{bool, int4, text}
 import skunk.implicits._
-import com.vivi.matchmaker.util.Site
+import com.vivi.matchmaker.util.{Site, Sites}
 
 class GameServiceSpec extends PropertySuite {
     TestMigration.ensure()
@@ -444,6 +444,37 @@ class GameServiceSpec extends PropertySuite {
         } yield (before, after)
 
         assertEquals(result.unsafeRunSync(), (GameScope.Only(Set.empty), GameScope.Only(Set.empty)))
+    }
+
+    private def homeSiteOf(gameName: String): Sites = {
+        val origin = s"https://${java.util.UUID.randomUUID()}.example"
+        Sites(Map(origin -> Site(origin = origin, heading = "Home", games = List(gameName), isHome = true)))
+    }
+
+    test("the main domain shows every game when no site is a home") {
+        val origin = "https://not-a-home.example"
+        val notHome = Sites(Map(origin -> Site(origin = origin, heading = "Away", games = List("anything"))))
+        assertEquals(gameService.mainScope(Sites.none).unsafeRunSync(), GameScope.All)
+        assertEquals(gameService.mainScope(notHome).unsafeRunSync(), GameScope.All)
+    }
+
+    test("the main domain leaves out a registered game that lives on a home site") {
+        val result = for {
+            admin <- makeAdmin()
+            created <- gameService.createOrUpdate(
+              externalUserId = admin.externalId,
+              game = Generators.genGameWithRole.sample.get
+            )
+            scope <- gameService.mainScope(homeSiteOf(created.name))
+        } yield (scope, created.gameId)
+
+        val (scope, gameId) = result.unsafeRunSync()
+        assertEquals(scope, GameScope.AllBut(Set(gameId)))
+    }
+
+    test("the main domain shows every game when the home site's game is not registered") {
+        val scope = gameService.mainScope(homeSiteOf(s"unregistered-${java.util.UUID.randomUUID()}")).unsafeRunSync()
+        assertEquals(scope, GameScope.All)
     }
 
     // Saving an edit with the key the game already has is not a clash with itself.

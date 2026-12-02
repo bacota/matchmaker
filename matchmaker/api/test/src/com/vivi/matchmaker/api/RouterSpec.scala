@@ -7,10 +7,11 @@ import cats.effect.{IO, Resource}
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import skunk.Session
-import upickle.default.write
+import upickle.default.{read, write}
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.persistence.TextCodec.given
 import com.vivi.matchmaker.service._
+import com.vivi.matchmaker.util.{Site, Sites}
 import ApiGateway.Request
 import Json.given
 import TournamentJson.given
@@ -671,6 +672,70 @@ class RouterSpec extends FunSuite {
           Authenticator.TrustedHeader.verifiedEmailOf(request.copy(headers = Map("x-external-id" -> "sub-1"))),
           None
         )
+    }
+
+    /* The site gate (design/blue-and-gray-site-plan.md, step 3). A site showing game 1 only, whose scope is given
+     * without the database: a request the gate lets through then reaches a service and fails on the unusable pool,
+     * a 500, where one it turns away is answered before any service is reached. */
+    private val siteOrigin = "https://one-game.example"
+    private val oneGameSites =
+        Sites(Map(siteOrigin -> Site(origin = siteOrigin, heading = "One Game", games = List("first"), isHome = true)))
+    private val gatedServices: Services[String] = services.copy(games = new GameService[String](unusablePool) {
+        override def scopeFor(site: Site): IO[GameScope] = IO.pure(GameScope.only(GameId(1)))
+    })
+
+    private def fromSite(
+        method: String,
+        path: String,
+        origin: Option[String] = Some(siteOrigin),
+        body: String = "{}"
+    ): ApiGateway.Response =
+        Router
+            .dispatch(
+              services = gatedServices,
+              request = request(
+                method = method,
+                path = path,
+                headers = Map("x-external-id" -> "sub-1") ++ origin.map("origin" -> _),
+                body = body
+              ),
+              authenticator = Authenticator.TrustedHeader,
+              sites = oneGameSites
+            )
+            .unsafeRunSync()
+
+    test("a site may not add a game") {
+        val response = fromSite(method = "POST", path = "/games", body = gameBody)
+        assertEquals(response.statusCode, 403)
+        assertEquals(response.body, Errors.toResponse(UnauthorizedError(ErrorText.site.notHere), "test").body)
+    }
+
+    // A game's admins edit it on its site, through the same route that adds one.
+    test("a site lets an edit of its own game through, and turns away an edit of another") {
+        def edit(id: Int) = write(read[Game](gameBody).copy(gameId = GameId(id)))
+        quietly(assertEquals(fromSite(method = "POST", path = "/games", body = edit(1)).statusCode, 500))
+        val other = fromSite(method = "POST", path = "/games", body = edit(2))
+        assertEquals(other.statusCode, 404)
+        assert(other.body.contains(ErrorText.site.gameNotHere), other.body)
+    }
+
+    test("a site turns away a game it does not show") {
+        List("/games/2/screen", "/games/2/tournaments/3/entries", "/me/notifications/games/2").foreach { path =>
+            val response = fromSite(method = "GET", path = path)
+            assertEquals(response.statusCode, 404, path)
+            assert(response.body.contains(ErrorText.site.gameNotHere), response.body)
+        }
+    }
+
+    test("a site lets through its own game, and the main domain any game") {
+        quietly {
+            assertEquals(fromSite(method = "GET", path = "/games/1/screen").statusCode, 500)
+            assertEquals(fromSite(method = "GET", path = "/games/2/screen", origin = None).statusCode, 500)
+        }
+    }
+
+    test("a site leaves a game segment that is not a number to the route") {
+        assertEquals(fromSite(method = "GET", path = "/games/abc/screen").statusCode, 400)
     }
 
     // The security fix this route was rewritten for: the address it records is never one the caller

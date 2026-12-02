@@ -140,8 +140,13 @@ module "api" {
   bounce_queue_arn = var.deploy_mail ? module.mail[0].bounce_queue_arn : ""
   mail_sender      = var.deploy_mail ? local.mail_sender : ""
   ui_base_url      = module.ui.url
-  # The game sites, keyed by origin: see design/game-sites-plan.md.
-  ui_sites_json = jsonencode({ for domain, site in var.ui_sites : "https://${domain}" => site })
+  # The game sites, keyed by origin: see design/game-sites-plan.md. Written key by key, so the JSON
+  # keeps the API's spelling (`isHome`) rather than terraform's.
+  ui_sites_json = jsonencode({ for domain, site in var.ui_sites : "https://${domain}" => {
+    heading = site.heading
+    games   = site.games
+    isHome  = site.is_home
+  } })
 
   # Policy, from environments/<env>.settings.tfvars.
   lambda_memory_mb            = var.lambda_memory_mb

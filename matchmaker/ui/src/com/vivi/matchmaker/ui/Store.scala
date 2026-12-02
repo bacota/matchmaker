@@ -108,6 +108,7 @@ object Store {
         completedLoading.set(Set.empty)
         completedFrame.set(CompletedFrame.Day)
         games.set(Seq.empty)
+        siteGameMissing.set(false)
         unlistedGames.set(Map.empty)
         lookingForGames.set(Set.empty)
         disabledGames.set(None)
@@ -385,6 +386,14 @@ object Store {
     /** The completed lists whose window is being fetched now: from the ask until no request for the list is out. */
     val completedLoading: Var[Set[CompletedList]] = Var(Set.empty)
     val games: Var[Seq[Game]] = Var(Seq.empty)
+
+    /** Whether this page is a single-game site, which opens on its one game and has no main page
+      * (design/blue-and-gray-site-plan.md, step 5).
+      */
+    def isSingleGameSite: Boolean = Config.current.siteGame.isDefined
+
+    /** A single-game site whose game the API does not list: not registered yet, or inactive. */
+    val siteGameMissing: Var[Boolean] = Var(false)
 
     /** Games reachable by a link but absent from the list above: the deactivated ones.
       *
@@ -1096,6 +1105,10 @@ object Store {
       * `/me/home` (`loadHome`), which carries the running matches too. A third, the follow-up that asks the engines
       * (`checkOwed`), only when a list it brought reports a match one should be asked about.
       *
+      * A single-game site has no main page, so it sends three instead: `/me`, `/games` and the game's screen
+      * (`openSiteGame`). `/me/home` is not sent: its lists are the main page's, and the game screen's request carries
+      * the due and running lists itself.
+      *
       * A 403 from `/me` is not an error: it is how the API says this Cognito identity has no player yet, which is the
       * case self-registration exists for.
       */
@@ -1112,7 +1125,7 @@ object Store {
                 error.set(None)
                 player.set(PlayerState.Registered(p))
                 if (justSignedIn) syncEmail(p)
-                loadHome(page = 0, asOf = None)
+                if (isSingleGameSite) openSiteGame() else loadHome(page = 0, asOf = None)
 
             // The one failure that is not a failure: 403 is how the API says this Cognito identity has
             // no player yet, which is what self-registration exists for.
@@ -1128,6 +1141,22 @@ object Store {
                 player.set(PlayerState.Unavailable(messageOf(other)))
         }
     }
+
+    /** A single-game site's opening: the games, which the API narrows to the site's one, and then that game's screen. A
+      * game the list lacks is one not registered yet, or inactive, which the placeholder main page then says.
+      */
+    private def openSiteGame(): Unit =
+        Config.current.siteGame.foreach(name =>
+            load(ApiClient.games(activeOnly = true), Fetch.Games) { listed =>
+                games.set(listed)
+                listed.find(_.name == name) match {
+                    case Some(game) =>
+                        siteGameMissing.set(false)
+                        show(Page.OneGame(game.gameId))
+                    case None => siteGameMissing.set(true)
+                }
+            }
+        )
 
     /** Brings matchmaker's copy of the address in step with the token, after a change the player has just confirmed.
       *

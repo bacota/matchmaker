@@ -378,7 +378,7 @@ object Views {
             // Focusable from script only: where the focus goes on a new screen that has no heading yet.
             tabIndex := -1,
             child <-- Store.page.signal.map {
-                case Store.Page.Home                => mainPage
+                case Store.Page.Home                => if (Store.isSingleGameSite) siteGamePlaceholder else mainPage
                 case Store.Page.OneGame(gameId)     => Games.gamePage(gameId)
                 case Store.Page.NewGame             => Games.newGamePage
                 case Store.Page.FindPlayers         => Players.findPlayersPage
@@ -434,26 +434,53 @@ object Views {
       * The games come from the same list the home screen already loads, so opening the menu costs no request. Only the
       * games themselves are links; the entry for the current screen is marked rather than removed, so the menu does not
       * change shape as it is used.
+      *
+      * A single-game site's menu (design/blue-and-gray-site-plan.md) holds only its one game, with its reload, and Find
+      * Players: it has no main page to go back to and no other game to list.
       */
     private def menu: HtmlElement =
+        if (Store.isSingleGameSite) singleGameMenu
+        else
+            navTag(
+              cls := "menu",
+              menuItem(Buttons.menu.home, Store.Page.Home),
+              // Above the games rather than below them: it is a way of getting to a player, and the
+              // games below it are a way of getting to a game. The list of games can be long, and an
+              // entry after it is an entry that has to be scrolled to.
+              menuItem(Buttons.menu.findPlayers, Store.Page.FindPlayers),
+              // Distinct: `games` is written by every reload of the main page's lists, equal or not.
+              listing(Store.games.signal.distinct, Store.loading(Store.Fetch.Games))(
+                p(cls := "empty", "No games yet.")
+              )(games => div(games.map(gameMenuItem))),
+              // Only for admins, because only an admin can create a game: the server answers anyone else
+              // with a 403, and a menu entry that always fails is worse than no entry.
+              // Not on a game site, which shows only the games it was made for.
+              child <-- currentPlayer.map {
+                  case Some(player) if player.isAdmin && Config.current.siteHeading.isEmpty =>
+                      menuItem(Buttons.menu.addGame, Store.Page.NewGame)
+                  case _ => emptyNode
+              }
+            )
+
+    /* A single-game site's menu: its game, found in the games the site's opening loaded, then Find Players. */
+    private def singleGameMenu: HtmlElement =
         navTag(
           cls := "menu",
-          menuItem(Buttons.menu.home, Store.Page.Home),
-          // Above the games rather than below them: it is a way of getting to a player, and the
-          // games below it are a way of getting to a game. The list of games can be long, and an
-          // entry after it is an entry that has to be scrolled to.
-          menuItem(Buttons.menu.findPlayers, Store.Page.FindPlayers),
-          // Distinct: `games` is written by every reload of the main page's lists, equal or not.
-          listing(Store.games.signal.distinct, Store.loading(Store.Fetch.Games))(p(cls := "empty", "No games yet."))(
-            games => div(games.map(gameMenuItem))
+          child <-- Store.games.signal.distinct.map(games =>
+              games.find(game => Config.current.siteGame.contains(game.name)).fold(emptyNode)(gameMenuItem)
           ),
-          // Only for admins, because only an admin can create a game: the server answers anyone else
-          // with a 403, and a menu entry that always fails is worse than no entry.
-          // Not on a game site, which shows only the games it was made for.
-          child <-- currentPlayer.map {
-              case Some(player) if player.isAdmin && Config.current.siteHeading.isEmpty =>
-                  menuItem(Buttons.menu.addGame, Store.Page.NewGame)
-              case _ => emptyNode
+          menuItem(Buttons.menu.findPlayers, Store.Page.FindPlayers)
+        )
+
+    /* A single-game site's `Page.Home`, which it never means to show: what is seen while its game is being found,
+     * or the line saying the game is not open yet. */
+    private def siteGamePlaceholder: HtmlElement =
+        div(
+          h2(Config.current.siteHeading.getOrElse(Headings.app.title)),
+          child <-- Store.siteGameMissing.signal.combineWith(Store.loading(Store.Fetch.Games)).distinct.map {
+              case (true, _)      => p(cls := "empty", ErrorText.loading.siteGame)
+              case (false, true)  => p(cls := "empty", "Loading…")
+              case (false, false) => emptyNode
           }
         )
 
