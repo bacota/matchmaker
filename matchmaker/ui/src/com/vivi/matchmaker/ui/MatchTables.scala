@@ -323,8 +323,12 @@ object MatchTables {
         li(
           cls := "row",
           div(cls := "title", summary.gameName),
-          div(cls := "detail", summary.description),
-          if (summary.isFriendly) friendlyLabel() else emptyNode,
+          // The match's name, and on the same line whether it is friendly.
+          div(
+            cls := "match-name",
+            div(cls := "detail", summary.description),
+            if (summary.isFriendly) friendlyLabel() else emptyNode
+          ),
           matchParameters(summary),
           summary.due.map(countdown(_, owedOf(summary))).getOrElse(emptyNode),
           timeLimitDetail(

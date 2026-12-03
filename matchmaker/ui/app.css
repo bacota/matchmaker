@@ -442,6 +442,15 @@ ul {
   color: var(--muted);
 }
 
+/* A running match's name, and "friendly" beside it on the same line, wrapping under it only where
+   there is no room. */
+.match-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
 /* How a finished match ended. Indented like .detail-panel, because it is the same kind of
    thing: the row's own detail rather than a list of its own. */
 .results {
