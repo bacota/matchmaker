@@ -206,7 +206,7 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
               site = None
             )
         } yield (tooSmall, larger))
-        assert(tooSmall.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("required roles")))
+        assert(tooSmall.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("required sides")))
         assertEquals(larger.defaultPoolSize, Some(3))
     }
 

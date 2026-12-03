@@ -199,7 +199,7 @@ object Ratings {
                 select(
                   idAttr := id,
                   onChange.mapToValue --> (v => chosen.set(game.roles.find(_.gameRoleId.value.toString == v))),
-                  option(value := "", "Choose a role"),
+                  option(value := "", "Choose a side"),
                   game.roles.map(r => option(value := r.gameRoleId.value.toString, r.displayName))
                 )
               ),

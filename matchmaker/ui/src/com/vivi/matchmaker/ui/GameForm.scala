@@ -113,7 +113,7 @@ object GameForm {
         div(
           withTip(
             id = s"$formKey-roles-tip",
-            subject = "Roles",
+            subject = "Sides",
             text = Tips.game.roles
           )(h4(Headings.gameForm.roles)),
           children <-- roles.signal.map(_.zipWithIndex.map { (draft, i) =>
@@ -130,7 +130,7 @@ object GameForm {
                   cls := "field-columns",
                   withTip(
                     id = nameTip,
-                    subject = "Role name",
+                    subject = "Side name",
                     text = Tips.game.roleName
                   )(
                     label(
@@ -144,7 +144,7 @@ object GameForm {
                   ),
                   withTip(
                     id = displayTip,
-                    subject = "Role display name",
+                    subject = "Side display name",
                     text = Tips.game.roleDisplayName
                   )(
                     label(
@@ -158,7 +158,7 @@ object GameForm {
                   ),
                   withTip(
                     id = typeTip,
-                    subject = "Role type",
+                    subject = "Side type",
                     text = Tips.game.roleType
                   )(
                     label(
@@ -174,7 +174,7 @@ object GameForm {
                   ),
                   withTip(
                     id = preferenceTip,
-                    subject = "Role preference level",
+                    subject = "Side preference level",
                     text = Tips.game.rolePreference
                   )(
                     label(
@@ -915,7 +915,7 @@ object GameForm {
                         if (code == "open") moveType.set(MoveType.Simultaneous)
                     },
                     value <-- roleless.signal.map(if (_) "open" else "roles"),
-                    option(value := "roles", "Players take roles"),
+                    option(value := "roles", "Players take sides"),
                     option(value := "open", "Any number of players")
                   )
                 )

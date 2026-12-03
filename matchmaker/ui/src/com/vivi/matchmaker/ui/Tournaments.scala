@@ -194,12 +194,12 @@ object Tournaments {
                   aria.label := Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName),
                   onClick --> (_ => open())
                 ),
-                " for roles to start the match",
+                " for sides to start the match",
                 by
               )
           else
               Seq(
-                div(cls := "detail", "Choose your role to start the match", by),
+                div(cls := "detail", "Choose your side to start the match", by),
                 button(
                   tpe := "button",
                   Buttons.tournaments.chooseRole,
@@ -419,7 +419,7 @@ object Tournaments {
                   val who =
                       if (names.size == 1) names.head
                       else s"${names.init.mkString(", ")} and ${names.last}"
-                  s"Waiting on $who to choose a role before the match can start"
+                  s"Waiting on $who to choose a side before the match can start"
               }
             )
 
@@ -1334,7 +1334,7 @@ object Tournaments {
     }
 
     private def statusText(m: TournamentMatchView): String = m.status match {
-        case TournamentMatchStatus.Choosing => "choosing roles"
+        case TournamentMatchStatus.Choosing => "choosing sides"
         case TournamentMatchStatus.Due      => "about to begin"
         case TournamentMatchStatus.Started  => "being played"
         case TournamentMatchStatus.Done     => "finished"
@@ -1390,10 +1390,10 @@ object Tournaments {
 
     private def matchRowId(m: MatchId): String = s"round-match-${m.value}"
 
-    private val savedNote = "Saved. You can change these until the roles are settled."
+    private val savedNote = "Saved. You can change these until the sides are settled."
 
     private val entrySavedNote =
-        "Saved. Each of your matches starts from these, and you can change them in it until its roles are settled."
+        "Saved. Each of your matches starts from these, and you can change them in it until its sides are settled."
 
     /** What a preferences form states preferences for: one match's seat, or an entry, whose matches each start from
       * them.
@@ -1845,7 +1845,7 @@ object Tournaments {
                             val cost = s.bid.zip(game.flatMap(_.roleBids)).fold("") { (price, b) =>
                                 if (price == 0) ", at no cost" else s", at $price ${b.displayName.toLowerCase}"
                             }
-                            s"The roles are settled: you play $name$cost."
+                            s"The sides are settled: you play $name$cost."
                         }
                     )
                     .mkString(" ")

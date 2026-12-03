@@ -902,7 +902,7 @@ class GameServiceSpec extends PropertySuite {
                 .attempt
             after <- gameService.list(admin.externalId, GameScope.All).map(_.find(_.gameId == created.gameId))
         } yield attempt.left.exists {
-            case e: ValidationError => e.getMessage.contains("once every role is optional")
+            case e: ValidationError => e.getMessage.contains("once every side is optional")
             case _                  => false
         } && after.exists(g => !g.isRoleless && g.roles.sizeIs == created.roles.size)
 
