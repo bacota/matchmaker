@@ -452,6 +452,22 @@ ul {
   column-gap: 0.5rem;
 }
 
+/* The first line of a "Your Turn" row: what it is -- the game or competition -- and beside it, where there is
+   room, the match's name, "friendly" and its parameters, or what the competition waits on. Each wraps under the
+   one before it only where the line is full. */
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.75rem;
+}
+
+.row-head .parameters {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+}
+
 /* How a finished match ended. Indented like .detail-panel, because it is the same kind of
    thing: the row's own detail rather than a list of its own. */
 .results {

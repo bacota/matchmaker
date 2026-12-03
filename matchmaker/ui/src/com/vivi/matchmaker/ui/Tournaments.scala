@@ -181,25 +181,34 @@ object Tournaments {
     private[ui] def choiceRow(c: TournamentChoice, showGame: Boolean): HtmlElement = {
         def open(): Unit = Store.show(Store.Page.OneTournament(c.gameId, c.tournamentId))
         val by = c.chooseBy.fold("")(by => s" · by ${when(by)}")
+        val title = if (showGame) s"${c.tournamentName} (${c.gameName})" else c.tournamentName
         li(
           cls := "row",
-          div(cls := "title", if (showGame) s"${c.tournamentName} (${c.gameName})" else c.tournamentName),
           if (c.hasRoleBids)
+              // The competition, and on the same line where there is room, what it waits on.
               div(
-                cls := "detail",
-                button(
-                  tpe := "button",
-                  cls := "link",
-                  Buttons.tournaments.statePreferences,
-                  aria.label := Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName),
-                  onClick --> (_ => open())
-                ),
-                " for sides to start the match",
-                by
+                cls := "row-head",
+                div(cls := "title", title),
+                div(
+                  cls := "detail",
+                  button(
+                    tpe := "button",
+                    cls := "link",
+                    Buttons.tournaments.statePreferences,
+                    aria.label := Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName),
+                    onClick --> (_ => open())
+                  ),
+                  " for sides to start the match",
+                  by
+                )
               )
           else
               Seq(
-                div(cls := "detail", "Choose your side to start the match", by),
+                div(
+                  cls := "row-head",
+                  div(cls := "title", title),
+                  div(cls := "detail", "Choose your side to start the match", by)
+                ),
                 button(
                   tpe := "button",
                   Buttons.tournaments.chooseRole,

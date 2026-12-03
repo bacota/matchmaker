@@ -322,14 +322,17 @@ object MatchTables {
     private[ui] def matchRow(summary: MatchSummary): HtmlElement =
         li(
           cls := "row",
-          div(cls := "title", summary.gameName),
-          // The match's name, and on the same line whether it is friendly.
+          // The game, the match's name, whether it is friendly and its parameters, on one line where there is room.
           div(
-            cls := "match-name",
-            div(cls := "detail", summary.description),
-            if (summary.isFriendly) friendlyLabel() else emptyNode
+            cls := "row-head",
+            div(cls := "title", summary.gameName),
+            div(
+              cls := "match-name",
+              div(cls := "detail", summary.description),
+              if (summary.isFriendly) friendlyLabel() else emptyNode
+            ),
+            matchParameters(summary)
           ),
-          matchParameters(summary),
           summary.due.map(countdown(_, owedOf(summary))).getOrElse(emptyNode),
           timeLimitDetail(
             limit = summary.timeLimit,
