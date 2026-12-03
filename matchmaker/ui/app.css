@@ -67,10 +67,8 @@ body {
 }
 
 .app {
-  /* Wider than it was: there is a menu beside the content now, and 44rem was the width of the
-     content alone. */
-  max-width: 58rem;
-  margin: 0 auto;
+  /* As wide as the window: no cap, so tables and lists use the room a wide screen has. The
+     narrower boxes inside (the sign-in, searches, inline forms) keep their own caps. */
   padding: 1.5rem 1rem 4rem;
 }
 
