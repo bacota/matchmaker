@@ -233,6 +233,18 @@ object Protocol {
       */
     case class OwnedCharacter(characterId: Long, name: String, description: String, state: String)
 
+    // ---- a player's own configuration of the game ---------------------------------------------
+
+    /** What an engine sends matchmaker's `PUT /configurations` to keep a player's configuration of its game: one per
+      * player and game, replacing any they had. What it holds is the engine's own business; matchmaker stores it
+      * without reading it. Which game is not said, as for characters: matchmaker takes it from the engine's identity.
+      * `playerExternalId` is the signed-in player's `sub`, the same id matchmaker sends as `cognitoId`.
+      */
+    case class StoreConfigurationRequest(playerExternalId: String, configuration: String)
+
+    /** Matchmaker's answer to `GET /configurations?player=`: the player's configuration, absent if they have none. */
+    case class StoredConfiguration(configuration: Option[String] = None)
+
     // ---- archiving a completed match (archiving-matches-plan.md) ----------------------------
 
     /** What an engine sends matchmaker's `POST /matches/{matchId}/archive` for a finished match: the length of its
@@ -298,4 +310,6 @@ object Protocol {
     given ReadWriter[EditCharacterRequest] = macroRW
     given ReadWriter[TransferCharacterRequest] = macroRW
     given ReadWriter[OwnedCharacter] = macroRW
+    given ReadWriter[StoreConfigurationRequest] = macroRW
+    given ReadWriter[StoredConfiguration] = macroRW
 }

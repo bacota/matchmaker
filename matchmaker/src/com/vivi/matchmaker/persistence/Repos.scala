@@ -12,6 +12,7 @@ import skunk.Session
 class Repos(val session: Session[IO]) {
     lazy val archives: ArchiveRepo = new ArchiveRepo(session)
     lazy val characterInvitations: CharacterInvitationRepo = new CharacterInvitationRepo(session)
+    lazy val configurations: ConfigurationRepo = new ConfigurationRepo(session)
     lazy val eloRatings: EloRatingRepo = new EloRatingRepo(session)
     lazy val engineAccess: EngineAccessRepo = new EngineAccessRepo(session)
     lazy val entrants: EntrantRepo = new EntrantRepo(session)

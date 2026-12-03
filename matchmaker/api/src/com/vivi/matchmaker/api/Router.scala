@@ -672,6 +672,31 @@ object Router {
                     )
                 }
 
+            // A player's own configuration of the calling engine's game, which the engine stores and
+            // reads back for them (ConfigurationService): the engine's, like the character routes, and
+            // among `local.engine_routes` deployed.
+            case ("GET", "configurations" :: Nil) =>
+                request.query.get("player").filter(_.nonEmpty) match {
+                    case None => IO.pure(Errors.badRequest(ErrorText.request.noPlayer))
+                    case Some(player) =>
+                        ok(
+                          services.configurations
+                              .read(playerExternalId = player, callerExternalId = caller)
+                              .map(Json.StoredConfiguration(_))
+                        )
+                }
+
+            case ("PUT", "configurations" :: Nil) =>
+                body[Json.StoreConfigurationRequest](request).flatMap(r =>
+                    noContent(
+                      services.configurations.store(
+                        playerExternalId = r.playerExternalId,
+                        configuration = r.configuration,
+                        callerExternalId = caller
+                      )
+                    )
+                )
+
             // Authorized on behalf of the game rather than a player: the caller is the game engine,
             // identified by its API key (X-External-Id locally), not a player. See CharacterService's
             // class comment. Deployed, this is one of `local.engine_routes`, not `local.routes`.

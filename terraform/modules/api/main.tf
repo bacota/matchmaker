@@ -462,6 +462,10 @@ locals {
     "GET /characters",
     "PUT /characters/{characterId}",
     "PUT /characters/{characterId}/owner",
+    # A player's own configuration of the game, which the engine stores and reads back for them
+    # (ConfigurationService), in the game the caller's key is filed under. Players never call these.
+    "GET /configurations",
+    "PUT /configurations",
     # A completed match's archive (ArchiveService): a url to upload it to, the confirm that it
     # arrived, a url to read it back from, and the report that a friendly one has expired. By match
     # id alone, because an engine whose live copy is gone no longer knows the game id.

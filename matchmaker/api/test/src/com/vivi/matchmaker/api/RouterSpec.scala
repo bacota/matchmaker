@@ -226,6 +226,11 @@ class RouterSpec extends FunSuite {
         )
     }
 
+    test("a configuration read that names no player is a bad request") {
+        assertEquals(dispatch(request(method = "GET", path = "/configurations")).statusCode, 400)
+        assertEquals(dispatch(request(method = "GET", path = "/configurations?player=")).statusCode, 400)
+    }
+
     test("a non-numeric character id is a bad request") {
         assertEquals(dispatch(request(method = "PUT", path = "/characters/abc")).statusCode, 400)
     }
@@ -334,6 +339,9 @@ class RouterSpec extends FunSuite {
       ("PUT", "/characters/1/owner", """{"toNickname":"bob","ownerExternalId":"sub-1"}"""),
       ("GET", "/characters?owner=sub-1", "{}"),
       ("PUT", "/characters/1/state", """{"state":"s"}"""),
+      // A player's configuration of the game, stored and read back by its engine.
+      ("GET", "/configurations?player=sub-1", "{}"),
+      ("PUT", "/configurations", """{"playerExternalId":"sub-1","configuration":"{}"}"""),
       ("GET", "/games/1/matches/11", "{}"),
       ("POST", "/games/1/matches/11/refresh", "{}"),
       ("POST", "/games/1/matches/11/cancel", "{}"),
@@ -438,7 +446,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 89)
+        assertEquals(routed.size, 91)
         assertEquals(routed.distinct.size, routed.size)
     }
 

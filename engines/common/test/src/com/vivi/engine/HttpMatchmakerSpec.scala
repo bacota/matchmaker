@@ -122,6 +122,35 @@ class HttpMatchmakerSpec extends FunSuite {
         }
     }
 
+    test("a configuration is put to /configurations with the key, and a refusal carries matchmaker's reason") {
+        withMatchmaker(204, "") { (matchmaker, url, seen) =>
+            matchmaker.storeConfiguration(matchmakerUrl = url, playerExternalId = "sub-1", configuration = "{\"a\":1}")
+            val s = seen().get
+            assertEquals((s.method, s.path, s.apiKey), ("PUT", "/configurations", Some("the-key")))
+            assertEquals(
+              read[Protocol.StoreConfigurationRequest](s.body),
+              Protocol.StoreConfigurationRequest(playerExternalId = "sub-1", configuration = "{\"a\":1}")
+            )
+        }
+        withMatchmaker(404, """{"error":"there is no such player"}""") { (matchmaker, url, _) =>
+            val refusal = intercept[MatchmakerRefusal](
+              matchmaker.storeConfiguration(matchmakerUrl = url, playerExternalId = "sub-2", configuration = "")
+            )
+            assertEquals(refusal, MatchmakerRefusal(404, "there is no such player"))
+        }
+    }
+
+    test("a configuration is read by player, encoded, and none stored is None") {
+        withMatchmaker(200, """{"configuration":"{\"a\":1}"}""") { (matchmaker, url, seen) =>
+            assertEquals(matchmaker.readConfiguration(url, "sub 1+x"), Some("{\"a\":1}"))
+            val s = seen().get
+            assertEquals((s.method, s.path, s.apiKey), ("GET", "/configurations", Some("the-key")))
+        }
+        withMatchmaker(200, "{}") { (matchmaker, url, _) =>
+            assertEquals(matchmaker.readConfiguration(url, "sub-1"), None)
+        }
+    }
+
     test("a sign-in code is redeemed at /handoffs/redeem with the key, and answered with the tokens") {
         withMatchmaker(200, """{"idToken":"id-1","refreshToken":"r-1"}""") { (matchmaker, url, seen) =>
             assertEquals(matchmaker.redeemHandOff(url, "c0de"), Some(Protocol.HandedOff("id-1", Some("r-1"))))

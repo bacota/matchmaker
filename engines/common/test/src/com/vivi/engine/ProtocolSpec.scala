@@ -366,6 +366,23 @@ class ProtocolSpec extends FunSuite {
         )
     }
 
+    test("an engine's stored configuration reads as matchmaker's, and matchmaker's answer as the engine's") {
+        val request = Protocol.StoreConfigurationRequest(playerExternalId = "sub-1", configuration = """{"a":1}""")
+        val asMatchmaker = read[Json.StoreConfigurationRequest](write(request))(using
+          Json.given_ReadWriter_StoreConfigurationRequest
+        )
+        assertEquals(
+          (asMatchmaker.playerExternalId, asMatchmaker.configuration),
+          (request.playerExternalId, request.configuration)
+        )
+
+        Seq(Some("""{"a":1}"""), None).foreach { configuration =>
+            val written =
+                write(Json.StoredConfiguration(configuration))(using Json.given_ReadWriter_StoredConfiguration)
+            assertEquals(read[Protocol.StoredConfiguration](written).configuration, configuration)
+        }
+    }
+
     test("an engine's archive upload request reads as matchmaker's, and matchmaker's answers read as the engine's") {
         val request =
             Protocol.ArchiveUploadRequest(

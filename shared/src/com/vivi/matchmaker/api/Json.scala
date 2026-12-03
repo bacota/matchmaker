@@ -282,6 +282,18 @@ object Json {
       */
     case class TransferCharacterRequest(toNickname: String, ownerExternalId: String)
 
+    /** A player's configuration of a game, stored by its engine: `PUT /configurations`, in the game the engine's
+      * identity names, and the engine's call, not a player's. `playerExternalId` is the Cognito `sub` of the signed-in
+      * player it is for, and `configuration` is whatever the engine keeps for them, which matchmaker stores without
+      * reading and replaces the one they had.
+      */
+    case class StoreConfigurationRequest(playerExternalId: String, configuration: String)
+
+    /** A player's configuration of a game, as `GET /configurations?player=` answers its engine: absent when they have
+      * not stored one.
+      */
+    case class StoredConfiguration(configuration: Option[String] = None)
+
     /** The game engine's callbacks, from `interaction-design.txt`.
       *
       * Both are authorized as the game rather than as a player: X-External-Id carries the game's shared secret, the
@@ -489,6 +501,8 @@ object Json {
     given ReadWriter[RatingRequest] = macroRW
     given ReadWriter[UpdateStateRequest] = macroRW
     given ReadWriter[RegisterCharacterRequest] = macroRW
+    given ReadWriter[StoreConfigurationRequest] = macroRW
+    given ReadWriter[StoredConfiguration] = macroRW
     given ReadWriter[EditCharacterRequest] = macroRW
     given ReadWriter[TransferCharacterRequest] = macroRW
     given ReadWriter[PreferencesRequest] = macroRW

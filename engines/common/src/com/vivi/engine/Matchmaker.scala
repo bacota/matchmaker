@@ -42,6 +42,18 @@ trait Matchmaker {
       */
     def transferCharacter(matchmakerUrl: String, characterId: Long, request: Protocol.TransferCharacterRequest): Unit
 
+    /** `PUT {matchmakerUrl}/configurations`: keeps `configuration` as the player's configuration of this engine's game,
+      * replacing any they had. Not best-effort: a player who saved a configuration has to be told it did not take. A
+      * player matchmaker has never heard of is a 404 [[MatchmakerRefusal]], and a configuration with a NUL character a
+      * 400 one.
+      */
+    def storeConfiguration(matchmakerUrl: String, playerExternalId: String, configuration: String): Unit
+
+    /** `GET {matchmakerUrl}/configurations?player=`: the player's configuration of this engine's game, or `None` if
+      * they have not stored one.
+      */
+    def readConfiguration(matchmakerUrl: String, playerExternalId: String): Option[String]
+
     /** `POST {matchmakerUrl}/matches/{matchId}/archive`: where to upload a finished match's archive, or that matchmaker
       * already has it. Refused (409) for a match matchmaker does not yet know is over; 503 when it keeps no archives.
       */
@@ -144,6 +156,24 @@ class HttpMatchmaker(http: SignedHttp, apiKey: Option[String], externalId: Optio
           url = s"${matchmakerUrl.stripSuffix("/")}/characters/$characterId/owner",
           body = Some(write(request))
         )
+
+    def storeConfiguration(matchmakerUrl: String, playerExternalId: String, configuration: String): Unit =
+        call(
+          method = "PUT",
+          url = s"${matchmakerUrl.stripSuffix("/")}/configurations",
+          body = Some(
+            write(
+              Protocol.StoreConfigurationRequest(playerExternalId = playerExternalId, configuration = configuration)
+            )
+          )
+        )
+
+    def readConfiguration(matchmakerUrl: String, playerExternalId: String): Option[String] = {
+        val player = java.net.URLEncoder.encode(playerExternalId, java.nio.charset.StandardCharsets.UTF_8)
+        read[Protocol.StoredConfiguration](
+          call(method = "GET", url = s"${matchmakerUrl.stripSuffix("/")}/configurations?player=$player", body = None)
+        ).configuration
+    }
 
     private def archiveUrl(matchmakerUrl: String, matchId: String, action: String = ""): String = {
         val id = java.net.URLEncoder.encode(matchId, java.nio.charset.StandardCharsets.UTF_8)
@@ -328,6 +358,20 @@ class RecordingMatchmaker(log: String => Unit = _ => ()) extends Matchmaker {
               throw MatchmakerRefusal(400, s"no player is called '${request.toNickname}'")
             )
             heldBuffer(characterId) = c.copy(ownerExternalId = to)
+        }
+
+    private val configurationsBuffer = scala.collection.mutable.Map[String, String]()
+
+    def storeConfiguration(matchmakerUrl: String, playerExternalId: String, configuration: String): Unit =
+        synchronized {
+            log(s"PUT $matchmakerUrl/configurations $playerExternalId $configuration")
+            configurationsBuffer(playerExternalId) = configuration
+        }
+
+    def readConfiguration(matchmakerUrl: String, playerExternalId: String): Option[String] =
+        synchronized {
+            log(s"GET $matchmakerUrl/configurations?player=$playerExternalId")
+            configurationsBuffer.get(playerExternalId)
         }
 
     /* As matchmaker answers: a character that is not the owner's is one that does not exist. */
