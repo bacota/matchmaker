@@ -334,7 +334,7 @@ object MatchTables {
             live = summary.isLive
           ),
           playControls(summary),
-          matchNotifications(summary)
+          notificationsForm(summary)
         )
 
     /** How a match the caller is playing stands, under its row in "Current Matches": whose turn it is, the clock on
@@ -365,10 +365,14 @@ object MatchTables {
             unit = summary.timeLimitUnit,
             live = summary.isLive
           ),
-          matchNotifications(summary)
+          // Opened by the Notifications link beside Play, and drawn here, across the row, where it has room.
+          notificationsForm(summary)
         )
 
-    /** The caller's way into a match still being played, and the way out of it for its owner. */
+    /** The caller's way into a match still being played, the way out of it for its owner, and what they want to hear
+      * about it: Play, Refresh, Cancel and Notifications on one line where there is room. The notifications form they
+      * open is drawn by the caller ([[notificationsForm]]), under the row.
+      */
     private[ui] def playControls(summary: MatchSummary): HtmlElement =
         div(
           cls := "controls",
@@ -415,7 +419,8 @@ object MatchTables {
                         busy
                       )(_ => Views.announce("Match cancelled."))
               }
-          else emptyNode
+          else emptyNode,
+          notificationsButton(summary)
         )
 
     /** What this player wants to hear about this one match, on the match's own row.
@@ -439,37 +444,42 @@ object MatchTables {
       * own refresh, or the cross-refresh a Start or Accept elsewhere fires -- and state made with the row silently
       * closed an open form and threw away the choices in it.
       */
-    private def matchNotifications(summary: MatchSummary): HtmlElement = {
+    private def notificationsButton(summary: MatchSummary): HtmlElement = {
         val NotificationDraft(shown, fetched, preferences, busy, saving, said) = notificationDraft(summary.matchId)
         // Opening the form starts it with nothing said, unless a save is still out: what that save says is the news.
         def open(): Unit = {
             if (!saving.now()) said.set(None)
             shown.set(true)
         }
+        button(
+          tpe := "button",
+          cls := "link",
+          // The button is the form's control, so it says whether the form is open -- in the announced state,
+          // not a second label, which would be read out as "Hide notifications, expanded". The form below it
+          // shows a sighted user, as on the tournament page's Edit.
+          aria.expanded <-- shown.signal,
+          // Not disabled while the form is fetched, which would drop the keyboard's focus.
+          aria.disabled <-- busy.signal,
+          child <-- busy.signal.map(if (_) span(cls := "spinner", aria.hidden := true) else emptyNode),
+          Buttons.matches.notifications,
+          onClick --> { _ =>
+              if (busy.now()) ()
+              else if (shown.now()) shown.set(false)
+              else if (fetched.now()) open()
+              else
+                  Store.run(ApiClient.matchNotifications(summary.gameId, summary.matchId), busy) { current =>
+                      preferences.set(current.asPreferences)
+                      fetched.set(true)
+                      open()
+                  }
+          }
+        )
+    }
+
+    /** The form [[notificationsButton]] opens, where the row has room for it; nothing while it is closed. */
+    private def notificationsForm(summary: MatchSummary): HtmlElement = {
+        val NotificationDraft(shown, _, preferences, _, saving, said) = notificationDraft(summary.matchId)
         div(
-          button(
-            tpe := "button",
-            cls := "link",
-            // The button is the form's control, so it says whether the form is open -- in the announced state,
-            // not a second label, which would be read out as "Hide notifications, expanded". The form below it
-            // shows a sighted user, as on the tournament page's Edit.
-            aria.expanded <-- shown.signal,
-            // Not disabled while the form is fetched, which would drop the keyboard's focus.
-            aria.disabled <-- busy.signal,
-            child <-- busy.signal.map(if (_) span(cls := "spinner", aria.hidden := true) else emptyNode),
-            Buttons.matches.notifications,
-            onClick --> { _ =>
-                if (busy.now()) ()
-                else if (shown.now()) shown.set(false)
-                else if (fetched.now()) open()
-                else
-                    Store.run(ApiClient.matchNotifications(summary.gameId, summary.matchId), busy) { current =>
-                        preferences.set(current.asPreferences)
-                        fetched.set(true)
-                        open()
-                    }
-            }
-          ),
           child <-- shown.signal.map {
               case false => emptyNode
               case true  =>
