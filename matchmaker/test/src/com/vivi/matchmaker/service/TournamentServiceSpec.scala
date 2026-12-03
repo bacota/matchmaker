@@ -248,6 +248,36 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assert(!asAdmin.settings.isFriendly, asAdmin)
     }
 
+    test("any player may make a competition rated, creating or editing one, in a game whose admins allow it") {
+        val (created, edited) = run(for {
+            f <- fixture(1)
+            _ <- TestSession.resource.use(session =>
+                new GameRepo[String](session).update(f.game.copy(canAnyoneMakeRated = true))
+            )
+            rated = request(f = f).copy(settings = request(f = f).settings.copy(isFriendly = false))
+            created <- tournaments.create(
+              gameId = f.game.gameId,
+              request = rated,
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            friendly <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            edited <- tournaments.update(
+              gameId = f.game.gameId,
+              tournamentId = friendly.tournamentId,
+              request = rated,
+              callerExternalId = f.owner.externalId
+            )
+        } yield (created, edited))
+        assert(!created.settings.isFriendly, created)
+        assert(!edited.settings.isFriendly, edited)
+    }
+
     test("only the owner may edit, start or stop a tournament") {
         val outcome = run(for {
             f <- fixture(1)

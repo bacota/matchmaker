@@ -643,6 +643,8 @@ object GameForm {
         val disabled = Var(existing.exists(!_.isActive))
         // Untrusted by default: handing an engine players' refresh tokens is the box an admin ticks.
         val trusted = Var(existing.exists(_.isTrusted))
+        // Only the game's admins make rated competitions until one of them ticks this.
+        val anyoneRates = Var(existing.exists(_.canAnyoneMakeRated))
         // Played without roles, by any number of players in a range: a tournament says how many each match seats.
         // The range as typed.
         val roleless = Var(existing.exists(_.isRoleless))
@@ -715,6 +717,22 @@ object GameForm {
                     tpe := "checkbox",
                     aria.describedBy := tipId,
                     controlled(checked <-- trusted.signal, onClick.mapToChecked --> trusted)
+                  )
+                )
+              )
+          }, {
+              val tipId = s"$formKey-anyone-rates-tip"
+              withTip(
+                id = tipId,
+                subject = Labels.game.anyoneMakesRated,
+                text = Tips.game.anyoneMakesRated
+              )(
+                label(
+                  s"${Labels.game.anyoneMakesRated} ",
+                  input(
+                    tpe := "checkbox",
+                    aria.describedBy := tipId,
+                    controlled(checked <-- anyoneRates.signal, onClick.mapToChecked --> anyoneRates)
                   )
                 )
               )
@@ -991,6 +1009,7 @@ object GameForm {
                         moveType = if (range.isDefined) MoveType.Simultaneous else moveType.now(),
                         maxTurns = turns,
                         isTrusted = trusted.now(),
+                        canAnyoneMakeRated = anyoneRates.now(),
                         roleBids = bids,
                         characterUrl = Option
                             .when(gameType.now() == GameType.Character)(characterUrl.now().trim)
@@ -1020,6 +1039,7 @@ object GameForm {
                               engineIdentity.set("")
                               characterUrl.set("")
                               trusted.set(false)
+                              anyoneRates.set(false)
                               roleless.set(false)
                               minPlayers.set("2")
                               maxPlayers.set("")

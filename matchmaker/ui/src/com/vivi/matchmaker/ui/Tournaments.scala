@@ -2075,7 +2075,8 @@ object Tournaments {
         // A new competition starts open to anybody, unless it was asked for from someone's page.
         def isNewInvitational = asked.isDefined
         val invitational = Var(existing.fold(isNewInvitational)(_.settings.isInvitational))
-        // Unticked for a new competition: an admin's is rated unless they tick it.
+        // Unticked for a new competition: one made by somebody who may make it rated -- an admin of the game, or
+        // anybody in a game whose admins allow it -- is rated unless they tick it.
         val friendly = Var(existing.fold(false)(_.settings.isFriendly))
         // Whether the creator of a new competition enters it as it is made. A challenge's creator always does, and is
         // not asked; a tournament's starts unticked, made for others to play unless the creator ticks it. With a
@@ -2215,7 +2216,8 @@ object Tournaments {
           // Anybody else, who is not shown the box, keeps what it was -- friendly, for a new competition.
           isFriendly = unlessLeftOut(
             key = "competition.friendly",
-            value = if (Store.isAdministering(game.gameId)) friendly.now() else s0.isFriendly,
+            value =
+                if (game.canAnyoneMakeRated || Store.isAdministering(game.gameId)) friendly.now() else s0.isFriendly,
             default = fresh.isFriendly
           ),
           isInvitational = unlessLeftOut(
@@ -2636,13 +2638,14 @@ object Tournaments {
             v = invitational,
             tip = tipOf("competition.invitational", Tips.competition.invitational)
           ),
-          // Only for an admin of the game, who alone may make a competition rated.
+          // Only for whoever may make a competition rated: an admin of the game, or anybody in a game whose admins
+          // allow it.
           child <-- Store.currentPlayer.flatMapSwitch {
               case Some(player) =>
                   Store
                       .administers(game.gameId, player)
                       .map(isAdmin =>
-                          if (!isAdmin) emptyNode
+                          if (!isAdmin && !game.canAnyoneMakeRated) emptyNode
                           else
                               checkbox(
                                 caption = labelOf("competition.friendly", Labels.competition.friendly),

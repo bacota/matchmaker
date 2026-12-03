@@ -209,7 +209,7 @@ class TournamentService[T](
                         _ <- repos.games[T].lockForShare(gameId)
                         game <- requireGame(repos, gameId)
                         _ <- IO.whenA(!request.settings.isFriendly)(
-                          requireGameAdmin(repos = repos, player = caller, game = game)
+                          requireCanMakeRated(repos = repos, player = caller, game = game)
                         )
                         model <- requireModel(repos = repos, gameId = gameId, id = request.tournamentModelId)
                         made <- createIn(
@@ -329,7 +329,7 @@ class TournamentService[T](
                                       settings = request.settings
                                     )
                                     _ <- IO.whenA(t.settings.isFriendly && !settings.isFriendly)(
-                                      requireGameAdmin(repos = repos, player = caller, game = game)
+                                      requireCanMakeRated(repos = repos, player = caller, game = game)
                                     )
                                     _ <- checkSettings(
                                       game = game,
@@ -1139,12 +1139,13 @@ class TournamentService[T](
         (!settings.isInvitational && s.tournament.status == TournamentStatus.Open)
     }
 
-    /* That `player` administers `game`: an overall admin, or one of the game's own. Their admin row is held FOR SHARE,
-     * so that losing it waits for what it is permitting to be written. */
-    private def requireGameAdmin(repos: Repos, player: Player, game: Game): IO[Unit] =
+    /* That `player` may make a competition of `game` whose matches are not friendly: anybody, in a game whose admins
+     * allow it (`Game.canAnyoneMakeRated`), and otherwise an overall admin or one of the game's own. Their admin row is
+     * held FOR SHARE, so that losing it waits for what it is permitting to be written. */
+    private def requireCanMakeRated(repos: Repos, player: Player, game: Game): IO[Unit] =
         for {
             allowed <-
-                if (player.isAdmin) IO.pure(true)
+                if (player.isAdmin || game.canAnyoneMakeRated) IO.pure(true)
                 else repos.gameAdmins.isAdminForShare(player.playerId, game.gameId)
             _ <- IO.raiseUnless(allowed)(
               UnauthorizedError(ErrorText.tournament.ratedNotAdmin(game.displayName))

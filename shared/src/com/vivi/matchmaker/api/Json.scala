@@ -165,6 +165,8 @@ object Json {
         maxTurns: Option[Int] = None,
         // Whether the engine is handed a player's refresh token. Defaulted to the safe answer.
         isTrusted: Boolean = false,
+        // Whether any player may make a competition whose matches are not friendly. Defaulted to admins only.
+        canAnyoneMakeRated: Boolean = false,
         // How players bid for the roles, absent for a game whose roles are not bid for.
         roleBids: Option[RoleBids] = None
     )
@@ -192,6 +194,7 @@ object Json {
             moveType = game.moveType,
             maxTurns = game.maxTurns,
             isTrusted = game.isTrusted,
+            canAnyoneMakeRated = game.canAnyoneMakeRated,
             roleBids = game.roleBids
           ),
       dto =>
@@ -214,6 +217,7 @@ object Json {
             moveType = dto.moveType,
             maxTurns = dto.maxTurns,
             isTrusted = dto.isTrusted,
+            canAnyoneMakeRated = dto.canAnyoneMakeRated,
             roleBids = dto.roleBids
           )
     )

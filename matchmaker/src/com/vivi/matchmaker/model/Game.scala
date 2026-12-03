@@ -216,6 +216,9 @@ case class Game(
      * to the engine's pages beside the ID token only when this is set. Not set for a new game until an
      * admin says so: an engine that is not trusted gets only the short-lived ID token. */
     isTrusted: Boolean = false,
+    /* Whether any player may make a competition of the game whose matches are not friendly. Only its admins may
+     * otherwise. Not set for a new game until an admin says so. */
+    canAnyoneMakeRated: Boolean = false,
     /* How the game's players bid for its roles as a match begins, `None` for a game whose roles are
      * not bid for. Defaulted, so a `game.json` without it reads as before. */
     roleBids: Option[RoleBids] = None
