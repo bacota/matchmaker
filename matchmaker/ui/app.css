@@ -1726,11 +1726,14 @@ h3[tabindex="-1"]:focus-visible {
   padding: 0;
 }
 
-/* Play, Refresh and Cancel, side by side where there is room and wrapping where there is not. */
+/* Play, Refresh, Cancel and Notifications, always together on one line: never broken across lines
+   one link at a time. The table makes the column wide enough for them; on a phone's card the group
+   moves to a line of its own when it does not fit beside the rest (`td.board` below). */
 .match-table td.board .controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   column-gap: 0.75rem;
+  white-space: nowrap;
 }
 
 /* The .detail lines in a cell -- "archive expired", under Review -- wrap between words here, not
@@ -1819,8 +1822,11 @@ h3[tabindex="-1"]:focus-visible {
     content: " friendly";
   }
 
+  /* Not shrunk with the other items: a card too narrow for the links beside the rest wraps the
+     whole group onto a line of its own, still at the right. */
   .match-table td.board {
     margin-left: auto;
+    flex: none;
   }
 
   .match-table tr.outcome td {
