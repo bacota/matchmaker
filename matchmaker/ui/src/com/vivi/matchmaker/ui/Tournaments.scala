@@ -174,31 +174,41 @@ object Tournaments {
     private def isChallenge(s: TournamentSummary): Boolean = s.tournament.tournamentModelId == challengeModelId
 
     /** One seat waiting on the caller to choose a role, or to state their preferences for roles bid for, as a row of
-      * "Your turn": the competition, by when, and the way to its page, where the choice is made. `showGame` names the
-      * game, for the main page's list of every game's.
+      * "Your turn": the competition, by when, and the way to its page, where the choice is made -- for preferences, the
+      * words "State your preferences" themselves, and otherwise a button. `showGame` names the game, for the main
+      * page's list of every game's.
       */
-    private[ui] def choiceRow(c: TournamentChoice, showGame: Boolean): HtmlElement =
+    private[ui] def choiceRow(c: TournamentChoice, showGame: Boolean): HtmlElement = {
+        def open(): Unit = Store.show(Store.Page.OneTournament(c.gameId, c.tournamentId))
+        val by = c.chooseBy.fold("")(by => s" · by ${when(by)}")
         li(
           cls := "row",
           div(cls := "title", if (showGame) s"${c.tournamentName} (${c.gameName})" else c.tournamentName),
-          div(
-            cls := "detail",
-            if (c.hasRoleBids) "State your preferences for roles to start the match"
-            else "Choose your role to start the match",
-            c.chooseBy.fold("")(by => s" · by ${when(by)}")
-          ),
-          button(
-            tpe := "button",
-            if (c.hasRoleBids) Buttons.tournaments.statePreferences
-            else Buttons.tournaments.chooseRole,
-            aria.label := (
-              if (c.hasRoleBids)
-                  Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName)
-              else Buttons.tournaments.chooseRoleNamed(competition = c.tournamentName)
-            ),
-            onClick --> (_ => Store.show(Store.Page.OneTournament(c.gameId, c.tournamentId)))
-          )
+          if (c.hasRoleBids)
+              div(
+                cls := "detail",
+                button(
+                  tpe := "button",
+                  cls := "link",
+                  Buttons.tournaments.statePreferences,
+                  aria.label := Buttons.tournaments.statePreferencesNamed(competition = c.tournamentName),
+                  onClick --> (_ => open())
+                ),
+                " for roles to start the match",
+                by
+              )
+          else
+              Seq(
+                div(cls := "detail", "Choose your role to start the match", by),
+                button(
+                  tpe := "button",
+                  Buttons.tournaments.chooseRole,
+                  aria.label := Buttons.tournaments.chooseRoleNamed(competition = c.tournamentName),
+                  onClick --> (_ => open())
+                )
+              )
         )
+    }
 
     /** The main page's tournament sections: the caller's tournaments. The seats waiting on them to choose a role are
       * under "Your turn" ([[MatchSections.dueSection]]).
