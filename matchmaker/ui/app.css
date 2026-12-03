@@ -439,6 +439,7 @@ ul {
    a glance rather than read one at a time. */
 .clock .who {
   min-width: 8rem;
+  margin-left: 0;
   color: var(--muted);
 }
 
