@@ -312,6 +312,10 @@ object MatchTables {
     private def archiveExpiredNote: HtmlElement =
         div(cls := "detail", "archive expired — friendly matches are kept for 30 days")
 
+    /* The match a countdown under its row is for, to be asked about once the turn runs out. */
+    private def owedOf(summary: MatchSummary): OwedMatch =
+        OwedMatch(gameId = summary.gameId, matchId = summary.matchId)
+
     /** A match it is the caller's turn in, on the "Your Turn" list: what it is, and the clock on that turn. Saying
       * "your turn" here would repeat the heading on every row.
       */
@@ -322,7 +326,7 @@ object MatchTables {
           div(cls := "detail", summary.description),
           if (summary.isFriendly) friendlyLabel() else emptyNode,
           matchParameters(summary),
-          summary.due.map(countdown).getOrElse(emptyNode),
+          summary.due.map(countdown(_, owedOf(summary))).getOrElse(emptyNode),
           timeLimitDetail(
             limit = summary.timeLimit,
             kind = summary.timeLimitKind,
@@ -348,10 +352,10 @@ object MatchTables {
           else waitingFor(summary),
           // The clock on the turn now being taken, whoever is taking it -- the more useful thing to
           // know about a match you cannot move in.
-          summary.turnDue.map(countdown).getOrElse(emptyNode),
+          summary.turnDue.map(countdown(_, owedOf(summary))).getOrElse(emptyNode),
           // Under a chess clock the deadline above is only half the story: it says when this turn
           // runs out, not how much either player has to last the rest of the match on.
-          if (summary.clocks.isEmpty) emptyNode else clockTable(summary.clocks),
+          if (summary.clocks.isEmpty) emptyNode else clockTable(summary.clocks, owedOf(summary)),
           // The rule behind that deadline, which the deadline itself does not give away: the same
           // "due" line comes of a per-turn limit and of a budget nearly spent, and they call for
           // opposite decisions.
@@ -636,7 +640,7 @@ object MatchTables {
       * distinction `PlayerClock.deadline` draws, and it is drawn there rather than here so the server and the page
       * cannot disagree about who is spending.
       */
-    private def clockTable(clocks: Seq[PlayerClock]): HtmlElement =
+    private def clockTable(clocks: Seq[PlayerClock], owed: OwedMatch): HtmlElement =
         ul(
           cls := "clocks",
           clocks.map { clock =>
@@ -644,7 +648,7 @@ object MatchTables {
                 cls := "clock",
                 span(cls := "who", clock.nickname),
                 clock.deadline match {
-                    case Some(deadline) => countdown(deadline)
+                    case Some(deadline) => countdown(deadline, owed)
                     // Said as a balance rather than as a countdown: "6:00 left" of a clock that is not
                     // running is a fact, and it stays true until this player moves again.
                     case None => span(cls := "detail", Format.remaining(clock.remaining.toMillis))

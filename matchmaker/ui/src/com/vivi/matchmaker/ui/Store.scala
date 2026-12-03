@@ -2086,6 +2086,33 @@ object Store {
         )
     }
 
+    /* The turns whose running out has been asked about, by match and deadline, in the sign-in that asked: each at most
+     * once, however many rows show it -- "Your Turn" and "Current Matches" both do -- and however often they are drawn
+     * again. A plain `var`, like `owedToAsk`: nothing renders it. */
+    private var ranOutAsked: Set[(OwedMatch, java.time.Instant)] = Set.empty
+    private var ranOutAskedIn: Int = 0
+
+    /** A turn's deadline passed while its countdown was on screen: the engine check (`checkOwed`) asked about the
+      * match, which enforces the clock -- the forfeit is the server's to decide, on the database's clock -- and whose
+      * answer brings the main page's lists, so a match that ended moves from "Your Turn" and "Current Matches" to
+      * "Recently Completed".
+      *
+      * Set off by the clock rather than by an answer or a render: [[Views.countdown]] calls it when it sees its own
+      * countdown cross zero, never for a row drawn already overdue, so a list redrawn by the check's answer cannot ask
+      * again. Asked once per match and deadline all the same.
+      */
+    private[ui] def turnRanOut(owed: OwedMatch, deadline: java.time.Instant): Unit = {
+        val signIn = currentSignIn
+        if (ranOutAskedIn != signIn) {
+            ranOutAsked = Set.empty
+            ranOutAskedIn = signIn
+        }
+        if (signedIn.now() && !ranOutAsked.contains((owed, deadline))) {
+            ranOutAsked += ((owed, deadline))
+            checkOwed(Owed(running = Seq(owed)))
+        }
+    }
+
     /** The finished matches and their results together: `showCompleted` brings a window's result tables with it. */
     def reloadCompleted(): Future[Unit] =
         completedAsked.now().fold(Future.unit) { list =>
