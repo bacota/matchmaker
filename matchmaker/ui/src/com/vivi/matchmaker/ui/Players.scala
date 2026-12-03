@@ -219,7 +219,7 @@ object Players {
                       id = freshTipId("record-tip"),
                       subject = "record",
                       text = Tips.character.record
-                    )(p(cls := "character-record", "Record: ", Ratings.recordText(profile.record))),
+                    )(p(cls := "character-record", "Record: ", Ratings.recordText(profile.record, forfeits = true))),
                     if (profile.description.trim.isEmpty) emptyNode
                     else p(cls := "character-description", profile.description)
                   )

@@ -603,14 +603,14 @@ object Ratings {
     private def notRanked: HtmlElement =
         span(span(aria.hidden := true, "—"), span(cls := "sr-only", "not ranked yet"))
 
-    /** A player's win–loss–draw record, as the rankings show it: "12 (2)–5 (1)–3", the numbers in parentheses the wins
-      * and losses that came by forfeit, and left out when there are none. Said in words to a screen reader, which would
-      * otherwise read the dashes and parentheses as punctuation.
+    /** A player's win–loss–draw record: "12–5–3" as the rankings show it, or with `forfeits` "12 (2)–5 (1)–3", the
+      * numbers in parentheses the wins and losses that came by forfeit, left out when there are none. Said in words to
+      * a screen reader, which would otherwise read the dashes and parentheses as punctuation.
       */
-    private[ui] def recordText(r: MatchRecord): HtmlElement = {
-        def byForfeit(n: Int) = if (n > 0) s" ($n)" else ""
+    private[ui] def recordText(r: MatchRecord, forfeits: Boolean = false): HtmlElement = {
+        def byForfeit(n: Int) = if (forfeits && n > 0) s" ($n)" else ""
         def count(n: Int, one: String, many: String) = s"$n ${if (n == 1) one else many}"
-        def spoken(said: String, forfeits: Int) = said + (if (forfeits > 0) s", $forfeits by forfeit" else "")
+        def spoken(said: String, n: Int) = said + (if (forfeits && n > 0) s", $n by forfeit" else "")
         // The words as text a screen reader reads in place of the figures, rather than as an `aria-label`, which it
         // ignores on a span.
         span(
