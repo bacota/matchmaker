@@ -410,6 +410,7 @@ class MatchService(
                   // A fact about the match, so it is the same on every row of it and comes off the
                   // first like the rest of them.
                   publicUrl = first.publicUrl,
+                  hasPlayUrl = first.hasPlayUrl,
                   isFriendly = first.isFriendly,
                   archivedAt = first.archivedAt,
                   isArchiveExpired = first.isArchiveExpired,

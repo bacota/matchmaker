@@ -128,6 +128,8 @@ class MatchServiceSpec extends PropertySuite {
         /* What the engine answered with when it created the game, for the tests about the Watch link.
          * Null in the database for a match that is not public, which is the engine's own rule. */
         publicUrl: Option[String] = None,
+        /* Where a player plays it: `None` for a match its engine has not yet answered the create of. */
+        playUrl: Option[String] = None,
         /* Whether this player's own seat is finished, which is normally whether the match is -- but
          * not always: a player can be out of a match that is still being played, and the lists on
          * their page split on the seat. */
@@ -149,7 +151,8 @@ class MatchServiceSpec extends PropertySuite {
               timeLimit = None,
               settings = settings,
               isPublic = isPublic,
-              publicUrl = publicUrl
+              publicUrl = publicUrl,
+              playUrl = playUrl
             )
             _ <- TestMatches.writeMatch(session = session, m = made, owner = tournamentOwner.getOrElse(player.playerId))
             _ <- TestMatches
@@ -928,6 +931,45 @@ class MatchServiceSpec extends PropertySuite {
                     } yield seen.find(_.matchId == watchableId).flatMap(_.publicUrl).contains(url) &&
                         seen.find(_.matchId == plainId).exists(_.publicUrl.isEmpty) &&
                         mine.find(_.matchId == watchableId).flatMap(_.publicUrl).contains(url)
+                }
+                result.timeout(15.seconds).unsafeRunSync()
+        }
+    }
+
+    /* A match is listed from its start, which is written before its engine is asked to create the game: until the
+     * engine answers, the row says it is being created rather than offer a Play with nowhere to go. */
+    property("the running and due lists say whether the engine has answered with a play url yet") {
+        forAll(genUniqueString, genUniqueString, Generators.genMatchId, Generators.genMatchId) {
+            (nickname, externalId, createdId, creatingId) =>
+                val result = TestSession.resource.use { session =>
+                    for {
+                        prepared <- setup(session = session, nickname = nickname, externalId = externalId)
+                        (player, game, character) = prepared
+                        _ <- addMatch(
+                          session = session,
+                          player = player,
+                          game = game,
+                          character = character,
+                          mid = createdId,
+                          completedAt = None,
+                          pending = true,
+                          playUrl = Some(s"http://engine.test/matches/$createdId/play")
+                        )
+                        _ <- addMatch(
+                          session = session,
+                          player = player,
+                          game = game,
+                          character = character,
+                          mid = creatingId,
+                          completedAt = None,
+                          pending = true
+                        )
+                        running <- matchService.running(externalId, GameScope.All).map(_.matches)
+                        due <- matchService.due(externalId, GameScope.All)
+                    } yield Seq(running, due).forall { list =>
+                        list.find(_.matchId == createdId).exists(_.hasPlayUrl) &&
+                        list.find(_.matchId == creatingId).exists(!_.hasPlayUrl)
+                    }
                 }
                 result.timeout(15.seconds).unsafeRunSync()
         }

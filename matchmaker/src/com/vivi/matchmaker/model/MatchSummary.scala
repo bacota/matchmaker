@@ -70,6 +70,10 @@ case class MatchSummary(
     // deliberately not on a summary at all, since a player's own row asks for the match when it
     // needs one.
     publicUrl: Option[String] = None,
+    // Whether the engine has answered with this match's play url yet, on the caller's own running and due lists: a
+    // match is listed from its start, written before its engine is asked to create the game, and until the engine
+    // answers there is nothing for Play to open. False on every other list, which offers no Play.
+    hasPlayUrl: Boolean = false,
     // Whether the match is friendly. Every match is, unless a game's admin says otherwise.
     isFriendly: Boolean = true,
     // When the match's archive was confirmed, as on `Match`.

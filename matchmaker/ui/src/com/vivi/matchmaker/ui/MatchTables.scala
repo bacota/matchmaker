@@ -385,16 +385,26 @@ object MatchTables {
           cls := "controls",
           // The play url lives on the match rather than the summary, and is the game engine's,
           // not matchmaker's — so it is fetched when asked for and opened directly.
-          busyButton(label = Buttons.matches.play, classes = Some("link")) { busy =>
-              // Signed in, as "Review game" is.
-              Store.runSignedIn(ApiClient.matchDetail(summary.gameId, summary.matchId), busy) { m =>
-                  m.playUrl match {
-                      case Some(url) =>
-                          openSignedIn(url = url, gameId = summary.gameId, isTrusted = Store.isTrusted(summary.gameId))
-                      case None => Store.reportProblem(ErrorText.matchView.noPlayUrl)
+          if (summary.hasPlayUrl)
+              busyButton(label = Buttons.matches.play, classes = Some("link")) { busy =>
+                  // Signed in, as "Review game" is.
+                  Store.runSignedIn(ApiClient.matchDetail(summary.gameId, summary.matchId), busy) { m =>
+                      m.playUrl match {
+                          case Some(url) =>
+                              openSignedIn(
+                                url = url,
+                                gameId = summary.gameId,
+                                isTrusted = Store.isTrusted(summary.gameId)
+                              )
+                          // Only if the url was taken away after the list was read: a match put back to be created
+                          // again.
+                          case None => Store.reportProblem(ErrorText.matchView.noPlayUrl)
+                      }
                   }
               }
-          },
+          // The engine is still creating the game: there is nowhere for Play to go yet. `Store.pollCreating`, mounted
+          // with the app, asks again for the list until the url is there, and this row is drawn afresh with Play.
+          else span(cls := "detail creating", "Creating the match…"),
           // Step 4 of the engine flow: any participant may ask matchmaker to re-check with the
           // engine, which is what recovers from a callback that never arrived.
           // Its answer carries the main page's lists, the running matches among them, as they stand after it.

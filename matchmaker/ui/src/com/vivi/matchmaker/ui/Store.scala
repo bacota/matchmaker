@@ -2050,6 +2050,37 @@ object Store {
           running => active.set(running.matches)
         )
 
+    /** Asks again for the lists that show a match still being created -- listed, its engine not yet having answered
+      * with its play url -- every few seconds while there is one, so that its row's "Creating the match…" turns into
+      * Play by itself. Mounted once, on the app (`Views.app`), never on a row or a list that its own answer redraws.
+      *
+      * The engine is given 25 seconds to create a game, after which the match is put back to be created again and
+      * leaves the list; [[creatingPolls]] asks are a minute and a half, past which something else is wrong and the
+      * section's ↻ is there. Each list asked through its own route, so it goes through the same `Coalescer` as its ↻,
+      * and only the list that holds such a match is asked for: in practice Current Matches alone, since a seat is not
+      * made pending until after the urls are written.
+      */
+    def pollCreating: Binder[Element] = {
+        def isCreating(list: Seq[MatchSummary]) = list.exists(!_.hasPlayUrl)
+        val creating = active.signal
+            .combineWith(due.signal)
+            .map((running, owed) => (isCreating(running), isCreating(owed)))
+            .distinct
+        creating.flatMapSwitch {
+            case (false, false) => EventStream.empty
+            case lists          =>
+                // The first tick is at once, on the answer that showed the match; skipped, so the first ask is a
+                // wait after it.
+                EventStream.periodic(creatingPollMs).filter(n => n > 0 && n <= creatingPolls).mapTo(lists)
+        } --> { (isRunning, isDue) =>
+            if (isRunning) reloadActive()
+            if (isDue) reloadDue()
+        }
+    }
+
+    private val creatingPollMs = 3000
+    private val creatingPolls = 30
+
     /* What `checkOwed` has been asked about and not yet sent, by the sign-in that asked: merged until the follow-up
      * starts, and never carried over to the next player. A plain `var`, like `latestAsk`: nothing renders it. */
     private var owedToAsk: Owed = Owed.none

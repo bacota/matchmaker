@@ -421,7 +421,9 @@ class MatchRepo(session: Session[IO]) {
                  -- minutes rather than every hour, as the completed list asks: a match still listed as
                  -- running is one its players are waiting on.
                  m.status_url,
-                 m.status_url IS NOT NULL AND (m.results_asked_at IS NULL OR m.results_asked_at < now() - interval '5 minutes')
+                 m.status_url IS NOT NULL AND (m.results_asked_at IS NULL OR m.results_asked_at < now() - interval '5 minutes'),
+                 -- Whether its engine has answered with a play url yet: see `MatchSeatRow`.
+                 m.play_url IS NOT NULL
           FROM participant p
           JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
           JOIN tournament tn ON tn.game_id = m.game_id AND tn.tournament_id = m.tournament_id
@@ -458,9 +460,9 @@ class MatchRepo(session: Session[IO]) {
           -- with no deadline do not crowd out ones that have one; then by seat, so a match's
           -- rows arrive together and in a stable order.
           ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow *: (text.opt *: bool))
-            .map((row, statusUrl, isResultsAskable) =>
-                toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable)
+            .query(seatRow *: (text.opt *: bool *: bool))
+            .map((row, statusUrl, isResultsAskable, hasPlayUrl) =>
+                toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable, hasPlayUrl = hasPlayUrl)
             )
 
     /* The player's running seats in the matches named, unnested as (game, match) pairs, in the games the scope allows:
@@ -472,9 +474,9 @@ class MatchRepo(session: Session[IO]) {
             AND m.completed_at IS NULL AND NOT m.is_cancelled AND ${SkunkCodecs.inGameScope("p.game_id")}
             AND (p.game_id, p.match_id) IN (SELECT * FROM unnest(${_int4}, ${_int8}))
           ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow *: (text.opt *: bool))
-            .map((row, statusUrl, isResultsAskable) =>
-                toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable)
+            .query(seatRow *: (text.opt *: bool *: bool))
+            .map((row, statusUrl, isResultsAskable, hasPlayUrl) =>
+                toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable, hasPlayUrl = hasPlayUrl)
             )
 
     /* What both reads of the player's finished seats select, and the joins that give it: every seat of each match, beside
@@ -652,7 +654,9 @@ class MatchRepo(session: Session[IO]) {
                  -- which list the match is being read for.
                  m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
                  m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
-                 seat_cp.character_id, seat_char.name
+                 seat_cp.character_id, seat_char.name,
+                 -- Whether its engine has answered with a play url yet: see `MatchSeatRow`.
+                 m.play_url IS NOT NULL
           FROM participant p
           JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
           JOIN tournament tn ON tn.game_id = m.game_id AND tn.tournament_id = m.tournament_id
@@ -671,7 +675,8 @@ class MatchRepo(session: Session[IO]) {
           WHERE m.start IS NOT NULL AND p.player_id = $playerId AND p.is_pending AND m.completed_at IS NULL AND NOT m.is_cancelled
             AND ${SkunkCodecs.inGameScope("p.game_id")}
           ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow)
+            .query(seatRow *: bool)
+            .map((row, hasPlayUrl) => toSeatRow(row).copy(hasPlayUrl = hasPlayUrl))
 
     /** Every match the player is in that is still running, most urgent first, one row per seat. */
     def listActiveForPlayer(playerId: PlayerId, games: GameScope): IO[List[MatchSeatRow]] =
@@ -867,7 +872,7 @@ class MatchRepo(session: Session[IO]) {
 
     /** The running matches in which it is this player's turn, one row per seat. */
     def listDueForPlayer(playerId: PlayerId, games: GameScope): IO[List[MatchSeatRow]] =
-        session.execute(selectDueForPlayer)((playerId, games)).map(_.map(toSeatRow))
+        session.execute(selectDueForPlayer)((playerId, games))
 
     /* Still its own query rather than more joined columns, because unlike whose turn it is this
      * really is an aggregate: a seat's balance is a sum over every turn it has taken, and joining
@@ -1102,7 +1107,12 @@ object MatchRepo {
         // most hourly; a running one whether it has ended, every five minutes. The lists only report it; the asking is
         // `POST /me/matches/check`'s.
         statusUrl: Option[String] = None,
-        isResultsAskable: Boolean = false
+        isResultsAskable: Boolean = false,
+        // On the caller's running and due lists only: whether the engine has answered with the match's play url. A
+        // match is listed from its start, which is written before its engine is asked to create the game, so for the
+        // seconds that takes it has none, and the list says it is being created rather than offer a Play that cannot
+        // go anywhere. Whether, not what: the url itself is the match's, fetched when Play is pressed.
+        hasPlayUrl: Boolean = false
     )
 
     /** One of a game's parameters, with every value it may take: what a match's settings are resolved against.
