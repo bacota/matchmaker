@@ -2086,29 +2086,50 @@ object Store {
         )
     }
 
-    /* The turns whose running out has been asked about, by match and deadline, in the sign-in that asked: each at most
-     * once, however many rows show it -- "Your Turn" and "Current Matches" both do -- and however often they are drawn
-     * again. A plain `var`, like `owedToAsk`: nothing renders it. */
-    private var ranOutAsked: Set[(OwedMatch, java.time.Instant)] = Set.empty
-    private var ranOutAskedIn: Int = 0
+    /* The turns this sign-in has seen running and asked about, by match and deadline. Kept here rather than on the
+     * countdown, because the row a countdown is on is rebuilt by every answer that commits its list: a match whose
+     * clock crossed zero just before another match's check answered would be redrawn already overdue, and a countdown
+     * that held what it had seen itself would have forgotten the crossing. Plain `var`s, like `owedToAsk`: nothing
+     * renders them. */
+    private var turnsSeenRunning: Set[(OwedMatch, java.time.Instant)] = Set.empty
+    private var ranOutAsks: Map[(OwedMatch, java.time.Instant), Int] = Map.empty
+    private var turnsWatchedIn: Int = 0
 
-    /** A turn's deadline passed while its countdown was on screen: the engine check (`checkOwed`) asked about the
-      * match, which enforces the clock -- the forfeit is the server's to decide, on the database's clock -- and whose
-      * answer brings the main page's lists, so a match that ended moves from "Your Turn" and "Current Matches" to
-      * "Recently Completed".
-      *
-      * Set off by the clock rather than by an answer or a render: [[Views.countdown]] calls it when it sees its own
-      * countdown cross zero, never for a row drawn already overdue, so a list redrawn by the check's answer cannot ask
-      * again. Asked once per match and deadline all the same.
-      */
-    private[ui] def turnRanOut(owed: OwedMatch, deadline: java.time.Instant): Unit = {
-        val signIn = currentSignIn
-        if (ranOutAskedIn != signIn) {
-            ranOutAsked = Set.empty
-            ranOutAskedIn = signIn
+    private def turnsWatchedFor(signIn: Int): Unit =
+        if (turnsWatchedIn != signIn) {
+            turnsSeenRunning = Set.empty
+            ranOutAsks = Map.empty
+            turnsWatchedIn = signIn
         }
-        if (signedIn.now() && !ranOutAsked.contains((owed, deadline))) {
-            ranOutAsked += ((owed, deadline))
+
+    /* How long past zero on the browser's clock the engine check is asked about a turn, the first time and the last.
+     * The server compares the deadline with the database's clock, which a browser's may run a little ahead of: asked
+     * too soon, the check finds nobody overdue yet and the row stays where it is. A countdown still on screen at the
+     * second mark is a turn the first check found running, and is asked about once more. */
+    private val RanOutAskAfterMillis = Seq(3000L, 30000L)
+
+    /** A countdown on screen saw its turn still running: once that turn runs out, [[turnOverdue]] asks about it. */
+    private[ui] def turnRunning(owed: OwedMatch, deadline: java.time.Instant): Unit = {
+        turnsWatchedFor(currentSignIn)
+        turnsSeenRunning += ((owed, deadline))
+    }
+
+    /** A countdown on screen shows its turn `overdueMillis` past its deadline. If this sign-in saw that turn running --
+      * on this row or on one it replaced -- the engine check (`checkOwed`) is asked about the match, which enforces the
+      * clock -- the forfeit is the server's to decide, on the database's clock -- and whose answer brings the main
+      * page's lists, so a match that ended moves from "Your Turn" and "Current Matches" to "Recently Completed".
+      *
+      * Set off by the clock rather than by an answer: a turn first drawn already overdue asks nothing, since the lists
+      * that drew it reported it to the same check themselves. Asked at most once per mark in `RanOutAskAfterMillis`, by
+      * match and deadline, however many rows show the match and however often they are drawn again.
+      */
+    private[ui] def turnOverdue(owed: OwedMatch, deadline: java.time.Instant, overdueMillis: Long): Unit = {
+        turnsWatchedFor(currentSignIn)
+        val turn = (owed, deadline)
+        val asked = ranOutAsks.getOrElse(turn, 0)
+        val isDue = RanOutAskAfterMillis.lift(asked).exists(overdueMillis >= _)
+        if (signedIn.now() && turnsSeenRunning.contains(turn) && isDue) {
+            ranOutAsks = ranOutAsks.updated(turn, asked + 1)
             checkOwed(Owed(running = Seq(owed)))
         }
     }

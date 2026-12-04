@@ -629,27 +629,21 @@ object Views {
       * clock is minutes out will show a countdown that is minutes out with it. The server's own comparison is the one
       * that decides a forfeit; this is a reading of it, and it is not what anybody is judged by.
       *
-      * `owed` is the match whose turn this is. Seen to run out, a few seconds past zero on this clock, the countdown
-      * has the server asked about it ([[Store.turnRanOut]]), which forfeits the match and moves it to the completed
-      * list. Only on a crossing seen while mounted: a row drawn already overdue asks nothing, since the lists that drew
-      * it reported it to the same check themselves, and a row redrawn by that check's answer must not ask again.
+      * `owed` is the match whose turn this is. Its crossing zero is reported to the store, which asks the server about
+      * it ([[Store.turnOverdue]]) and so forfeits the match and moves it to the completed list. What the countdown has
+      * seen is kept there, not here: the row is rebuilt by every answer that commits its list.
       */
     private[ui] def countdown(deadline: java.time.Instant, owed: OwedMatch): HtmlElement = {
         // Ticks only while the row is on screen: Laminar starts the stream when the element mounts
         // and stops it when it goes, so a list that has been navigated away from costs nothing.
         val remaining =
             EventStream.periodic(1000).toSignal(0).map(_ => deadline.toEpochMilli - System.currentTimeMillis())
-        // Whether this element has seen the clock still running, which is what makes reaching zero a crossing.
-        var hasSeenRunning = false
         div(
           cls := "due",
           cls("overdue") <-- remaining.map(_ <= 0),
           remaining --> { left =>
-              if (left > 0) hasSeenRunning = true
-              else if (hasSeenRunning && left <= -RanOutGraceMillis) {
-                  hasSeenRunning = false
-                  Store.turnRanOut(owed = owed, deadline = deadline)
-              }
+              if (left > 0) Store.turnRunning(owed = owed, deadline = deadline)
+              else Store.turnOverdue(owed = owed, deadline = deadline, overdueMillis = -left)
           },
           span(
             aria.hidden := true,
@@ -658,11 +652,6 @@ object Views {
           span(cls := "sr-only", s"due ${Format.instant(deadline)}")
         )
     }
-
-    /* How long past zero on the browser's clock a countdown waits before asking whether the turn ran out. The
-     * server compares the deadline with the database's clock, which a browser's may run a little ahead of: asked
-     * too soon, the check finds nobody overdue yet and the row stays where it is. */
-    private val RanOutGraceMillis = 3000L
 
     /** A captioned text field whose explanation is a tip beside it rather than a line under it: [[withTip]] around a
       * `label.field`, with the input pointed at the tip so that it is read out with the field. Just the field while
