@@ -18,14 +18,20 @@ import EngineJson.given
   * A call with no key is made without one, which is what makes a local stub engine work with no setup at all; a
   * *deployed* engine would answer 401, so the missing key is reported here instead, where what is actually missing can
   * be said.
+  *
+  * Creating a game is given longer than the other calls: it is the call most likely to land on an engine that has been
+  * idle, and a cold engine has been seen to take nine seconds to make a game, which with the connection's own setup ran
+  * past ten. An answer lost that way costs a retry, though the engine made the game. Twenty-five seconds stays under
+  * API Gateway's 29-second limit on the API function, which creates a challenge's game while its caller waits.
   */
 class HttpGameEngineClient(
     timeout: Duration = Duration.ofSeconds(10),
+    createTimeout: Duration = Duration.ofSeconds(25),
     httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
 ) extends GameEngineClient {
 
     def createGame(gameUrl: String, apiKey: Option[String], request: CreateGameRequest): IO[CreateGameResponse] =
-        send(method = "POST", url = gameUrl, key = apiKey, body = Some(write(request)))
+        send(method = "POST", url = gameUrl, key = apiKey, body = Some(write(request)), within = createTimeout)
             .map(parse[CreateGameResponse](gameUrl, _))
 
     def status(statusUrl: String, apiKey: Option[String], since: Option[Instant] = None): IO[GameStatusResponse] = {
@@ -57,14 +63,20 @@ class HttpGameEngineClient(
                 throw GameEngineError(s"unreadable response from game engine at $url: ${e.getMessage}", e)
         }
 
-    private def send(method: String, url: String, key: Option[String], body: Option[String]): IO[String] =
+    private def send(
+        method: String,
+        url: String,
+        key: Option[String],
+        body: Option[String],
+        within: Duration = timeout
+    ): IO[String] =
         IO(URI.create(url)).flatMap { uri =>
             val host = Option(uri.getHost).getOrElse("")
 
             val headers =
                 body.map(_ => "content-type" -> "application/json").toMap ++ key.map(ApiKeys.Header -> _)
 
-            val builder = HttpRequest.newBuilder(uri).timeout(timeout)
+            val builder = HttpRequest.newBuilder(uri).timeout(within)
             headers.foreach((name, value) => builder.header(name, value))
 
             val request = body match {

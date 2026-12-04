@@ -453,9 +453,10 @@ variable "ending_max_concurrency" {
 
 variable "ending_max_receive_count" {
   description = <<-EOT
-    How many times a match's ending is tried before it is moved to the dead-letter queue. Tries are
-    the queue's visibility timeout apart -- an hour and a half -- so ten is fifteen hours.
+    How many times a match's ending is tried before it is moved to the dead-letter queue. Tries
+    back off from a minute, doubling up to the queue's visibility timeout of an hour and a half
+    (ending.Handler.backoff), so sixteen is about fourteen hours.
   EOT
   type        = number
-  default     = 10
+  default     = 16
 }

@@ -272,7 +272,8 @@ When a match ends, the API function puts its id on the `matchmaker-<env>-match-e
 `matchmaker-<env>-ending` drains it: it prompts the match's engine to archive it if the engine has
 not, tells the engine of a cancel, and places the match's players on the game's leaderboard.
 (Ratings move in the API call that ends the match; only the places they earn follow here.) Whatever is still owed is delivered again after
-the queue's visibility timeout, and after the last try lands in the `-dlq` queue beside it; see
+a backoff -- a minute, doubling up to the queue's visibility timeout of an hour and a half -- and after the last try
+lands in the `-dlq` queue beside it; see
 `EndingService` and `terraform/modules/api/ending.tf`.
 
 ## Engine urls

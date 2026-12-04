@@ -30,10 +30,12 @@ locals {
 resource "aws_sqs_queue" "match_ended" {
   name = "${local.name}-match-ended"
 
-  # The interval between tries of a match still owed something. Six times the function's timeout,
-  # as AWS recommends for a queue a function drains, and as the mail queue has: an hour and a half.
-  # A match that finished moments ago is owed its archive while its engine makes it, so the first
-  # try usually finds that done; one that does not waits for the next.
+  # How long a message being settled stays hidden: six times the function's timeout, as AWS
+  # recommends for a queue a function drains, and as the mail queue has -- an hour and a half. It
+  # is also the longest wait between tries. A message still owed something has its own visibility
+  # set before it is given back, backing off from a minute and doubling up to this
+  # (ending.Handler.backoff, which names this as lastRetry), so a match whose engine was merely
+  # cold is tried again a minute later. A message whose visibility could not be set waits this.
   visibility_timeout_seconds = local.ending_timeout_s * 6
 
   # Fourteen days, the most there is: enough to outlast every try, and an outage of the database
@@ -42,8 +44,8 @@ resource "aws_sqs_queue" "match_ended" {
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.match_ended_dead_letter.arn
-    # Ten tries an hour and a half apart: fifteen hours for an engine to come back. An engine that
-    # does not archive at all lands every match of its game here.
+    # Sixteen tries, backing off from a minute to an hour and a half: about fourteen hours for an
+    # engine to come back. An engine that does not archive at all lands every match of its game here.
     maxReceiveCount = var.ending_max_receive_count
   })
 }
@@ -55,8 +57,9 @@ resource "aws_sqs_queue" "match_ended_dead_letter" {
   message_retention_seconds = 1209600
 }
 
-/* Sending, for the API function, and receiving, for the event source mapping that polls as the same
- * role -- one role for both, as the bounce function shares it, for the reason given there. */
+/* Sending, for the API function; receiving, for the event source mapping that polls as the same
+ * role; and setting a failed message's next try, for the ending function -- one role for all three,
+ * as the bounce function shares it, for the reason given there. */
 data "aws_iam_policy_document" "match_ended" {
   statement {
     actions   = ["sqs:SendMessage"]
@@ -68,6 +71,8 @@ data "aws_iam_policy_document" "match_ended" {
       "sqs:ReceiveMessage",
       "sqs:DeleteMessage",
       "sqs:GetQueueAttributes",
+      # The handler sets a failed message's next try (ending.Handler.retryLater).
+      "sqs:ChangeMessageVisibility",
     ]
     resources = [aws_sqs_queue.match_ended.arn]
   }
