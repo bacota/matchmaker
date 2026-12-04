@@ -55,7 +55,9 @@ object MatchSections {
           refreshing = refreshingDue,
           // Both of its lists in one request.
           reload = () => Store.reloadListed(Seq(Listed.Due, Listed.TournamentChoices)),
-          subsection = false
+          subsection = false,
+          // A match whose turn runs out leaves this list by itself.
+          keepsFocus = true
         )(
           listing(waiting, isLoading)(
             p(
@@ -84,7 +86,9 @@ object MatchSections {
           heading = Headings.matches.current,
           refreshing = refreshingActive,
           reload = () => Store.reloadActive(),
-          subsection = false
+          subsection = false,
+          // A match whose turn runs out leaves this list by itself.
+          keepsFocus = true
         )(
           listing(Store.active.signal.map(matchesIn(game)), Store.loading(Store.Fetch.Active))(
             p(

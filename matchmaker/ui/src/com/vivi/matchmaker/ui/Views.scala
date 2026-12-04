@@ -165,11 +165,15 @@ object Views {
         reload: () => Future[Unit],
         subsection: Boolean,
         /** What the section is, as a tip beside its heading ([[withTip]]): the tip's id, and its text. */
-        tip: Option[(String, String)] = None
+        tip: Option[(String, String)] = None,
+        /** Whether the focus goes to the heading when the row that had it is taken out of the list ([[keepingFocus]]).
+          */
+        keepsFocus: Boolean = false
     )(content: Modifier[HtmlElement]*): HtmlElement = {
         val title = if (subsection) h3(heading) else h2(heading)
         sectionTag(
           cls := "refreshable",
+          if (keepsFocus) keepingFocus(title) else emptyMod,
           cls("refreshing") <-- refreshing.signal,
           div(
             cls := "section-head",
@@ -196,6 +200,59 @@ object Views {
           )
         )
     }
+
+    /** Takes the focus to `heading` when the element that had it inside this section is taken out of it: a row moved to
+      * another list by an answer nobody pressed for -- a turn that ran out moves its match from "Your Turn" and
+      * "Current Matches" to "Recently Completed" -- would otherwise leave a keyboard at the top of the document.
+      *
+      * Only when the focus was in this section and has fallen ([[hasFocusFallen]]), so a player who has moved it
+      * elsewhere is not pulled back. A focus that left by the player's own doing -- a click on nothing, which also
+      * gives the focus to nobody -- is told from one taken out with its element by whether that element is still in the
+      * page.
+      */
+    private def keepingFocus(heading: HtmlElement): Modifier[HtmlElement] =
+        inContext[HtmlElement] { section =>
+            var hadFocus = false
+            val watching = new dom.MutationObserver((_, _) =>
+                if (hadFocus && hasFocusFallen) {
+                    heading.ref.setAttribute("tabindex", "-1")
+                    heading.ref.focus()
+                }
+            )
+            Seq(
+              onFocusIn --> (_ => hadFocus = true),
+              onFocusOut --> { event =>
+                  event.relatedTarget match {
+                      case next: dom.Node if section.ref.contains(next) => ()
+                      case _: dom.Node                                  => hadFocus = false
+                      // To nobody: either the player let go of it or its element was taken out. Told apart a turn
+                      // later, once the element is gone if it is going.
+                      case _ =>
+                          val left = event.target
+                          dom.window.setTimeout(
+                            () =>
+                                left match {
+                                    case node: dom.Node if node.isConnected => hadFocus = false
+                                    case _                                  => ()
+                                },
+                            0
+                          )
+                  }
+              },
+              onMountUnmountCallback(
+                _ => watching.observe(section.ref, new dom.MutationObserverInit { childList = true; subtree = true }),
+                _ => {
+                    watching.disconnect()
+                    hadFocus = false
+                }
+              )
+            )
+        }
+
+    /* Not among Laminar's event props: the focus arriving in or leaving anything inside an element, which `focus` and
+     * `blur` are not told of. */
+    private val onFocusIn = eventProp[dom.FocusEvent]("focusin")
+    private val onFocusOut = eventProp[dom.FocusEvent]("focusout")
 
     /** How long the dimming is held for, whether or not the request takes that long. Short enough not to be in the way,
       * long enough to be seen.
