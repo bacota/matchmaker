@@ -2092,6 +2092,7 @@ object Store {
      * that held what it had seen itself would have forgotten the crossing. Plain `var`s, like `owedToAsk`: nothing
      * renders them. */
     private var turnsSeenRunning: Set[(OwedMatch, java.time.Instant)] = Set.empty
+    /* By turn, how many marks of `RanOutAsks.AfterMillis` its asks have used. */
     private var ranOutAsks: Map[(OwedMatch, java.time.Instant), Int] = Map.empty
     private var turnsWatchedIn: Int = 0
 
@@ -2101,12 +2102,6 @@ object Store {
             ranOutAsks = Map.empty
             turnsWatchedIn = signIn
         }
-
-    /* How long past zero on the browser's clock the engine check is asked about a turn, the first time and the last.
-     * The server compares the deadline with the database's clock, which a browser's may run a little ahead of: asked
-     * too soon, the check finds nobody overdue yet and the row stays where it is. A countdown still on screen at the
-     * second mark is a turn the first check found running, and is asked about once more. */
-    private val RanOutAskAfterMillis = Seq(3000L, 30000L)
 
     /** A countdown on screen saw its turn still running: once that turn runs out, [[turnOverdue]] asks about it. */
     private[ui] def turnRunning(owed: OwedMatch, deadline: java.time.Instant): Unit = {
@@ -2120,18 +2115,18 @@ object Store {
       * page's lists, so a match that ended moves from "Your Turn" and "Current Matches" to "Recently Completed".
       *
       * Set off by the clock rather than by an answer: a turn first drawn already overdue asks nothing, since the lists
-      * that drew it reported it to the same check themselves. Asked at most once per mark in `RanOutAskAfterMillis`, by
-      * match and deadline, however many rows show the match and however often they are drawn again.
+      * that drew it reported it to the same check themselves. Asked at most once per mark in `RanOutAsks.AfterMillis`,
+      * by match and deadline, however many rows show the match and however often they are drawn again -- and once for
+      * all the marks a countdown is already past when it asks ([[RanOutAsks.askNow]]).
       */
     private[ui] def turnOverdue(owed: OwedMatch, deadline: java.time.Instant, overdueMillis: Long): Unit = {
         turnsWatchedFor(currentSignIn)
         val turn = (owed, deadline)
-        val asked = ranOutAsks.getOrElse(turn, 0)
-        val isDue = RanOutAskAfterMillis.lift(asked).exists(overdueMillis >= _)
-        if (signedIn.now() && turnsSeenRunning.contains(turn) && isDue) {
-            ranOutAsks = ranOutAsks.updated(turn, asked + 1)
-            checkOwed(Owed(running = Seq(owed)))
-        }
+        if (signedIn.now() && turnsSeenRunning.contains(turn))
+            RanOutAsks.askNow(asked = ranOutAsks.getOrElse(turn, 0), overdueMillis = overdueMillis).foreach { marks =>
+                ranOutAsks = ranOutAsks.updated(turn, marks)
+                checkOwed(Owed(running = Seq(owed)))
+            }
     }
 
     /** The finished matches and their results together: `showCompleted` brings a window's result tables with it. */
@@ -2404,4 +2399,29 @@ private[ui] object Owed {
 
     /** The most of either kind `POST /me/matches/check` takes, as `MatchService.OwedResultsLimit` says. */
     val Limit = 4
+}
+
+/** When the engine check is asked about a turn that ran out on a countdown on screen (`Store.turnOverdue`).
+  *
+  * Apart from `Store` so that it can be tested without one.
+  */
+private[ui] object RanOutAsks {
+
+    /* How long past zero on the browser's clock the engine check is asked about a turn, the first time and the last, in
+     * increasing order. The server compares the deadline with the database's clock, which a browser's may run a little
+     * ahead of: asked too soon, the check finds nobody overdue yet and the row stays where it is. A countdown still on
+     * screen at the second mark is a turn the first check found running, and is asked about once more. */
+    val AfterMillis: Seq[Long] = Seq(3000L, 30000L)
+
+    /** Whether a turn whose asks have used `asked` marks is asked about now, its countdown `overdueMillis` past the
+      * deadline: the marks used once it is, or `None`.
+      *
+      * An ask uses every mark it is past, not just the next one. A countdown first drawn after both -- the player came
+      * back to the page late, or a background tab's timers were held back -- asks once, rather than once per mark on
+      * two ticks a second apart, which would spend the later ask on an answer the first had not yet had time to change.
+      */
+    def askNow(asked: Int, overdueMillis: Long): Option[Int] = {
+        val passed = AfterMillis.count(overdueMillis >= _)
+        Option.when(passed > asked)(passed)
+    }
 }
