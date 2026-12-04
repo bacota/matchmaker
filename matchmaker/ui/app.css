@@ -175,13 +175,12 @@ body {
   margin-top: 0;
 }
 
-/* A section's heading and its refresh button share a line, with the button pushed to the right
-   edge so every section's button lands in the same column and the headings still read as a
-   column of their own. */
+/* A section's heading and its refresh button share a line, with the button immediately after the
+   heading so it reads as belonging to that section rather than floating at the far edge. */
 .section-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 0.5rem;
 }
 
