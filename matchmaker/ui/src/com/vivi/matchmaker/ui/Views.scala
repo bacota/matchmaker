@@ -208,7 +208,8 @@ object Views {
       * Only when the focus was in this section and has fallen ([[hasFocusFallen]]), so a player who has moved it
       * elsewhere is not pulled back. A focus that left by the player's own doing -- a click on nothing, which also
       * gives the focus to nobody -- is told from one taken out with its element by whether that element is still in the
-      * page.
+      * page. One that only left the window, as Play's new tab takes it, is still held, so a row taken out while the
+      * player is away hands the focus to the heading for when they come back.
       */
     private def keepingFocus(heading: HtmlElement): Modifier[HtmlElement] =
         inContext[HtmlElement] { section =>
@@ -225,15 +226,18 @@ object Views {
                   event.relatedTarget match {
                       case next: dom.Node if section.ref.contains(next) => ()
                       case _: dom.Node                                  => hadFocus = false
-                      // To nobody: either the player let go of it or its element was taken out. Told apart a turn
-                      // later, once the element is gone if it is going.
+                      // To nobody: the player let go of it, its element was taken out, or the window lost the focus
+                      // -- Play opens the engine in another tab -- and the element keeps it for when they come back.
+                      // Told apart a turn later, once the element is gone if it is going: only a player who let go
+                      // leaves it in the page and no longer the active element.
                       case _ =>
                           val left = event.target
                           dom.window.setTimeout(
                             () =>
                                 left match {
-                                    case node: dom.Node if node.isConnected => hadFocus = false
-                                    case _                                  => ()
+                                    case node: dom.Node if node.isConnected && !(dom.document.activeElement eq node) =>
+                                        hadFocus = false
+                                    case _ => ()
                                 },
                             0
                           )
