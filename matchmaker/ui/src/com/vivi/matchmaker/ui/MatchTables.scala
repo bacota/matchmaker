@@ -340,8 +340,8 @@ object MatchTables {
             unit = summary.timeLimitUnit,
             live = summary.isLive
           ),
-          playControls(summary),
-          notificationsForm(summary)
+          playControls(MatchRowIn.YourTurn)(summary),
+          notificationsForm(summary, MatchRowIn.YourTurn)
         )
 
     /** How a match the caller is playing stands, under its row in "Current Matches": whose turn it is, the clock on
@@ -373,14 +373,14 @@ object MatchTables {
             live = summary.isLive
           ),
           // Opened by the Notifications link beside Play, and drawn here, across the row, where it has room.
-          notificationsForm(summary)
+          notificationsForm(summary, MatchRowIn.CurrentMatches)
         )
 
     /** The caller's way into a match still being played, the way out of it for its owner, and what they want to hear
       * about it: Play, Refresh, Cancel and Notifications on one line where there is room. The notifications form they
       * open is drawn by the caller ([[notificationsForm]]), under the row.
       */
-    private[ui] def playControls(summary: MatchSummary): HtmlElement =
+    private[ui] def playControls(place: MatchRowIn)(summary: MatchSummary): HtmlElement =
         div(
           cls := "controls",
           // The play url lives on the match rather than the summary, and is the game engine's,
@@ -427,7 +427,7 @@ object MatchTables {
                       )(_ => Views.announce("Match cancelled."))
               }
           else emptyNode,
-          notificationsButton(summary)
+          notificationsButton(summary, place)
         )
 
     /** What this player wants to hear about this one match, on the match's own row.
@@ -451,12 +451,12 @@ object MatchTables {
       * own refresh, or the cross-refresh a Start or Accept elsewhere fires -- and state made with the row silently
       * closed an open form and threw away the choices in it.
       */
-    private def notificationsButton(summary: MatchSummary): HtmlElement = {
-        val NotificationDraft(shown, fetched, preferences, busy, saving, said) = notificationDraft(summary.matchId)
+    private def notificationsButton(summary: MatchSummary, place: MatchRowIn): HtmlElement = {
+        val NotificationDraft(openIn, fetched, preferences, busy, saving, said) = notificationDraft(summary.matchId)
         // Opening the form starts it with nothing said, unless a save is still out: what that save says is the news.
         def open(): Unit = {
             if (!saving.now()) said.set(None)
-            shown.set(true)
+            openIn.set(Some(place))
         }
         button(
           tpe := "button",
@@ -464,14 +464,16 @@ object MatchTables {
           // The button is the form's control, so it says whether the form is open -- in the announced state,
           // not a second label, which would be read out as "Hide notifications, expanded". The form below it
           // shows a sighted user, as on the tournament page's Edit.
-          aria.expanded <-- shown.signal,
+          aria.expanded <-- openIn.signal.map(_.contains(place)),
+          // The form is drawn apart from the button, across the row, so the button says where it is.
+          aria.controls := notificationsFormId(summary, place),
           // Not disabled while the form is fetched, which would drop the keyboard's focus.
           aria.disabled <-- busy.signal,
           child <-- busy.signal.map(if (_) span(cls := "spinner", aria.hidden := true) else emptyNode),
           Buttons.matches.notifications,
           onClick --> { _ =>
               if (busy.now()) ()
-              else if (shown.now()) shown.set(false)
+              else if (openIn.now().contains(place)) openIn.set(None)
               else if (fetched.now()) open()
               else
                   Store.run(ApiClient.matchNotifications(summary.gameId, summary.matchId), busy) { current =>
@@ -484,10 +486,11 @@ object MatchTables {
     }
 
     /** The form [[notificationsButton]] opens, where the row has room for it; nothing while it is closed. */
-    private def notificationsForm(summary: MatchSummary): HtmlElement = {
-        val NotificationDraft(shown, _, preferences, _, saving, said) = notificationDraft(summary.matchId)
+    private def notificationsForm(summary: MatchSummary, place: MatchRowIn): HtmlElement = {
+        val NotificationDraft(openIn, _, preferences, _, saving, said) = notificationDraft(summary.matchId)
         div(
-          child <-- shown.signal.map {
+          idAttr := notificationsFormId(summary, place),
+          child <-- openIn.signal.map(_.contains(place)).distinct.map {
               case false => emptyNode
               case true  =>
                   // `withDefault = false`: this match's seat answers every kind itself and there is nothing under it to defer to. The
@@ -528,12 +531,26 @@ object MatchTables {
         )
     }
 
-    /** `fetching` and `saving` are here with the answers so that a row drawn again while either request is out is drawn
+    /* The element a row's notifications form is drawn in, which its button controls: by list as well as match, since a
+     * match it is the caller's turn in is on "Your Turn" and "Current Matches" both. */
+    private def notificationsFormId(summary: MatchSummary, place: MatchRowIn): String =
+        s"match-notifications-${place.idPart}-${summary.matchId.value}"
+
+    /** Which list a match's row is on. A match it is the caller's turn in is on two at once. */
+    private[ui] enum MatchRowIn(val idPart: String) {
+        case YourTurn extends MatchRowIn("your-turn")
+        case CurrentMatches extends MatchRowIn("current")
+    }
+
+    /** `openIn` is the list whose row has the form open, if any: one at a time, though the match may be on two lists,
+      * so that it is not opened in both by one press, nor says how a save went in two live regions at once.
+      *
+      * `fetching` and `saving` are here with the answers so that a row drawn again while either request is out is drawn
       * busy, and its button cannot send the request a second time; and `said`, how the last save went, so that the form
       * drawn again is the one that reports it.
       */
     private case class NotificationDraft(
-        shown: Var[Boolean],
+        openIn: Var[Option[MatchRowIn]],
         fetched: Var[Boolean],
         preferences: Var[NotificationPreferences],
         fetching: Var[Boolean],
@@ -555,7 +572,7 @@ object MatchTables {
         notificationDrafts.getOrElseUpdate(
           matchId,
           NotificationDraft(
-            shown = Var(false),
+            openIn = Var(None),
             fetched = Var(false),
             preferences = Var(NotificationPreferences.unset),
             fetching = Var(false),

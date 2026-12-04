@@ -97,7 +97,7 @@ object MatchSections {
               showGame = game.isEmpty,
               showParameters = game.nonEmpty,
               outcome = MatchTables.playingStatus,
-              view = MatchTables.playControls,
+              view = MatchTables.playControls(MatchTables.MatchRowIn.CurrentMatches),
               dateHeading = "Started",
               dated = summary => Some(summary.start),
               showResult = false,
