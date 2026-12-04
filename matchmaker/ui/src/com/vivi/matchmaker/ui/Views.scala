@@ -210,15 +210,26 @@ object Views {
       * gives the focus to nobody -- is told from one taken out with its element by whether that element is still in the
       * page. One that only left the window, as Play's new tab takes it, is still held, so a row taken out while the
       * player is away hands the focus to the heading for when they come back.
+      *
+      * The heading is the last resort, so it waits a turn: the observer is told in a microtask, ahead of whatever else
+      * the answer that redrew the list goes on to do, and a control that moves the focus itself once its answer is in
+      * -- asking [[hasFocusFallen]] first, as the views that do so ask -- would otherwise find it already taken. Only
+      * the section the focus was in takes it: a match on both lists is redrawn in both, but the other section let go
+      * when the focus left it.
       */
     private def keepingFocus(heading: HtmlElement): Modifier[HtmlElement] =
         inContext[HtmlElement] { section =>
             var hadFocus = false
             val watching = new dom.MutationObserver((_, _) =>
-                if (hadFocus && hasFocusFallen) {
-                    heading.ref.setAttribute("tabindex", "-1")
-                    heading.ref.focus()
-                }
+                if (hadFocus && hasFocusFallen)
+                    dom.window.setTimeout(
+                      () =>
+                          if (hadFocus && hasFocusFallen && heading.ref.isConnected) {
+                              heading.ref.setAttribute("tabindex", "-1")
+                              heading.ref.focus()
+                          },
+                      0
+                    )
             )
             Seq(
               onFocusIn --> (_ => hadFocus = true),
