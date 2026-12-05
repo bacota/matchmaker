@@ -33,11 +33,11 @@ import com.vivi.matchmaker.persistence.TournamentStateRepo.Loaded
   *   - A round is begun by its owner, or by its last match ending in a tournament with automatic rounds. Beginning it
   *     gives the next slot of each pool's schedule its round, settles who forfeits before play, and starts the first
   *     seat choosing where roles are to be chosen.
-  *   - A match whose roles are settled is due, and is created by the call that made it due, when it is the only one,
-  *     and from the ending queue (`MatchEndings.tournamentMatchDue`) otherwise, or when that fails: it begins under its
-  *     own id, its seats rated as they are then, and its engine's game is made by
-  *     [[GameEngineService.launchTournamentMatch]] with no transaction open across the call. An engine that could not
-  *     be reached leaves it due under the same id, which the engine answers as the game it already made if it did.
+  *   - A match whose roles are settled is due, and is created from the ending queue
+  *     (`MatchEndings.tournamentMatchDue`): it begins under its own id, its seats rated as they are then, and its
+  *     engine's game is made by [[GameEngineService.launchTournamentMatch]] with no transaction open across the call.
+  *     An engine that could not be reached leaves it due under the same id, which the engine answers as the game it
+  *     already made if it did.
   *   - A match's end reaches the tournament through `EndingService.settle`, which every ending passes through. Its
   *     results are its outcome, so recording it is reading it: the last match of a round completes the round, the
   *     tournament advances, and the round is marked complete once, which is when automatic rounds begin the next or the
@@ -59,27 +59,26 @@ class TournamentRounds[T](
     /** How long after one Check round another is refused, so that a burst of presses is one check. */
     val checkInterval: Duration = Duration.ofMinutes(1)
 
-    /** How long a begun match may go without its engine's game before Check round creates it again: longer than either
-      * function creating it may run -- the ending function (`ending_timeout_s`, 15 minutes), or the API function, which
-      * creates the one match a request makes due -- so that a creation still under way is never overtaken.
+    /** How long a begun match may go without its engine's game before Check round creates it again: longer than the
+      * ending function may run (`ending_timeout_s`, 15 minutes), so that a creation still under way is never overtaken.
       */
     val relaunchAfter: Duration = Duration.ofMinutes(20)
 
     // ---- beginning a round -----------------------------------------------------------------
 
     /** The owner beginning the next round, for the tournament's round duration. Its matches whose roles are settled are
-      * created at once -- in this call when there is only one ([[createDue]]), from the queue otherwise; the rest wait
-      * on their seats' choices. The number of the round begun, or none if that finished the tournament.
+      * queued to be created at once; the rest wait on their seats' choices. The number of the round begun, or none if
+      * that finished the tournament.
       */
     def startRound(
         gameId: GameId,
         tournamentId: TournamentId,
         callerExternalId: String
     ): IO[Option[Int]] =
-        sessionPool
-            .use { session =>
-                val repos = Repos(session)
-                session.transaction.use { _ =>
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                begun <- session.transaction.use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
                         t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
@@ -92,18 +91,19 @@ class TournamentRounds[T](
                         begun <- begin(repos, t)
                     } yield begun
                 }
-            }
-            .flatMap((round, due) => createDue(gameId = gameId, tournamentId = tournamentId, due = due).as(round))
+                (round, due) = begun
+                _ <- due.traverse_(endings.tournamentMatchDue(gameId, tournamentId, _))
+            } yield round
+        }
 
     /** The next round of a tournament with automatic rounds, begun because its last finished — or its first, when it
-      * starts, in the call that starts it. Nothing, if its owner has turned automatic rounds off, or the round being
-      * played is not over. Its due matches are created as [[startRound]]'s are.
+      * starts. Nothing, if its owner has turned automatic rounds off, or the round being played is not over.
       */
     def autoStart(gameId: GameId, tournamentId: TournamentId): IO[Settlement] =
-        sessionPool
-            .use { session =>
-                val repos = Repos(session)
-                session.transaction.use { _ =>
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                due <- session.transaction.use { _ =>
                     repos.tournaments.readForUpdate(gameId, tournamentId).flatMap {
                         case Some(t) if isAutoStartable(t) =>
                             repos.tournamentStates.isRoundComplete(gameId, tournamentId).flatMap { isComplete =>
@@ -113,9 +113,9 @@ class TournamentRounds[T](
                         case _ => IO.pure(Nil)
                     }
                 }
-            }
-            .flatMap(due => createDue(gameId = gameId, tournamentId = tournamentId, due = due))
-            .as(Settlement.Settled)
+                _ <- due.traverse_(endings.tournamentMatchDue(gameId, tournamentId, _))
+            } yield Settlement.Settled
+        }
 
     /** Whether a tournament is running with automatic rounds on and has not been stopped. */
     private def isAutoStartable(t: Tournament): Boolean =
@@ -280,7 +280,7 @@ class TournamentRounds[T](
     // ---- choosing roles --------------------------------------------------------------------
 
     /** The seat whose turn it is choosing its role. The last seat left to choose is given the last role left; a match
-      * whose roles are then all settled is due, and created in this call ([[createDue]]).
+      * whose roles are then all settled is due, and queued to be created.
       */
     def chooseRole(
         gameId: GameId,
@@ -289,10 +289,10 @@ class TournamentRounds[T](
         role: GameRoleId,
         callerExternalId: String
     ): IO[TournamentMatchView] =
-        sessionPool
-            .use { session =>
-                val repos = Repos(session)
-                session.transaction.use { _ =>
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                chosen <- session.transaction.use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
                         t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
@@ -330,13 +330,11 @@ class TournamentRounds[T](
                         _ <- repos.tournamentMatches.setStatus(game = gameId, id = matchId, to = status)
                     } yield tm.copy(seats = settled, status = status)
                 }
-            }
-            .flatTap(chosen =>
-                IO.whenA(chosen.status == TournamentMatchStatus.Due)(
-                  createDue(gameId = gameId, tournamentId = tournamentId, due = List(matchId))
+                _ <- IO.whenA(chosen.status == TournamentMatchStatus.Due)(
+                  endings.tournamentMatchDue(gameId = gameId, tournamentId = tournamentId, matchId = matchId)
                 )
-            )
-            .map(TournamentService.view)
+            } yield TournamentService.view(chosen)
+        }
 
     /** A seat stating its preferences for the roles of a match whose roles are bid for: its ranking of them, best
       * first, and its bid on any it ranks, an empty list being no preference. It may send them again, as often as it
@@ -351,7 +349,7 @@ class TournamentRounds[T](
       * The last seat still to answer settles the roles with its first answer, in the same transaction
       * ([[RoleBidding.resolve]]): a change by a seat that had answered never does, since the match would be settled if
       * every seat had. A change that loses that race finds the match no longer choosing and is refused, never lost. A
-      * match then due is created in this call ([[createDue]]). The answer is the seat's preferences as saved.
+      * match then due is queued to be created. The answer is the seat's preferences as saved.
       */
     def statePreferences(
         gameId: GameId,
@@ -360,10 +358,10 @@ class TournamentRounds[T](
         preferences: List[RolePreference],
         callerExternalId: String
     ): IO[SeatPreferences] =
-        sessionPool
-            .use { session =>
-                val repos = Repos(session)
-                session.transaction.use { _ =>
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                status <- session.transaction.use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
                         t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
@@ -406,13 +404,11 @@ class TournamentRounds[T](
                             else IO.pure(tm.status)
                     } yield status
                 }
-            }
-            .flatMap(status =>
-                IO.whenA(status == TournamentMatchStatus.Due)(
-                  createDue(gameId = gameId, tournamentId = tournamentId, due = List(matchId))
+                _ <- IO.whenA(status == TournamentMatchStatus.Due)(
+                  endings.tournamentMatchDue(gameId = gameId, tournamentId = tournamentId, matchId = matchId)
                 )
-            )
-            .as(SeatPreferences(matchId = matchId, preferences = preferences))
+            } yield SeatPreferences(matchId = matchId, preferences = preferences)
+        }
 
     /* Settles the roles of a match whose roles are bid for, from the preferences its seats stated, under the caller's
      * locks: every seat's role and price written, the rankings deleted, and the match due -- unless too few are left to
@@ -509,29 +505,6 @@ class TournamentRounds[T](
                             }
                 }
             } yield settled
-        }
-
-    /* Matches made due by a call that has committed and released its session: one is created now, and is queued only if
-     * that is owed or fails; several are queued, so that no request waits on more than one engine. Run outside the
-     * caller's `sessionPool.use`, because `createMatch` borrows a session of its own, and borrowing one while holding
-     * another counts against the pool (see `MatchEndings.inline`). Never fails the caller, which has already committed.
-     * A queued try racing this one is harmless: `createMatch` claims the match under its lock and acts only on one still
-     * due, so the engine is asked once. */
-    private def createDue(gameId: GameId, tournamentId: TournamentId, due: List[MatchId]): IO[Unit] =
-        due match {
-            case List(matchId) =>
-                val queue = endings.tournamentMatchDue(gameId = gameId, tournamentId = tournamentId, matchId = matchId)
-                createMatch(gameId = gameId, tournamentId = tournamentId, matchId = matchId).attempt.flatMap {
-                    case Right(Settlement.Settled) => IO.unit
-                    case Right(Settlement.Owed(_)) => queue
-                    case Left(e) =>
-                        IO.blocking(
-                          System.err.println(
-                            s"creating match ${matchId.value} of tournament ${tournamentId.value} failed: $e"
-                          )
-                        ) *> queue
-                }
-            case _ => due.traverse_(endings.tournamentMatchDue(gameId, tournamentId, _))
         }
 
     /* A failed try at creating a match, recorded where its owner and admins will see it, and mailed to them the first

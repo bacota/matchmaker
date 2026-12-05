@@ -1,6 +1,6 @@
 package com.vivi.matchmaker.service
 
-import cats.effect.{IO, Ref}
+import cats.effect.IO
 import cats.syntax.all._
 import cats.effect.unsafe.implicits.global
 import java.time.{Duration, Instant}
@@ -12,7 +12,7 @@ import skunk.codec.all.text
 import natchez.Trace.Implicits.noop
 import com.vivi.matchmaker.{ErrorText, QuietTests}
 import com.vivi.matchmaker.engine._
-import com.vivi.matchmaker.ending.{MatchEndings, TournamentMatchDue, TournamentRoundDue}
+import com.vivi.matchmaker.ending.MatchEndings
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.model.tournament.Draw
 import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, SingleElimination}
@@ -69,34 +69,19 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
             IO(status)
     }
 
-    /** The queue, run in the caller's fiber, so that by the time a call returns everything it queued has been done.
-      * Every match or round put on it is recorded in `queued`; with `isHeld` it is recorded and nothing more, for a
-      * spec about what a call does itself and what it leaves to the queue.
-      */
+    /** The queue, run in the caller's fiber, so that by the time a call returns everything it queued has been done. */
     private class SyncEndings extends MatchEndings {
         @volatile var services: Services[String] = null
-        @volatile var isHeld: Boolean = false
-        @volatile var queued: List[TournamentMatchDue | TournamentRoundDue] = Nil
-        private def queue(message: TournamentMatchDue | TournamentRoundDue)(io: => IO[Unit]): IO[Unit] =
-            IO(synchronized { queued = queued :+ message }) *> IO.defer(if (isHeld) IO.unit else io)
         def ended(gameId: GameId, matchId: MatchId): IO[Unit] = services.ending.settle(gameId, matchId).void
         def ratingsChanged(gameId: GameId): IO[Unit] = services.ending.rank(gameId).void
         override def tournamentMatchDue(g: GameId, t: TournamentId, m: MatchId): IO[Unit] =
-            queue(TournamentMatchDue(gameId = g.value, tournamentId = t.value, matchId = m.value))(
-              services.rounds.createMatch(gameId = g, tournamentId = t, matchId = m).void
-            )
-        override def tournamentRoundDue(g: GameId, t: TournamentId): IO[Unit] =
-            queue(TournamentRoundDue(g.value, t.value))(services.rounds.autoStart(g, t).void)
+            services.rounds.createMatch(gameId = g, tournamentId = t, matchId = m).void
+        override def tournamentRoundDue(g: GameId, t: TournamentId): IO[Unit] = services.rounds.autoStart(g, t).void
         override def tournamentRoundCheck(g: GameId, t: TournamentId, at: Instant): IO[Unit] =
             services.rounds.runCheck(g, t).void
     }
 
-    private case class World(
-        services: Services[String],
-        engine: StubEngine,
-        mail: RecordingNotifier,
-        endings: SyncEndings
-    )
+    private case class World(services: Services[String], engine: StubEngine, mail: RecordingNotifier)
 
     private def world(draw: Draw = SecureDraw): World = {
         val engine = StubEngine()
@@ -110,7 +95,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
           draw = draw
         )
         endings.services = services
-        World(services = services, engine = engine, mail = mail, endings = endings)
+        World(services = services, engine = engine, mail = mail)
     }
 
     private def unique(prefix: String) = s"$prefix-${java.util.UUID.randomUUID()}"
@@ -887,8 +872,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
     test("an engine that cannot create the match leaves it due, and it is created when asked again") {
         val (owed, statusBefore, settled, statusAfter) = run(for {
             f <- started(n = 2, roles = false)
-            // Refused as the round is begun and again on the queue, which takes over from it.
-            _ = f.w.engine.refusals.set(2)
+            _ = f.w.engine.refusals.set(1)
             _ <- f.w.services.rounds.startRound(
               gameId = f.game.gameId,
               tournamentId = f.t.tournamentId,
@@ -917,9 +901,8 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
               callerExternalId = f.owner.externalId
             )
             m <- round(f).map(_.head)
-            // Two tries made already: in the call that began the round, and on the queue it then fell back to.
             settlements <- List
-                .fill(CreateFailure.maxTries - 2)(())
+                .fill(CreateFailure.maxTries - 1)(())
                 .traverse(_ =>
                     f.w.services.rounds
                         .createMatch(gameId = f.game.gameId, tournamentId = f.t.tournamentId, matchId = m.matchId)
@@ -1009,8 +992,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
               entrantId = entries.head.entrantId,
               callerExternalId = f.players.head.externalId
             )
-            // Refused as the round is begun and again on the queue, which takes over from it.
-            _ = f.w.engine.refusals.set(2)
+            _ = f.w.engine.refusals.set(1)
             _ <- f.w.services.rounds.startRound(
               gameId = f.game.gameId,
               tournamentId = f.t.tournamentId,
@@ -1729,241 +1711,5 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         val listed = before.find(_.matchId == b.m.matchId)
         assert(listed.exists(c => c.hasRoleBids && c.chooseBy.isDefined), before.toString)
         assertEquals(after.find(_.matchId == b.m.matchId), None)
-    }
-
-    // ---- a match made due is created in the call that made it so ----
-
-    /** A challenge of `game`, offered by `owner` and entered by them, that `accepter` has yet to accept: one that
-      * starts itself as it fills unless `isAutoStarted` is false. The owner has an address, so what they are mailed is
-      * recorded.
-      */
-    private case class Offered(w: World, game: Game, owner: Player, accepter: Player, t: Tournament) {
-        def accept: IO[Entrant] =
-            w.services.tournaments.enter(
-              gameId = game.gameId,
-              tournamentId = t.tournamentId,
-              characterId = None,
-              callerExternalId = accepter.externalId
-            )
-
-        def matches: IO[List[TournamentMatch]] =
-            TestSession.resource.use(new TournamentMatchRepo(_).listUnfinished(game.gameId, t.tournamentId))
-
-        /** The challenge's one match, and its `match` row: the play url is the engine's answer. */
-        def only: IO[(TournamentMatch, Option[Match])] =
-            matches.flatMap {
-                case List(m) => TestSession.resource.use(new MatchRepo(_).read(game.gameId, m.matchId)).map(m -> _)
-                case other   => IO.raiseError(new AssertionError(s"not one match: $other"))
-            }
-
-        def mailToOwner: List[String] =
-            w.mail.messages.filter(m => owner.email.contains(m.recipient)).map(_.subject)
-    }
-
-    private def offered(game: Game, isAutoStarted: Boolean = true): IO[Offered] = {
-        val w = world()
-        val s = w.services
-        for {
-            made <- TestSession.resource.use(new GameRepo[String](_).create(game))
-            _ <- Challenges.offeredIn(made)
-            owner <- s.registration.register(
-              nickname = unique("owner"),
-              externalId = unique("sub"),
-              email = Some(s"${unique("owner")}@example.com")
-            )
-            accepter <- s.registration.register(nickname = unique("p"), externalId = unique("sub"))
-            t <- Challenges.create(
-              tournaments = s.tournaments,
-              game = made,
-              owner = owner,
-              isAutoStarted = isAutoStarted
-            )
-        } yield Offered(w = w, game = made, owner = owner, accepter = accepter, t = t)
-    }
-
-    private def twoPlayersNoRoles: Game = Generators.genRolelessGame(least = 2, most = Some(2))
-
-    test("an accepted challenge that starts itself, in a game without roles, has its match created in the accept") {
-        val (o, tm, saved) = run(for {
-            o <- offered(twoPlayersNoRoles)
-            _ <- o.accept
-            only <- o.only
-        } yield (o, only._1, only._2))
-        assertEquals(tm.status, TournamentMatchStatus.Started)
-        assert(saved.exists(_.playUrl.isDefined), saved.toString)
-        assertEquals(o.w.engine.created.get, 1)
-        assertEquals(o.w.endings.queued, Nil)
-    }
-
-    test(
-      "an accepted challenge with roles to choose has its seat choosing on the accept, and its match made by the choice"
-    ) {
-        val (o, choosing, tm, saved) = run(for {
-            o <- offered(Generators.genGame(GameType.Plain).sample.get)
-            _ <- o.accept
-            choosing <- o.matches
-            m = choosing.head
-            d <- o.w.services.tournaments.detail(
-              gameId = o.game.gameId,
-              tournamentId = o.t.tournamentId,
-              callerExternalId = o.owner.externalId
-            )
-            entrant = TournamentRounds.nextChooser(m.seats).get.entrantId
-            chooser = List(o.owner, o.accepter)
-                .find(p => d.entries.exists(e => e.entrantId == entrant && e.playerId.contains(p.playerId)))
-                .get
-            _ <- o.w.services.rounds.chooseRole(
-              gameId = o.game.gameId,
-              tournamentId = o.t.tournamentId,
-              matchId = m.matchId,
-              role = o.game.roles.head.gameRoleId,
-              callerExternalId = chooser.externalId
-            )
-            only <- o.only
-        } yield (o, choosing, only._1, only._2))
-        assertEquals(choosing.map(_.status), List(TournamentMatchStatus.Choosing))
-        assertEquals(tm.status, TournamentMatchStatus.Started)
-        assert(saved.exists(_.playUrl.isDefined), saved.toString)
-        assertEquals(o.w.endings.queued, Nil)
-    }
-
-    test(
-      "entries that stated their preferences, in a tournament started with automatic rounds, have their match made in the start"
-    ) {
-        val (f, m, saved) = run(for {
-            f <- started(
-              n = 2,
-              game = Some(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids))),
-              draw = FirstDraw,
-              settings = TournamentSettings(
-                isInvitational = false,
-                roundDuration = Some(Duration.ofDays(2)),
-                isAutoStarted = true
-              ),
-              beforeStart = f => f.players.traverse_(p => stateForEntry(f, p))
-            )
-            m <- round(f).map(_.head)
-            saved <- TestSession.resource.use(new MatchRepo(_).read(f.game.gameId, m.matchId))
-        } yield (f, m, saved))
-        assertEquals(m.status, TournamentMatchStatus.Started)
-        assert(saved.exists(_.playUrl.isDefined), saved.toString)
-        assertEquals(f.w.endings.queued, Nil)
-    }
-
-    test("an accept whose match the engine refuses still answers, records the try, and queues the match".tag(Quiet)) {
-        val (o, tm, accepted) = run(for {
-            o <- offered(twoPlayersNoRoles)
-            _ = o.w.endings.isHeld = true
-            _ = o.w.engine.refusals.set(1)
-            accepted <- o.accept.attempt
-            only <- o.only
-        } yield (o, only._1, accepted))
-        assert(accepted.isRight, accepted.toString)
-        assertEquals(tm.status, TournamentMatchStatus.Due)
-        assertEquals(tm.createFailure.map(_.tries), Some(1))
-        assertEquals(o.mailToOwner.count(_.contains("could not be started")), 1, o.mailToOwner)
-        assertEquals(
-          o.w.endings.queued,
-          List(
-            TournamentMatchDue(
-              gameId = o.game.gameId.value,
-              tournamentId = o.t.tournamentId.value,
-              matchId = tm.matchId.value
-            )
-          )
-        )
-    }
-
-    /** A draw that fails once `isBroken`: seating a match whose roles it must draw then raises. */
-    private class BreakableDraw extends Draw {
-        @volatile var isBroken: Boolean = false
-        override def pick[A](among: List[A]): A =
-            if (isBroken) throw new IllegalStateException("broken draw") else among.head
-        override def shuffle[A](as: List[A]): List[A] =
-            if (isBroken) throw new IllegalStateException("broken draw") else as
-    }
-
-    test("a start whose first round fails to begin in the call still answers, and queues the round".tag(Quiet)) {
-        val draw = BreakableDraw()
-        val (f, matches) = run(for {
-            f <- started(
-              n = 2,
-              game = Some(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids))),
-              draw = draw,
-              settings = TournamentSettings(
-                isInvitational = false,
-                roundDuration = Some(Duration.ofDays(2)),
-                isAutoStarted = true
-              ),
-              // No preference from either: the roles are drawn as the match is seated, which fails.
-              beforeStart = f =>
-                  f.players.traverse_(p => stateForEntry(f, p)) *>
-                      IO { f.w.endings.isHeld = true; draw.isBroken = true }
-            )
-            matches <- round(f)
-        } yield (f, matches))
-        assertEquals(f.t.status, TournamentStatus.Running)
-        assertEquals(matches, Nil)
-        assertEquals(f.w.endings.queued, List(TournamentRoundDue(f.game.gameId.value, f.t.tournamentId.value)))
-    }
-
-    test("a round that makes two matches due queues both, and asks the engine for neither in the call") {
-        val (f, matches) = run(for {
-            f <- started(n = 4, roles = false)
-            _ = f.w.endings.isHeld = true
-            _ <- f.w.services.rounds.startRound(
-              gameId = f.game.gameId,
-              tournamentId = f.t.tournamentId,
-              callerExternalId = f.owner.externalId
-            )
-            matches <- round(f)
-        } yield (f, matches))
-        assertEquals(matches.size, 2)
-        assert(matches.forall(_.status == TournamentMatchStatus.Due), matches.toString)
-        assertEquals(f.w.engine.created.get, 0)
-        assertEquals(
-          f.w.endings.queued.toSet,
-          matches
-              .map(m =>
-                  TournamentMatchDue(
-                    gameId = f.game.gameId.value,
-                    tournamentId = f.t.tournamentId.value,
-                    matchId = m.matchId.value
-                  ): TournamentMatchDue | TournamentRoundDue
-              )
-              .toSet
-        )
-    }
-
-    test("a challenge's owner beginning its round has its match created when the call returns") {
-        val (o, tm, saved) = run(for {
-            o <- offered(twoPlayersNoRoles, isAutoStarted = false)
-            _ <- o.accept
-            _ = o.w.endings.isHeld = true
-            _ <- Challenges.startAndBegin(services = o.w.services, game = o.game, t = o.t.tournamentId, owner = o.owner)
-            only <- o.only
-        } yield (o, only._1, only._2))
-        assertEquals(tm.status, TournamentMatchStatus.Started)
-        assert(saved.exists(_.playUrl.isDefined), saved.toString)
-        assertEquals(o.w.endings.queued, Nil)
-    }
-
-    test("a queued creation that runs while the call creating the match waits on the engine makes no second game") {
-        val (o, during) = run(for {
-            o <- offered(twoPlayersNoRoles)
-            during <- Ref.of[IO, List[Settlement]](Nil)
-            _ = o.w.engine.whileCreating = request =>
-                o.w.services.rounds
-                    .createMatch(
-                      gameId = o.game.gameId,
-                      tournamentId = o.t.tournamentId,
-                      matchId = MatchId(request.matchId.toLong)
-                    )
-                    .flatMap(settled => during.update(_ :+ settled))
-            _ <- o.accept
-            settled <- during.get
-        } yield (o, settled))
-        assertEquals(during, List(Settlement.Settled))
-        assertEquals(o.w.engine.created.get, 1)
     }
 }

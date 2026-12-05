@@ -29,17 +29,10 @@ trait MatchEndings {
     /** That a tournament's match is due to be created (new-design.md, Phase 5): its seats are settled, and the engine's
       * game is to be made. Said after the transaction that made it due has committed. Only a due match is created, and
       * the engine answers a create it already has with the game it made, so a message delivered twice makes one game.
-      *
-      * A call that makes one match due creates it itself (`TournamentRounds.createDue`), and says this only when that
-      * try is owed or fails. It is the main path for a round of several matches, and for the sweeps: Check round, and a
-      * chooser's time running out.
       */
     def tournamentMatchDue(gameId: GameId, tournamentId: TournamentId, matchId: MatchId): IO[Unit] = IO.unit
 
-    /** That a tournament with automatic rounds has finished a round, and its next is to be begun: the main path for a
-      * round after the first. A tournament's first is begun in the call that starts it, and said here only when that
-      * fails.
-      */
+    /** That a tournament with automatic rounds has finished a round, and its next is to be begun. */
     def tournamentRoundDue(gameId: GameId, tournamentId: TournamentId): IO[Unit] = IO.unit
 
     /** That a tournament's owner pressed Check round at `checkedAt`, and the round's matches are to be looked at:

@@ -223,10 +223,10 @@ object Challenges {
     /** Chooses a started challenge's roles, each seat as it wants, as its turn comes. Its match, once it has been
       * created in the engine.
       *
-      * Waited for rather than read at once: a challenge's round is begun, and its match created, in the call that makes
-      * them due, but by the ending queue when that try fails -- which here settles each on a fiber of its own that the
-      * call that set it off does not wait for. So this asks again until each has happened, and gives up after a while
-      * -- a fixture that never gets there has a bug to report, not a test to hang.
+      * Waited for rather than read at once: a challenge's round is begun, and its match created, by the ending queue,
+      * which here settles each on a fiber of its own that the call that set it off does not wait for. So this asks
+      * again until each has happened, and gives up after a while -- a fixture that never gets there has a bug to
+      * report, not a test to hang.
       *
       * A match reads as started from its claim, before its engine is asked (`TournamentMatchRepo.launch`), and is given
       * the engine's urls only once the engine has answered. So a started match is waited for until it has them: a test

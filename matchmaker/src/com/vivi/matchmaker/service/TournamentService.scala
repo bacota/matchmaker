@@ -630,46 +630,39 @@ class TournamentService[T](
         characterId: Option[CharacterId],
         callerExternalId: String
     ): IO[Entrant] =
-        sessionPool
-            .use { session =>
-                val repos = Repos(session)
-                session.transaction
-                    .use { _ =>
-                        for {
-                            caller <- requireCaller(repos, callerExternalId)
-                            t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
-                            game <- requireGame(repos, gameId)
-                            invited <- isInvitedAs(
-                              repos = repos,
-                              game = game,
-                              tournamentId = tournamentId,
-                              caller = caller,
-                              characterId = characterId
-                            )
-                            entered <- enterIn(
-                              repos = repos,
-                              t = t,
-                              game = game,
-                              caller = caller,
-                              characterId = characterId
-                            )
-                            (entrant, startedNow) = entered
-                        } yield (t, caller, entrant, invited && t.owner != caller.playerId, startedNow)
-                    }
-                    .flatMap { (t, caller, entrant, wasInvited, startedNow) =>
-                        notifications
-                            .entered(repos = repos, tournament = t, actor = caller, wasInvited = wasInvited)
-                            .as((entrant, startedNow))
-                    }
-            }
-            // Outside the session: beginning the round may create its match, which borrows a session of its own.
-            .flatMap((entrant, startedNow) =>
-                startedNow
-                    .traverse_(running =>
-                        IO.whenA(running.settings.isAutoStarted)(started(running.gameId, running.tournamentId))
-                    )
-                    .as(entrant)
-            )
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            session.transaction
+                .use { _ =>
+                    for {
+                        caller <- requireCaller(repos, callerExternalId)
+                        t <- requireTournamentForUpdate(repos = repos, gameId = gameId, id = tournamentId)
+                        game <- requireGame(repos, gameId)
+                        invited <- isInvitedAs(
+                          repos = repos,
+                          game = game,
+                          tournamentId = tournamentId,
+                          caller = caller,
+                          characterId = characterId
+                        )
+                        entered <- enterIn(
+                          repos = repos,
+                          t = t,
+                          game = game,
+                          caller = caller,
+                          characterId = characterId
+                        )
+                        (entrant, startedNow) = entered
+                    } yield (t, caller, entrant, invited && t.owner != caller.playerId, startedNow)
+                }
+                .flatMap { (t, caller, entrant, wasInvited, startedNow) =>
+                    notifications.entered(repos = repos, tournament = t, actor = caller, wasInvited = wasInvited) *>
+                        startedNow.traverse_(running =>
+                            IO.whenA(running.settings.isAutoStarted)(started(running.gameId, running.tournamentId))
+                        ) *>
+                        IO.pure(entrant)
+                }
+        }
 
     /* An entry, under the tournament's lock, which the caller holds: the entrant, and the tournament as this entry
      * started it if it did. */
