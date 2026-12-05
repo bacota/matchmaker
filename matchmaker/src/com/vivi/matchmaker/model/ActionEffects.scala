@@ -74,8 +74,10 @@ enum ListKind {
   * cases change.
   *
   * "May": an effect that depends on how the action turns out is declared. Only the caller's own lists: another player's
-  * screen is not waiting on this answer. Not the work an action leaves to the queue -- a round's matches, created after
-  * the round's request has answered -- which no `include` could carry.
+  * screen is not waiting on this answer. Not the work an action leaves to the queue -- a round of several matches,
+  * created after the round's request has answered -- which no `include` could carry. A round's first, begun as a
+  * competition starts itself, and a single match made due, are made in the action (`TournamentRounds.createDue`), so
+  * they are declared.
   */
 object ActionEffects {
     import ListKind._
@@ -103,11 +105,17 @@ object ActionEffects {
         // A refresh may find the match over, and a cancel always ends it.
         case ActionKind.RefreshMatch | ActionKind.CancelMatch => matchEnding
         // The game's competitions list one its owner has not entered; the owner's standings, one they have.
-        case ActionKind.CreateCompetition | ActionKind.EditCompetition =>
-            Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
-        // Started, it is no longer taking entries; its first round is begun by its owner or by the queue.
-        case ActionKind.StartCompetition => Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
-        case ActionKind.StartRound       => Set(Tournament, MyTournaments, TournamentChoices)
+        case ActionKind.CreateCompetition => Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
+        // And an edit that turns automatic rounds on while it runs begins the round waiting, which creates its match
+        // when it is the round's only one, or seats the caller choosing.
+        case ActionKind.EditCompetition =>
+            Set(Tournament, MyTournaments, GameTournaments, TournamentStandings, Due, Running, TournamentChoices)
+        // Started, it is no longer taking entries. One with automatic rounds begins its first in the same call: a
+        // round of one match is created there, or seats the caller choosing.
+        case ActionKind.StartCompetition =>
+            Set(Tournament, MyTournaments, GameTournaments, TournamentStandings, Due, Running, TournamentChoices)
+        // A round of one match whose roles are settled is created in the call; a round of several is the queue's.
+        case ActionKind.StartRound => Set(Tournament, MyTournaments, TournamentChoices, Due, Running)
         // Queues a check of the round being played, whose outcomes come later; what changes now is when the round was
         // last checked, which the competition shows.
         case ActionKind.CheckRound => Set(Tournament, MyTournaments)
@@ -122,11 +130,16 @@ object ActionEffects {
         // The game's competitions say which the caller is invited to or has entered.
         case ActionKind.Decline => Set(Tournament, MyTournaments, GameTournaments)
         // And how many have entered; the caller's standings list the competitions they are in.
-        case ActionKind.Enter | ActionKind.Withdraw =>
-            Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
+        case ActionKind.Withdraw => Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
+        // And an entry that fills a competition that starts itself -- an accepted challenge -- begins its round, which
+        // creates its match or seats the caller choosing.
+        case ActionKind.Enter =>
+            Set(Tournament, MyTournaments, GameTournaments, TournamentStandings, Due, Running, TournamentChoices)
         // The caller's competitions say who their rounds wait on to choose (`TournamentSummary.waitingToChoose`), the
-        // caller among them until they have.
-        case ActionKind.ChooseRole | ActionKind.StatePreferences => Set(Tournament, MyTournaments, TournamentChoices)
+        // caller among them until they have. The last choice, or the last answer that settles the bids, creates the
+        // match in the call.
+        case ActionKind.ChooseRole | ActionKind.StatePreferences =>
+            Set(Tournament, MyTournaments, TournamentChoices, Due, Running)
         // A decided match moves its seats' standings, one under way is called off as a cancel ends it, and deciding the
         // last match ends its competition there and then.
         case ActionKind.DecideMatch =>

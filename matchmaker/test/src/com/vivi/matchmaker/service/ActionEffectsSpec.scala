@@ -31,7 +31,9 @@ import com.vivi.matchmaker.persistence.{
   *
   * The lists are read through `ListedService`, as an action's `include` reads them, the moment the action's `IO` has
   * completed: the work it leaves to the ending queue is held back meanwhile (`Endings`), as no `include` could carry
-  * it. Fixtures are built with that work done at once, so that a round's matches exist when a case needs them.
+  * it. A round begun as a competition starts, and a single match made due, are not left to it: they are made in the
+  * action (`TournamentRounds.createDue`), and so are part of what it changes. Fixtures are built with the queue's work
+  * done at once, so that a round's matches exist when a case needs them.
   *
   * The cases are examples rather than properties: each builds a whole fixture in the database, and the question is
   * which lists move, not every input. An effect that depends on how the action turns out has a case for each outcome.
@@ -47,9 +49,12 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
 
     // ---- the services: a stub engine, and the queue held back while an action runs ----
 
-    /** An engine that makes every game it is asked to, and answers status with `status`. */
+    /** An engine that makes every game it is asked to, and answers status with `status` -- or, once `pendingIn` names a
+      * game, with every seat of the match asked about to play, as a new game's first status may.
+      */
     private class StubEngine extends GameEngineClient {
         @volatile var status: GameStatusResponse = GameStatusResponse(isCompleted = false, participants = Nil)
+        @volatile var pendingIn: Option[GameId] = None
         def createGame(gameUrl: String, apiKey: Option[String], request: CreateGameRequest): IO[CreateGameResponse] =
             IO.pure(
               CreateGameResponse(
@@ -61,7 +66,26 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
             )
         override def cancel(cancelUrl: String, apiKey: Option[String]): IO[Unit] = IO.unit
         def status(statusUrl: String, apiKey: Option[String], since: Option[Instant] = None): IO[GameStatusResponse] =
-            IO(status)
+            pendingIn match {
+                case None => IO(status)
+                case Some(game) =>
+                    val matchId = MatchId(statusUrl.split('/').last.toLong)
+                    TestSession.resource
+                        .use(new com.vivi.matchmaker.persistence.ParticipantRepo(_).listForMatch(game, matchId))
+                        .map(seats =>
+                            GameStatusResponse(
+                              isCompleted = false,
+                              participants = seats.map(seat =>
+                                  EngineParticipantStatus(
+                                    participantId = seat._1.participantId.value,
+                                    isPending = true,
+                                    isCompleted = false,
+                                    prevMoveAt = None
+                                  )
+                              )
+                            )
+                        )
+            }
     }
 
     /** The ending queue: run in the caller's fiber while a fixture is built, so that what it sets off is done by the
@@ -250,12 +274,15 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
         isOwnerPlaying: Boolean = true,
         isInvitational: Boolean = false,
         modelId: Option[TournamentModelId] = None,
-        poolSize: Option[Int] = None
+        poolSize: Option[Int] = None,
+        isAutoStarted: Boolean = false,
+        maxEntrants: Option[Int] = None
     ): IO[Open] = {
         val w = world()
         for {
             g <- made.fold(game.fold(newGame())(newGame(_)))(IO.pure)
             _ <- offerRoundRobin(g)
+            _ <- IO.whenA(modelId.contains(SingleMatch.modelId))(Challenges.offeredIn(g))
             owner <- register(w, "owner")
             p1 <- register(w, "p1")
             p2 <- register(w, "p2")
@@ -265,8 +292,15 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
                 name = "Cup",
                 tournamentModelId = modelId.getOrElse(RoundRobin.modelId),
                 defaultPoolSize = poolSize.orElse(Some(2)),
-                settings =
-                    TournamentSettings(isInvitational = isInvitational, roundDuration = Some(Duration.ofDays(2))),
+                settings = TournamentFixtures.timedByTurn(
+                  game = g,
+                  settings = TournamentSettings(
+                    isInvitational = isInvitational,
+                    roundDuration = Some(Duration.ofDays(2)),
+                    isAutoStarted = isAutoStarted,
+                    maxEntrants = maxEntrants
+                  )
+                ),
                 entry = Option.when(isOwnerPlaying)(TournamentEntry(None))
               ),
               callerExternalId = owner.externalId,
@@ -403,6 +437,48 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
     }
 
     private val highBids = RoleBids(wins = BidWins.High, displayName = "Bid", minBid = 0)
+
+    /** A game of two seats without roles, whose matches are due as they are seated. */
+    private def roleless: Game = Generators.genRolelessGame(least = 2, most = Some(2))
+
+    /** A game whose roles are bid for, whose seats all state their preferences at once. */
+    private def bidding: Game = Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids))
+
+    /** Every seat of every match of `o`'s game made from now on given its turn by the engine's first status, so that a
+      * match made in an action moves its players' due lists as well as their running ones.
+      */
+    private def everyonePending(o: Open): Unit = o.w.engine.pendingIn = Some(o.game.gameId)
+
+    /** The owner's challenge of `game`, which starts itself as `p1` accepts it: the owner entered, open to anybody. */
+    private def challenge(game: Game): IO[Open] =
+        open(game = Some(game), modelId = Some(SingleMatch.modelId), isAutoStarted = true, maxEntrants = Some(2))
+
+    /** [[open]] in `game` with the owner and `p1` entered, its rounds begun by the owner. */
+    private def entered(game: Game, isAutoStarted: Boolean = false): IO[Open] =
+        open(game = Some(game), isAutoStarted = isAutoStarted).flatTap(o => enter(o, o.p1))
+
+    private def start(o: Open): IO[Tournament] =
+        o.w.services.tournaments
+            .start(gameId = o.game.gameId, tournamentId = o.t.tournamentId, callerExternalId = o.owner.externalId)
+
+    /** The owner turning automatic rounds on in `o`, which is running. */
+    private def autoStartOn(o: Open): IO[Tournament] = {
+        val s = o.w.services.tournaments
+        s.detail(gameId = o.game.gameId, tournamentId = o.t.tournamentId, callerExternalId = o.owner.externalId)
+            .flatMap(d =>
+                s.update(
+                  gameId = o.game.gameId,
+                  tournamentId = o.t.tournamentId,
+                  request = TournamentRequest(
+                    name = d.summary.tournament.name,
+                    tournamentModelId = RoundRobin.modelId,
+                    defaultPoolSize = Some(2),
+                    settings = d.summary.tournament.settings.copy(isAutoStarted = true)
+                  ),
+                  callerExternalId = o.owner.externalId
+                )
+            )
+    }
 
     // ---- the cases ----
 
@@ -920,6 +996,86 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
             callerExternalId = b.p1.externalId
           )
         )
+    }
+
+    // A round of one match, or one match made due, is made in the action that does it, not on the queue: the caller
+    // answers with it created, or with their choice to make.
+    cases("a challenge that starts itself, accepted: its match made in the accept, or its roles to bid for") {
+        val o = run(challenge(roleless))
+        everyonePending(o)
+        check(o.w, ActionKind.Enter, o.p1, o.scope)(enter(o, o.p1))
+        val b = run(challenge(bidding))
+        check(b.w, ActionKind.Enter, b.p1, b.scope)(enter(b, b.p1))
+    }
+
+    cases("a competition with automatic rounds started by its owner: its first round begun in the start") {
+        val o = run(entered(roleless, isAutoStarted = true))
+        everyonePending(o)
+        check(o.w, ActionKind.StartCompetition, o.owner, o.scope)(start(o))
+        val b = run(entered(bidding, isAutoStarted = true))
+        check(b.w, ActionKind.StartCompetition, b.owner, b.scope)(start(b))
+    }
+
+    cases("automatic rounds turned on while a competition runs: the round waiting begun in the edit") {
+        val o = run(entered(roleless))
+        run(start(o))
+        everyonePending(o)
+        check(o.w, ActionKind.EditCompetition, o.owner, o.scope)(autoStartOn(o))
+        val b = run(entered(bidding))
+        run(start(b))
+        check(b.w, ActionKind.EditCompetition, b.owner, b.scope)(autoStartOn(b))
+    }
+
+    cases("a round of one match begun by its owner: the match made in the call") {
+        val o = run(entered(roleless))
+        run(start(o))
+        everyonePending(o)
+        check(o.w, ActionKind.StartRound, o.owner, o.scope)(
+          o.w.services.rounds.startRound(
+            gameId = o.game.gameId,
+            tournamentId = o.t.tournamentId,
+            callerExternalId = o.owner.externalId
+          )
+        )
+    }
+
+    cases("the last role chosen, and the last preferences stated: the match made in the call") {
+        val o = run(started())
+        everyonePending(o)
+        val m = run(roundMatch(o))
+        val detail = run(
+          o.w.services.tournaments
+              .detail(gameId = o.game.gameId, tournamentId = o.t.tournamentId, callerExternalId = o.owner.externalId)
+        )
+        val chooser = detail.entries
+            .find(e => m.seats.find(_.isChoosing).exists(_.entrantId == e.entrantId))
+            .flatMap(_.playerId)
+            .get
+        val who = List(o.owner, o.p1).find(_.playerId == chooser).get
+        // Two seats: the first to choose settles both roles.
+        check(o.w, ActionKind.ChooseRole, who, o.scope)(
+          o.w.services.rounds.chooseRole(
+            gameId = o.game.gameId,
+            tournamentId = o.t.tournamentId,
+            matchId = m.matchId,
+            role = o.game.roles.head.gameRoleId,
+            callerExternalId = who.externalId
+          )
+        )
+        val b = run(started(game = Some(bidding)))
+        everyonePending(b)
+        val bm = run(roundMatch(b))
+        val role = b.game.roles.head.gameRoleId
+        def state(p: Player) =
+            b.w.services.rounds.statePreferences(
+              gameId = b.game.gameId,
+              tournamentId = b.t.tournamentId,
+              matchId = bm.matchId,
+              preferences = List(RolePreference(gameRoleId = role, bid = Some(3))),
+              callerExternalId = p.externalId
+            )
+        run(state(b.owner))
+        check(b.w, ActionKind.StatePreferences, b.p1, b.scope)(state(b.p1))
     }
 
     cases("a character invited to a competition, and the invitation taken back") {

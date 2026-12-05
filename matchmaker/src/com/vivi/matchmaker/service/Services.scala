@@ -163,13 +163,22 @@ object Services {
         val engineAccess = new EngineAccessService[T](pool)
         val ratings = new EloRatingService[T](pool, endings)
         val characters = new CharacterService[T](pool)
-        // A tournament with automatic rounds begins its first as it starts. One `Notifications` for every
-        // service that causes something worth an email, because who is told what does not depend on which
+        // A tournament with automatic rounds begins its first as it starts, in the call that starts it, and creates
+        // its match there if the round has only one; the queue begins it only if that fails. One `Notifications` for
+        // every service that causes something worth an email, because who is told what does not depend on which
         // service the event came from -- that is the whole point of it being a class of its own.
         val tournaments = new TournamentService[T](
           sessionPool = pool,
           notifications = notifications,
-          started = (g, t) => endings.tournamentRoundDue(g, t)
+          started = (g, t) =>
+              rounds
+                  .autoStart(g, t)
+                  .void
+                  .handleErrorWith(e =>
+                      IO.blocking(
+                        System.err.println(s"beginning the first round of tournament ${t.value} failed: $e")
+                      ) *> endings.tournamentRoundDue(g, t)
+                  )
         )
         val tournamentModels = new TournamentModelService[T](pool)
         val games = new GameService[T](pool)

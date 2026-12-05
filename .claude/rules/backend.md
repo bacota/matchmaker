@@ -133,9 +133,14 @@ them. Bids are still settled only once the match is seated, but in a bidding gam
 from the moment it is made (`TournamentService.stateEntryPreferences`): each of its matches starts from them, and one
 whose seats have all answered that way is settled as it is seated.
 
-In tests, `Challenges.offeredIn(game)` offers the model, and `Challenges.startedMatch` plays the real flow, waiting for
-the asynchronous round and match. `TestMatches` writes a match or seat directly, and `TestServices.servicesInline`
-runs the ending queue synchronously, for mail specs.
+A challenge's round, and its one match, are made in the call that makes them due -- the accept that fills one that
+starts itself, the owner's start or Start round, the last choice of a role -- not on the ending queue
+(`TournamentRounds.createDue`, design/match-at-once-plan.md). The queue takes over only when that fails, and remains
+the path for a round of several matches.
+
+In tests, `Challenges.offeredIn(game)` offers the model, and `Challenges.startedMatch` plays the real flow, still
+waiting for the round and match in case they went the queue's way. `TestMatches` writes a match or seat directly, and
+`TestServices.servicesInline` runs the ending queue synchronously, for mail specs.
 
 ## Game sites
 
