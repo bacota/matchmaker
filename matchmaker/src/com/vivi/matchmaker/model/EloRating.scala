@@ -54,6 +54,15 @@ object MatchRecord {
     }
 }
 
+/** A player's record in one game, as their page shows it: overall, and in each role they have played a rated match in —
+  * none for a game seated without roles, which keeps no ratings by role. Over rated matches only, as [[MatchRecord]]
+  * is.
+  */
+case class GameRecord(gameId: GameId, overall: MatchRecord, roles: List[RoleRecord])
+
+/** A player's record in one role of a game: their rated matches played in it. */
+case class RoleRecord(roleId: GameRoleId, record: MatchRecord)
+
 /** One page of a game's leaderboard — everybody placed in its range of places, best first — and whether anybody is
   * placed after it.
   */

@@ -446,6 +446,64 @@ class EloRatingServiceSpec extends PropertySuite {
         assertEquals(second.map(_.record), Some(MatchRecord(losses = 1)))
     }
 
+    /* `player`'s records in `games`, as somebody else reads them on their page. */
+    private def recordsOf(player: Player, games: GameScope): IO[List[GameRecord]] =
+        register().flatMap(reader =>
+            services.ratings.records(playerId = player.playerId, callerExternalId = reader.externalId, games = games)
+        )
+
+    test("a player's records: each game's overall one, one for each role played, and none from friendly play") {
+        val result = for {
+            f <- fixture()
+            rated <- started(f = f, friendly = false)
+            _ <- finish(f = f, matchId = rated, winner = f.first)
+            seats <- TestSession.resource.use(session =>
+                new ParticipantRepo(session).listForMatch(f.game.gameId, rated)
+            )
+            // A game seated without roles keeps no record by role.
+            roleless <- fixture(roleless = true)
+            ratedRoleless <- started(f = roleless, friendly = false)
+            _ <- finish(f = roleless, matchId = ratedRoleless, winner = roleless.first)
+            // Players who have played only a friendly match have no record at all.
+            casual <- fixture()
+            friendly <- started(f = casual, friendly = true)
+            _ <- finish(f = casual, matchId = friendly, winner = casual.first)
+            both = GameScope.Only(Set(f.game.gameId, roleless.game.gameId, casual.game.gameId))
+            first <- recordsOf(f.first, both)
+            second <- recordsOf(f.second, both)
+            withoutRoles <- recordsOf(roleless.first, both)
+            outOfScope <- recordsOf(f.first, GameScope.Only(Set(roleless.game.gameId)))
+            friendlyOnly <- recordsOf(casual.first, both)
+        } yield (
+          seats.map((p, _, _) => p.playerId -> p.gameRoleId).toMap,
+          f,
+          roleless,
+          first,
+          second,
+          withoutRoles,
+          outOfScope,
+          friendlyOnly
+        )
+        val (roles, f, roleless, first, second, withoutRoles, outOfScope, friendlyOnly) =
+            result.timeout(caseTimeout).unsafeRunSync()
+        def only(p: Player, record: MatchRecord) =
+            List(
+              GameRecord(
+                gameId = f.game.gameId,
+                overall = record,
+                roles = List(RoleRecord(roleId = roles(p.playerId).get, record = record))
+              )
+            )
+        assertEquals(first, only(f.first, MatchRecord(wins = 1)))
+        assertEquals(second, only(f.second, MatchRecord(losses = 1)))
+        assertEquals(
+          withoutRoles,
+          List(GameRecord(gameId = roleless.game.gameId, overall = MatchRecord(wins = 1), roles = Nil))
+        )
+        assertEquals(outOfScope, Nil)
+        assertEquals(friendlyOnly, Nil)
+    }
+
     test(
       "a forfeit flagged on one result alone is a forfeit to both records, and made friendly and back, is still one"
     ) {

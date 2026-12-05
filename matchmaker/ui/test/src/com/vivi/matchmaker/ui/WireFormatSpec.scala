@@ -497,7 +497,17 @@ class FormatSpec extends FunSuite {
           participantId = ParticipantId(5),
           characterId = Some(CharacterId(6))
         )
-        val player = Json.PlayerScreen(running = Seq(summary), completed = window)
+        val player = Json.PlayerScreen(
+          running = Seq(summary),
+          completed = window,
+          records = Seq(
+            GameRecord(
+              gameId = GameId(1),
+              overall = MatchRecord(wins = 3, losses = 2, draws = 1, forfeitWins = 1),
+              roles = List(RoleRecord(roleId = GameRoleId(4), record = MatchRecord(wins = 3, forfeitWins = 1)))
+            )
+          )
+        )
         assertEquals(read[Json.PlayerScreen](write(player)), player)
         val character = Json.CharacterScreen(
           profile = CharacterProfile(

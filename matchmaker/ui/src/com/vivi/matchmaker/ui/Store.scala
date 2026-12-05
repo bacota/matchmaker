@@ -136,6 +136,7 @@ object Store {
         playerSearch.set("")
         playerResults.set(None)
         publicActive.set(Seq.empty)
+        publicRecords.set(Seq.empty)
         publicMatchesLoading.set(false)
         characterProfile.set(None)
         // Dropped with the rest: they are one player's answers, and the next player to sign in
@@ -636,15 +637,24 @@ object Store {
             }
     }
 
-    /** A player's public running matches, and a window of their finished public ones in every game, in one request.
-      * Used when their page is opened and by that page's refresh button. See the note above [[Fetch.PublicMatches]].
+    /** The records, in each game and by role, of the player whose page is open: their rated matches, public or not, as
+      * the leaderboards count them. Under [[Fetch.PublicMatches]] with the running list, which the same answer brings.
+      */
+    val publicRecords: Var[Seq[GameRecord]] = Var(Seq.empty)
+
+    /** A player's public running matches, a window of their finished public ones in every game, and their records, in
+      * one request. Used when their page is opened and by that page's refresh button. See the note above
+      * [[Fetch.PublicMatches]].
       */
     def reloadPublicMatches(playerId: PlayerId): Future[Unit] = {
         val list = CompletedList.Public(playerId, None)
         loadPublicScreen[Json.PlayerScreen](
           action = query => ApiClient.playerScreen(playerId, query),
           list = list,
-          commit = screen => publicActive.set(screen.running),
+          commit = screen => {
+              publicActive.set(screen.running)
+              publicRecords.set(screen.records)
+          },
           window = _.completed
         )
     }
@@ -823,6 +833,7 @@ object Store {
             case Page.OnePlayer(player) =>
                 expandedPublicGame.set(None)
                 publicActive.set(Seq.empty)
+                publicRecords.set(Seq.empty)
                 reloadPublicMatches(player.playerId)
             // Emptied for the same reason, the description with the lists.
             case Page.OneCharacter(character) =>

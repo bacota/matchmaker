@@ -692,6 +692,11 @@ button[aria-disabled="true"] {
   margin: 0.25rem 0;
 }
 
+/* A player's record in a game on their page, and under it their record as each role, set in a little. */
+.role-records {
+  padding-left: 0.75rem;
+}
+
 .detail-panel {
   margin-top: 0.6rem;
   padding-left: 0.75rem;

@@ -222,7 +222,7 @@ object Services {
           gameScreen = gameScreen,
           homeScreen = homeScreen,
           tournamentScreen = tournamentScreen,
-          publicScreens = new PublicScreenService[T](matches = matches, characters = characters),
+          publicScreens = new PublicScreenService[T](matches = matches, characters = characters, ratings = ratings),
           listed = new ListedService[T](
             matches = matches,
             tournaments = tournaments,

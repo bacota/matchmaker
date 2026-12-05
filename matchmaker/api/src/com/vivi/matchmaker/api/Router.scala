@@ -320,7 +320,8 @@ object Router {
             case ("GET", "players" :: Nil) =>
                 ok(services.players.search(caller, request.query.getOrElse("prefix", "")))
 
-            // A player's page in one request: their public running matches and a window of their finished ones.
+            // A player's page in one request: their public running matches, a window of their finished ones, and their
+            // record in each game.
             case ("GET", "players" :: playerId :: "screen" :: Nil) =>
                 withPlayerId(playerId)(id =>
                     withCompletedQuery(request)(query =>
@@ -329,7 +330,11 @@ object Router {
                               services.publicScreens
                                   .player(callerExternalId = caller, playerId = id, games = games, query = query)
                                   .map(screen =>
-                                      Json.PlayerScreen(running = screen.running, completed = screen.completed)
+                                      Json.PlayerScreen(
+                                        running = screen.running,
+                                        completed = screen.completed,
+                                        records = screen.records
+                                      )
                                   )
                             )
                         )

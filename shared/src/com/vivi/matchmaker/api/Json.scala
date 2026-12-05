@@ -94,6 +94,8 @@ object Json {
     given ReadWriter[MatchRecord] = macroRW
     given ReadWriter[EloRating] = macroRW
     given ReadWriter[Leaderboard] = macroRW
+    given ReadWriter[RoleRecord] = macroRW
+    given ReadWriter[GameRecord] = macroRW
     given ReadWriter[GameMatch] = macroRW
     given ReadWriter[GameRole] = macroRW
     given ReadWriter[GameParameterValue[String]] = macroRW
@@ -517,9 +519,10 @@ object Json {
     given ReadWriter[OwedRequest] = macroRW
 
     /** Another player's page as it is opened, in one answer: `GET /players/{playerId}/screen`. Their public matches
-      * still running, and a window of those they have finished, as `/players/{playerId}/matches/completed` answers it.
+      * still running, a window of those they have finished, as `/players/{playerId}/matches/completed` answers it, and
+      * their record in each game they have played a rated match of, overall and by role.
       */
-    case class PlayerScreen(running: Seq[MatchSummary], completed: CompletedPage)
+    case class PlayerScreen(running: Seq[MatchSummary], completed: CompletedPage, records: Seq[GameRecord])
     given ReadWriter[PlayerScreen] = macroRW
 
     /** A character's page as it is opened, in one answer: `GET /games/{gameId}/characters/{characterId}/screen`. The

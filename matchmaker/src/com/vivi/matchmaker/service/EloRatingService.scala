@@ -7,7 +7,9 @@ import com.vivi.matchmaker.ending.MatchEndings
 import com.vivi.matchmaker.model.{
     EloRating,
     GameId,
+    GameRecord,
     GameRoleId,
+    GameScope,
     Leaderboard,
     MatchId,
     MatchRecord,
@@ -120,6 +122,19 @@ class EloRatingService[T](sessionPool: SessionPool, endings: MatchEndings = Matc
                         )
                 }
             } yield rating
+        }
+
+    /** `playerId`'s record in each game in `games` they have played a rated match of, overall and in each role, for any
+      * registered player, as the leaderboards, which show the same records, are. None for a player with no rated match.
+      */
+    def records(playerId: PlayerId, callerExternalId: String, games: GameScope): IO[List[GameRecord]] =
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                _ <- requireCaller(repos.players.readByExternalId(callerExternalId), callerExternalId)
+                // Read plainly: nothing is written.
+                found <- repos.eloRatings.records(player = playerId, games = games)
+            } yield found
         }
 
     /** Sets `playerId`'s rating in the game outright, if the caller is an overall admin or an admin of that game — for

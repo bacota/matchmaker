@@ -182,7 +182,9 @@ object Players {
           // A game at a time, for what is about one game: the challenges the reader has offered them in
           // it, and an admin's view of their matches there.
           sectionTag(
-            h2(Headings.players.games),
+            withTip(id = freshTipId("records-tip"), subject = "records", text = Tips.players.records)(
+              h2(Headings.players.games)
+            ),
             // Distinct: `games` is written by every reload of the main page's lists, equal or not, and a rebuilt row
             // remounts an admin's open match list, which asks again and draws over a Friendly box being changed.
             listing(Store.games.signal.distinct, Store.loading(Store.Fetch.Games))(
@@ -348,6 +350,7 @@ object Players {
                 case (active, _)                                    => s"${active.length} being played"
             }
           ),
+          child <-- gameRecord(game),
           child <-- expanded.map {
               if (_)
                   div(
@@ -358,6 +361,36 @@ object Players {
           }
         )
     }
+
+    /* What a player's page says of their record in one game: overall, and in a game of two roles or more, as each role
+     * they have played -- one role's would be the overall again. Nothing while the page is loading with no records held
+     * yet, as the count beside it says "loading…" for both. */
+    private def gameRecord(game: Game): Signal[Node] =
+        Store.publicRecords.signal
+            .map(_.find(_.gameId == game.gameId))
+            .combineWith(Store.publicMatchesLoading.signal)
+            .distinct
+            .map {
+                case (None, true)  => emptyNode
+                case (None, false) => div(cls := "detail", "No rated matches")
+                case (Some(record), _) =>
+                    val named = game.roles.map(r => r.gameRoleId -> r.displayName).toMap
+                    val byRole =
+                        if (game.roles.sizeIs < 2) Nil
+                        else record.roles.flatMap(r => named.get(r.roleId).map(_ -> r.record))
+                    div(
+                      cls := "game-record",
+                      div(cls := "detail", "Record: ", Ratings.recordText(record.overall, forfeits = true)),
+                      if (byRole.isEmpty) emptyNode
+                      else
+                          ul(
+                            cls := "role-records",
+                            byRole.map { case (name, r) =>
+                                li(cls := "detail", s"As $name: ", Ratings.recordText(r, forfeits = true))
+                            }
+                          )
+                    )
+            }
 
     /** Another player's characters in a game, by name only -- which is all another player may see of them -- drawn by
       * `render` once they have come, for inviting one: in a character game it is a character that is invited.

@@ -6,7 +6,18 @@ import skunk._
 import skunk.implicits._
 import skunk.codec.all._
 import natchez.Trace.Implicits.noop
-import com.vivi.matchmaker.model.{EloRating, GameId, GameRoleId, Leaderboard, MatchRecord, PlayerId, PublicPlayer}
+import com.vivi.matchmaker.model.{
+    EloRating,
+    GameId,
+    GameRecord,
+    GameRoleId,
+    GameScope,
+    Leaderboard,
+    MatchRecord,
+    PlayerId,
+    PublicPlayer,
+    RoleRecord
+}
 import EloRatingRepo.{placed, standing, Board, Placed, Placing, RankingLockSpace, RatingKey, Standing}
 import scala.math.Ordering.Implicits._
 
@@ -336,6 +347,47 @@ class EloRatingRepo(session: Session[IO]) {
       */
     def readRated(game: GameId, player: PlayerId, role: Option[GameRoleId] = None): IO[Option[EloRating]] =
         readWhere(game = game, player = player, role = role)(identity)
+
+    /* A record's five columns, unqualified, in the order `record` reads them. */
+    private val recordColumns = "wins, losses, draws, forfeit_wins, forfeit_losses"
+
+    private val record: Decoder[MatchRecord] =
+        (int4 *: int4 *: int4 *: int4 *: int4).map { case (wins, losses, draws, forfeitWins, forfeitLosses) =>
+            MatchRecord(
+              wins = wins,
+              losses = losses,
+              draws = draws,
+              forfeitWins = forfeitWins,
+              forfeitLosses = forfeitLosses
+            )
+        }
+
+    // Only rows a rated match has moved: a rating an admin set, with no match behind it, has no record to show.
+    private val selectGameRecords: Query[(PlayerId, GameScope), (GameId, MatchRecord)] =
+        sql"""SELECT game_id, #$recordColumns FROM elo_rating
+              WHERE player_id = $playerId AND matches > 0 AND ${SkunkCodecs.inGameScope("game_id")}"""
+            .query(gameId *: record)
+
+    private val selectRoleRecords: Query[(PlayerId, GameScope), (GameId, GameRoleId, MatchRecord)] =
+        sql"""SELECT game_id, game_role_id, #$recordColumns FROM elo_role_rating
+              WHERE player_id = $playerId AND matches > 0 AND ${SkunkCodecs.inGameScope("game_id")}"""
+            .query(gameId *: gameRoleId *: record)
+
+    /** The player's record in each game in `games` they have played a rated match of, overall and in each role, in game
+      * order and each game's roles in role order. Two reads by player, each served by its table's `_player` index.
+      */
+    def records(player: PlayerId, games: GameScope): IO[List[GameRecord]] =
+        (session.execute(selectGameRecords)((player, games)), session.execute(selectRoleRecords)((player, games)))
+            .mapN { (overall, roles) =>
+                val byGame = roles.groupMap(_._1) { case (_, role, r) => RoleRecord(roleId = role, record = r) }
+                overall.sortBy(_._1.value).map { case (game, r) =>
+                    GameRecord(
+                      gameId = game,
+                      overall = r,
+                      roles = byGame.getOrElse(game, Nil).sortBy(_.roleId.value)
+                    )
+                }
+            }
 
     /** The game's leaderboard, overall or `role`'s, from place `first` to place `last`, and whether anybody is placed
       * after it — or nothing, if there is no such game, or no such role in it.

@@ -25,10 +25,10 @@ class GameScopeSpec extends FunSuite {
 
     private def unique(prefix: String) = s"$prefix-${java.util.UUID.randomUUID()}"
 
-    /** Two games, and a player who in each has: a match that is their turn (public, in a running tournament they own
-      * and have an entry in), a public match finished just now (in a tournament of theirs that has ended), another
-      * finished days ago (so each completed list has an older window), a match waiting on their role choice, and
-      * settings of their own for the game. `watcher` is somebody else, for the lists on the player's page.
+    /** Two games, and a player who in each has: a rated match won, a match that is their turn (public, in a running
+      * tournament they own and have an entry in), a public match finished just now (in a tournament of theirs that has
+      * ended), another finished days ago (so each completed list has an older window), a match waiting on their role
+      * choice, and settings of their own for the game. `watcher` is somebody else, for the lists on the player's page.
       */
     private case class Fixture(first: Game, second: Game, player: Player, watcher: Player) {
         def both: Set[GameId] = Set(first.gameId, second.gameId)
@@ -85,6 +85,17 @@ class GameScopeSpec extends FunSuite {
                 )
                 _ <- session.execute(sql"""UPDATE participant SET choose_order = 1
                     WHERE game_id = $int4 AND match_id = $int8""".command)((game.gameId.value, choosing.matchId.value))
+                // A rated match won, overall and in the role they played.
+                _ <- session.execute(sql"""INSERT INTO elo_rating (game_id, player_id, rating, matches, wins)
+                    VALUES ($int4, $int8, 1510, 1, 1)""".command)((game.gameId.value, player.playerId.value))
+                _ <- role.traverse_(r =>
+                    session.execute(
+                      sql"""INSERT INTO elo_role_rating (game_id, game_role_id, player_id, rating, matches, wins)
+                        VALUES ($int4, $int4, $int8, 1510, 1, 1)""".command
+                    )(
+                      (game.gameId.value, r.value, player.playerId.value)
+                    )
+                )
                 _ <- services.notifications.updateForGame(
                   callerExternalId = player.externalId,
                   gameId = game.gameId,
@@ -390,6 +401,19 @@ class GameScopeSpec extends FunSuite {
             )
         check("player screen running")(screen(_).map(_.running.map(_.gameId)))
         check("player screen completed")(screen(_).map(_.completed.matches.toList.map(_.gameId)))
+        check("player screen records")(screen(_).map(_.records.map(_.gameId)))
+    }
+
+    test("EloRatingService.records") {
+        check("records")(games =>
+            services.ratings
+                .records(
+                  playerId = fixture.player.playerId,
+                  callerExternalId = fixture.watcher.externalId,
+                  games = games
+                )
+                .map(_.map(_.gameId))
+        )
     }
 
     test("NotificationService.mine") {

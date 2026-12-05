@@ -143,7 +143,7 @@ class PublicScreenServiceSpec extends FunSuite {
 
     private val week = CompletedQuery(frame = CompletedFrame.Week)
 
-    test("a player's page is what its two lists' own calls answer, and holds only public matches") {
+    test("a player's page is what its three parts' own calls answer, and holds only public matches") {
         val f = fixture
         val scope = GameScope.only(f.game.gameId)
         val viewer = f.viewer.externalId
@@ -162,7 +162,9 @@ class PublicScreenServiceSpec extends FunSuite {
                 games = scope,
                 query = sameWindow
               )
-          } yield PlayerScreenSections(running = running, completed = completed)
+              records <- services.ratings
+                  .records(playerId = f.player.playerId, callerExternalId = viewer, games = scope)
+          } yield PlayerScreenSections(running = running, completed = completed, records = records)
         )
         assertEquals(screen, expected)
         val shown = (screen.running ++ screen.completed.matches).map(_.matchId).toSet
