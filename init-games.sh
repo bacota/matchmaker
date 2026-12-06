@@ -16,8 +16,8 @@
 #          API key, since a local engine asks for none. The database is the local `matchmaker`,
 #          or DB_NAME if set.
 #   dev,   url, identity, API key and (for boxing) character page from terraform's outputs, for
-#   prod   every engine the environment deploys; the database from
-#          terraform/environments/<env>.tfvars and <env>.secrets.tfvars, as update-engine-urls.sh
+#   test,  every engine the environment deploys; the database from
+#   prod   terraform/environments/<env>.tfvars and <env>.secrets.tfvars, as update-engine-urls.sh
 #          reads it. Like Flyway, this connects from here, so it needs a route to that database.
 #
 # The games are saved by RegisterGames, through the same service the admin page's "Add a Game"
@@ -52,7 +52,7 @@ readonly ENGINES=(tictactoe:8090 rps:8091 boxing:8092 stratego:8093 wavinghands:
 
 usage() {
   cat >&2 <<EOF
-usage: $0 <local|dev|prod> [--yes] [--manifest FILE [--only-manifest]]
+usage: $0 <local|dev|test|prod> [--yes] [--manifest FILE [--only-manifest]]
 
   --yes             register without asking for confirmation
   --manifest FILE   also register the engines of this RegisterGames manifest
@@ -66,9 +66,9 @@ env=$1
 shift
 
 case "$env" in
-  local | dev | prod) ;;
+  local | dev | test | prod) ;;
   *)
-    echo "unknown environment '$env'; expected local, dev or prod" >&2
+    echo "unknown environment '$env'; expected local, dev, test or prod" >&2
     exit 2
     ;;
 esac

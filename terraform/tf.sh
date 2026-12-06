@@ -25,7 +25,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ $# -lt 2 ]; then
-  echo "usage: $0 <dev|prod> <terraform command> [args...]" >&2
+  echo "usage: $0 <dev|test|prod> <terraform command> [args...]" >&2
   exit 2
 fi
 
@@ -33,9 +33,9 @@ env=$1
 shift
 
 case "$env" in
-  dev | prod) ;;
+  dev | test | prod) ;;
   *)
-    echo "unknown environment '$env'; expected dev or prod" >&2
+    echo "unknown environment '$env'; expected dev, test or prod" >&2
     exit 2
     ;;
 esac

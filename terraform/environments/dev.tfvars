@@ -50,9 +50,7 @@ ui_certificate_arn = "arn:aws:acm:us-east-1:181246307823:certificate/1c7403a4-0f
 // Each domain must be covered by ui_certificate_arn and sit in hosted_zone_id.
 // Blue & Gray lives here and only here: design/blue-and-gray-site-plan.md. `blue-and-gray` is the
 // game's name, its registration id in vascala's server/matchmaker-games.json.
-// The test environment's tfvars, when it is made, takes the same line for
-// "blueandgray-test.vivi.com", and "https://play.blueandgray-test.vivi.com/" in callback_urls and
-// logout_urls (the plan's step 6).
+// test.tfvars has the same line for "blueandgray-test.vivi.com" (the plan's step 6).
 ui_sites = {
   "blueandgray-dev.vivi.com" = { heading = "Blue & Gray", games = ["blue-and-gray"], is_home = true }
 }

@@ -28,7 +28,7 @@ readonly TERRAFORM_DIR="terraform"
 
 usage() {
   cat >&2 <<EOF
-usage: $0 <dev|prod> [--yes] [--skip-build] [--skip-migrate]
+usage: $0 <dev|test|prod> [--yes] [--skip-build] [--skip-migrate]
 
   --yes           apply without asking for confirmation
   --skip-build    do not compile or rebuild artifacts (they must already exist)
@@ -43,9 +43,9 @@ env=$1
 shift
 
 case "$env" in
-  dev | prod) ;;
+  dev | test | prod) ;;
   *)
-    echo "unknown environment '$env'; expected dev or prod" >&2
+    echo "unknown environment '$env'; expected dev, test or prod" >&2
     exit 2
     ;;
 esac

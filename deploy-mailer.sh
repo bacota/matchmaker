@@ -46,7 +46,7 @@ readonly TARGETS=(
 
 usage() {
   cat >&2 <<EOF
-usage: $0 <dev|prod> [--yes] [--full] [--skip-build] [--skip-tests]
+usage: $0 <dev|test|prod> [--yes] [--full] [--skip-build] [--skip-tests]
 
   --yes         apply without asking for confirmation
   --full        plan the whole configuration instead of just the mailer; needs
@@ -63,9 +63,9 @@ env=$1
 shift
 
 case "$env" in
-  dev | prod) ;;
+  dev | test | prod) ;;
   *)
-    echo "unknown environment '$env'; expected dev or prod" >&2
+    echo "unknown environment '$env'; expected dev, test or prod" >&2
     exit 2
     ;;
 esac

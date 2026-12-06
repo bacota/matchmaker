@@ -91,6 +91,11 @@ Add four files under `environments/`: `<env>.settings.tfvars`, `<env>.tfvars`,
 `<env>.secrets.tfvars` and `<env>.backend.hcl`. Then `./tf.sh <env> apply`. **No terraform is
 edited** — `main.tf` names no
 environment, and the `environment` variable is validated by format rather than against a list.
+The scripts do keep a list, as a guard against a typo: add the name to the `case` in `tf.sh`,
+`deploy.sh`, `deploy-all.sh`, `deploy-engine.sh`, `deploy-mailer.sh` and `init-games.sh`.
+
+Three exist: `dev`, `test` (`matchmaker-test.vivi.com`, for testers, with dev's policy and its own
+database on dev's cluster) and `prod`.
 
 ## The UI
 

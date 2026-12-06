@@ -38,7 +38,7 @@ readonly TERRAFORM_DIR="terraform"
 
 usage() {
   cat >&2 <<EOF
-usage: $0 <rps|tictactoe|boxing|stratego|wavinghands|hilo> <dev|prod> [--yes] [--full] [--skip-build] [--skip-tests]
+usage: $0 <rps|tictactoe|boxing|stratego|wavinghands|hilo> <dev|test|prod> [--yes] [--full] [--skip-build] [--skip-tests]
 
   --yes         apply without asking for confirmation
   --full        plan the whole configuration instead of just the engine; needs
@@ -108,9 +108,9 @@ readonly TARGETS=(
 )
 
 case "$env" in
-  dev | prod) ;;
+  dev | test | prod) ;;
   *)
-    echo "unknown environment '$env'; expected dev or prod" >&2
+    echo "unknown environment '$env'; expected dev, test or prod" >&2
     exit 2
     ;;
 esac

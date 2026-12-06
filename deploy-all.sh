@@ -51,7 +51,7 @@ readonly ENGINES=(
 
 usage() {
   cat >&2 <<EOF
-usage: $0 <dev|prod> [--yes] [--skip-build] [--skip-migrate] [--skip-tests]
+usage: $0 <dev|test|prod> [--yes] [--skip-build] [--skip-migrate] [--skip-tests]
 
   --yes           apply without asking for confirmation
   --skip-build    do not compile or rebuild anything (every artifact must already exist)
@@ -67,9 +67,9 @@ env=$1
 shift
 
 case "$env" in
-  dev | prod) ;;
+  dev | test | prod) ;;
   *)
-    echo "unknown environment '$env'; expected dev or prod" >&2
+    echo "unknown environment '$env'; expected dev, test or prod" >&2
     exit 2
     ;;
 esac
