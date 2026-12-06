@@ -194,6 +194,27 @@ class ResultRepo(session: Session[IO]) {
     def forMatch(gameId: GameId, matchId: MatchId): IO[List[ResultRepo.RatedResultRow]] =
         session.execute(selectForMatch)((gameId, matchId))
 
+    private val selectOutcomesForMatch: Query[(GameId, MatchId), ResultRepo.OutcomeRow] =
+        sql"""SELECT r.participant_id, COALESCE(pl.nickname, ch.name), r.is_winner,
+                 CASE WHEN jsonb_typeof(r.scores -> 'score') = 'number' THEN (r.scores ->> 'score')::float8 END
+          FROM result r
+          JOIN participant p ON p.game_id = r.game_id AND p.participant_id = r.participant_id
+          -- Outer: a seat whose character had no owner is nobody's, and goes by its character's name instead.
+          LEFT JOIN player pl ON pl.player_id = p.player_id
+          LEFT JOIN character_participant cp ON cp.game_id = p.game_id AND cp.participant_id = p.participant_id
+          LEFT JOIN character ch ON ch.game_id = cp.game_id AND ch.character_id = cp.character_id
+          WHERE p.game_id = $gameId AND p.match_id = ${SkunkIdCodecs.matchId}
+          ORDER BY r.rank, r.participant_id"""
+            .query(participantId *: text.opt *: bool *: float8.opt)
+            .to[ResultRepo.OutcomeRow]
+
+    /** Every reported result of the match as its ending mail tells it: who, whether they won, and their `score` -- the
+      * one key of a game's open scores every engine that keeps a score uses, and the one a tournament's tiebreak reads.
+      * Best first.
+      */
+    def outcomesForMatch(gameId: GameId, matchId: MatchId): IO[List[ResultRepo.OutcomeRow]] =
+        session.execute(selectOutcomesForMatch)((gameId, matchId))
+
     private val updateEloDelta: Command[(Option[Int], Option[Int], GameId, ParticipantId)] =
         sql"""UPDATE result SET elo_delta = ${int4.opt}, elo_role_delta = ${int4.opt}
           WHERE game_id = $gameId AND participant_id = $participantId""".command
@@ -348,6 +369,11 @@ object ResultRepo {
         isForfeit: Boolean = false,
         eloRoleDelta: Option[Int] = None
     )
+
+    /** A seat's result as the mail saying the match is over tells it. `name` is the player's nickname, or the
+      * character's name for a seat nobody owns; `score` is the game's `score`, when it keeps a number there.
+      */
+    case class OutcomeRow(participantId: ParticipantId, name: Option[String], isWinner: Boolean, score: Option[Double])
 
     /** A rank given a seat by hand, and whether it makes the seat the winner. */
     case class ManualRank(participantId: ParticipantId, rank: Int, isWinner: Boolean)

@@ -23,7 +23,9 @@ class MatchMailSpec extends FunSuite {
         yourTurn: Boolean = false,
         playUrl: Option[String] = Some("https://engine/play/1"),
         ending: Option[MatchEnding] = None,
-        description: String = "friendly game"
+        description: String = "friendly game",
+        outcomes: Seq[SeatOutcome] = Seq.empty,
+        seat: Option[ParticipantId] = None
     ) =
         MatchNews(
           gameName = "Tic-Tac-Toe",
@@ -34,7 +36,9 @@ class MatchMailSpec extends FunSuite {
           others = others,
           isYourTurn = yourTurn,
           playUrl = playUrl,
-          ending = ending
+          ending = ending,
+          outcomes = outcomes,
+          seat = seat
         )
 
     private val main = MailSite(name = "matchmaker", url = "https://matchmaker.example.com")
@@ -180,7 +184,7 @@ class MatchMailSpec extends FunSuite {
         assert(!mail.body.contains("due by"))
     }
 
-    // Three endings rather than one, because the difference is the whole content of the mail.
+    // Three endings rather than one; before any results are recorded, how it ended is all there is to say.
     test("an ending says how it ended") {
         val cancelled =
             compose(kind = NotificationType.MatchEnded, news = news(ending = Some(MatchEnding.Cancelled))).get
@@ -192,6 +196,75 @@ class MatchMailSpec extends FunSuite {
         assert(cancelled.body.contains("Its creator has called it off."))
         assert(forfeited.body.contains("ran out of time"))
         assert(finished.body.contains("The game is over."))
+    }
+
+    private val alice = ParticipantId(1)
+    private val bob = ParticipantId(2)
+    private val carol = ParticipantId(3)
+
+    private def ended(
+        outcomes: Seq[SeatOutcome],
+        seat: Option[ParticipantId] = Some(alice),
+        ending: MatchEnding = MatchEnding.Finished
+    ) =
+        compose(
+          kind = NotificationType.MatchEnded,
+          news = news(ending = Some(ending), outcomes = outcomes, seat = seat)
+        ).get.body
+
+    private val aliceWins = Seq(
+      SeatOutcome(participantId = alice, name = "alice", isWinner = true, score = Some(3)),
+      SeatOutcome(participantId = bob, name = "bob", isWinner = false, score = Some(1))
+    )
+
+    test("an ending congratulates the winner, with the score") {
+        val body = ended(aliceWins)
+        assert(body.contains("You won."), body)
+        assert(body.contains("Final score: alice 3, bob 1."), body)
+        assert(body.contains("Congratulations"), body)
+        assert(!body.contains("The game is over."), body)
+    }
+
+    test("an ending consoles the loser, naming who won") {
+        val body = ended(aliceWins, seat = Some(bob))
+        assert(body.contains("alice won."), body)
+        assert(body.contains("Final score: alice 3, bob 1."), body)
+        assert(body.contains("Better luck next time"), body)
+        assert(!body.contains("Congratulations"), body)
+    }
+
+    test("an ending with no winner is a draw") {
+        val body = ended(aliceWins.map(_.copy(isWinner = false)))
+        assert(body.contains("It ended in a draw."), body)
+        assert(body.contains("well played"), body)
+    }
+
+    test("a shared win names the other winners") {
+        val body = ended(
+          aliceWins :+ SeatOutcome(participantId = carol, name = "carol", isWinner = true, score = Some(3))
+        )
+        assert(body.contains("You won, together with carol."), body)
+    }
+
+    // A score line with a seat missing would misstate the match, so there is none.
+    test("an ending says no score unless every seat has one") {
+        val body = ended(aliceWins.map(o => if (o.participantId == bob) o.copy(score = None) else o))
+        assert(!body.contains("Final score"), body)
+        assert(body.contains("You won."), body)
+    }
+
+    test("a forfeit says why, then who won") {
+        val body = ended(aliceWins, seat = Some(bob), ending = MatchEnding.Forfeited)
+        assert(body.contains("ended on a forfeit."), body)
+        assert(!body.contains("see the result"), body)
+        assert(body.contains("alice won."), body)
+    }
+
+    // Everyone forfeits a cancelled match: there is no winner to name or console anyone about.
+    test("a cancellation names no winner") {
+        val body = ended(aliceWins, ending = MatchEnding.Cancelled)
+        assert(body.contains("Its creator has called it off."), body)
+        assert(!body.contains("won"), body)
     }
 
     // No play link on a match that is over: the board may still be there, but inviting a player to

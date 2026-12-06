@@ -287,7 +287,9 @@ class MatchNotificationSpec extends PropertySuite {
     }
 
     // A result is nobody in the match's doing, so everybody in it is told.
-    property("a result tells everyone in the match") {
+    // Each player is told who won, the score, and a word on how they did: the winner congratulated, the loser
+    // consoled.
+    property("a result tells everyone in the match who won") {
         forAll(genUniqueString) { seed =>
             val result = fixture(seed = seed).flatMap { f =>
                 f.services.engine
@@ -298,22 +300,29 @@ class MatchNotificationSpec extends PropertySuite {
                         ReportedResult(
                           participantId = f.seatOf(f.challenger),
                           rank = 1,
-                          scores = Map.empty,
+                          scores = Map("score" -> 3.0),
                           isWinner = true
                         ),
                         ReportedResult(
                           participantId = f.seatOf(f.accepter),
                           rank = 2,
-                          scores = Map.empty,
+                          scores = Map("score" -> 1.0),
                           isWinner = false
                         )
                       ),
                       callerExternalId = f.game.externalId
                     )
                     .map { _ =>
+                        val score = s"Final score: ${f.challenger.nickname} 3, ${f.accepter.nickname} 1."
+                        def to(player: Player) = f.notifier.messages.filter(_.recipient == f.address(player))
                         f.notifier.recipients == Set(f.address(f.challenger), f.address(f.accepter)) &&
                         f.notifier.messages.forall(_.subject == "Your Tic-Tac-Toe match is over") &&
-                        f.notifier.messages.forall(_.body.contains("The game is over."))
+                        f.notifier.messages.forall(_.body.contains(score)) &&
+                        to(f.challenger)
+                            .forall(m => m.body.contains("You won.") && m.body.contains("Congratulations")) &&
+                        to(f.accepter).forall(m =>
+                            m.body.contains(s"${f.challenger.nickname} won.") && m.body.contains("Better luck")
+                        )
                     }
             }
             result.timeout(caseTimeout).unsafeRunSync()

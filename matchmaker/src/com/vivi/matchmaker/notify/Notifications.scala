@@ -303,25 +303,44 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
         ending: MatchEnding,
         except: Option[PlayerId] = None
     ): IO[Unit] =
-        aboutMatch(repos = repos, played = played, about = s"end of match ${played.matchId.value}") {
-            (from, site, notice, seats, _) =>
-                seats.filterNot(seat => except.contains(seat.player.playerId)).flatMap { seat =>
-                    NotificationPolicy
-                        .choose(Seq(NotificationType.MatchEnded), seat.preferences.apply)
-                        .flatMap { kind =>
-                            MatchMail.compose(
-                              sender = from,
-                              site = site,
-                              recipient = seat.player,
-                              kind = kind,
-                              news = MatchNews(
-                                gameName = notice.name,
-                                description = played.description,
-                                ending = Some(ending)
-                              )
-                            )
-                        }
-                }
+        aboutMatchWith(
+          repos = repos,
+          played = played,
+          about = s"end of match ${played.matchId.value}",
+          // A cancellation forfeits everyone and has no winner to tell; the other two are told from the results,
+          // which every path that ends a match by play or on a clock records before it gets here -- except a
+          // Refresh that learns of an ending before the results callback, whose mail says only that it is over.
+          also =
+              if (ending == MatchEnding.Cancelled) IO.pure(List.empty[ResultRepo.OutcomeRow])
+              else repos.results.outcomesForMatch(played.gameId, played.matchId)
+        ) { (from, site, notice, seats, _, rows) =>
+            val outcomes = rows.map(row =>
+                SeatOutcome(
+                  participantId = row.participantId,
+                  name = row.name.getOrElse(MailTemplates.render("mail.match.ended.unnamed")),
+                  isWinner = row.isWinner,
+                  score = row.score
+                )
+            )
+            seats.filterNot(seat => except.contains(seat.player.playerId)).flatMap { seat =>
+                NotificationPolicy
+                    .choose(Seq(NotificationType.MatchEnded), seat.preferences.apply)
+                    .flatMap { kind =>
+                        MatchMail.compose(
+                          sender = from,
+                          site = site,
+                          recipient = seat.player,
+                          kind = kind,
+                          news = MatchNews(
+                            gameName = notice.name,
+                            description = played.description,
+                            ending = Some(ending),
+                            outcomes = outcomes,
+                            seat = Some(seat.participantId)
+                          )
+                        )
+                    }
+            }
         }
 
     // -------------------------------------------------------------------------
@@ -485,6 +504,14 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
     private def aboutMatch(repos: Repos, played: Match, about: String)(
         compose: (String, MailSite, GameNotice, List[Seat], List[Participant]) => Seq[MailMessage]
     ): IO[Unit] =
+        aboutMatchWith(repos = repos, played = played, about = about, also = IO.unit) {
+            (from, site, notice, seats, participants, _) => compose(from, site, notice, seats, participants)
+        }
+
+    /* As `aboutMatch`, with one more read the event needs -- done only when there is mail to send. */
+    private def aboutMatchWith[A](repos: Repos, played: Match, about: String, also: IO[A])(
+        compose: (String, MailSite, GameNotice, List[Seat], List[Participant], A) => Seq[MailMessage]
+    ): IO[Unit] =
         dispatch(repos, about) { (from, mailSites) =>
             repos.notifications.gameNotice(gameId = played.gameId, tournamentId = played.tournamentId).flatMap {
                 case None => IO.pure(Seq.empty[MailMessage])
@@ -495,7 +522,8 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                         participants <- repos.participants
                             .listForMatch(played.gameId, played.matchId)
                             .map(_.map((participant, _, _) => participant))
-                    } yield compose(from, site, notice, seats, participants)
+                        extra <- also
+                    } yield compose(from, site, notice, seats, participants, extra)
             }
         }
 

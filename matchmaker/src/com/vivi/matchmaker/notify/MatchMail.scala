@@ -1,7 +1,8 @@
 package com.vivi.matchmaker.notify
 
 import java.time.Instant
-import com.vivi.matchmaker.model.NotificationType
+import cats.syntax.all._
+import com.vivi.matchmaker.model.{NotificationType, ParticipantId}
 
 /** How a match came to an end.
   *
@@ -16,6 +17,11 @@ enum MatchEnding(val template: String) {
     case Cancelled extends MatchEnding("mail.match.ended.cancelled")
     case Forfeited extends MatchEnding("mail.match.ended.forfeited")
 }
+
+/** One seat's result, as the mail saying a match is over tells it: who, whether they won, and their score when the game
+  * keeps one.
+  */
+case class SeatOutcome(participantId: ParticipantId, name: String, isWinner: Boolean, score: Option[Double])
 
 /** What has just happened in a match, for everyone in it.
   *
@@ -37,6 +43,11 @@ enum MatchEnding(val template: String) {
   *   introduction rather than as the news: the `YourTurn` kind *is* that news, and needs no flag to say so.
   * @param ending
   *   how the match ended, when it has
+  * @param outcomes
+  *   every seat's result, best first, for a match that ended with them: what lets its ending say who won, by what
+  *   score, and congratulate or console. Empty when it ended before any were recorded.
+  * @param seat
+  *   the recipient's own seat, which decides which of those the mail says
   */
 case class MatchNews(
     gameName: String,
@@ -47,7 +58,9 @@ case class MatchNews(
     others: Seq[String] = Seq.empty,
     isYourTurn: Boolean = false,
     playUrl: Option[String] = None,
-    ending: Option[MatchEnding] = None
+    ending: Option[MatchEnding] = None,
+    outcomes: Seq[SeatOutcome] = Seq.empty,
+    seat: Option[ParticipantId] = None
 )
 
 /** What a player is told about a match: that it has begun, that somebody has moved, that it is their turn, that it is
@@ -155,20 +168,62 @@ object MatchMail extends NotificationMail[MatchNews] {
 
                 Some((MailTemplates.render("mail.match.yourTurn.subject", "game" -> name), body))
 
+            // Who won, by what score, and a word for the recipient on how they did -- once there are results to
+            // say it from. A cancellation forfeits everyone, so it has nothing of that to tell.
             case NotificationType.MatchEnded =>
                 val how = news.ending.getOrElse(MatchEnding.Finished)
+                val told = outcome(news).filter(_ => how != MatchEnding.Cancelled)
+                val said = told.fold(MailTemplates.render(how.template))(result =>
+                    if (how == MatchEnding.Forfeited)
+                        MailTemplates.render("mail.match.ended.forfeited.decided", "outcome" -> result)
+                    else result
+                )
                 Some(
                   (
                     MailTemplates.render("mail.match.ended.subject", "game" -> name),
-                    MailTemplates.render(
-                      "mail.match.ended.body",
-                      "which" -> which,
-                      "how" -> MailTemplates.render(how.template)
-                    )
+                    MailTemplates.render("mail.match.ended.body", "which" -> which, "how" -> said)
                   )
                 )
 
             case _ => None
         }
     }
+
+    /* What the results say to this recipient: who won or that nobody did, the final score when every seat has one,
+     * and congratulations or consolation for a recipient whose seat has a result. None when there are no results. */
+    private def outcome(news: MatchNews): Option[String] =
+        Option.when(news.outcomes.nonEmpty) {
+            val mine = news.seat.flatMap(seat => news.outcomes.find(_.participantId == seat))
+            val winners = news.outcomes.filter(_.isWinner)
+            val otherWinners = winners.filterNot(w => mine.exists(_.participantId == w.participantId)).map(_.name)
+
+            val verdict = mine match {
+                case _ if winners.isEmpty                            => MailTemplates.render("mail.match.ended.draw")
+                case Some(me) if me.isWinner && otherWinners.isEmpty => MailTemplates.render("mail.match.ended.won")
+                case Some(me) if me.isWinner =>
+                    MailTemplates.render("mail.match.ended.wonWith", "others" -> MailText.and(otherWinners))
+                case _ => MailTemplates.render("mail.match.ended.winner", "winners" -> MailText.and(otherWinners))
+            }
+
+            val score = finalScore(news.outcomes)
+                .fold("")(scores => "\n" + MailTemplates.render("mail.match.ended.score", "scores" -> scores))
+
+            val cheer = mine.map { me =>
+                if (winners.isEmpty) MailTemplates.render("mail.match.ended.cheer.draw")
+                else if (me.isWinner) MailTemplates.render("mail.match.ended.cheer.won")
+                else MailTemplates.render("mail.match.ended.cheer.lost")
+            }
+
+            verdict + score + cheer.fold("")("\n\n" + _)
+        }
+
+    /* "alice 3, bob 1", when every seat has a score: one seat without one would make the line misleading. */
+    private def finalScore(outcomes: Seq[SeatOutcome]): Option[String] =
+        outcomes
+            .traverse(o => o.score.map(points => s"${o.name} ${number(points)}"))
+            .map(_.mkString(", "))
+
+    /* A score as a person writes it: 3, not 3.0. */
+    private def number(value: Double): String =
+        if (value.isWhole) value.toLong.toString else value.toString
 }
