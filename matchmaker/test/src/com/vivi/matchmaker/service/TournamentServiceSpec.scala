@@ -709,7 +709,7 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
                 f = f,
                 settings = TournamentSettings(
                   isInvitational = false,
-                  minRating = Some(1600),
+                  minRating = Some(5100),
                   roundDuration = Some(Duration.ofDays(1))
                 )
               ),
@@ -723,7 +723,7 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
               callerExternalId = f.players.head.externalId
             )
         } yield ())
-        assert(refused.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("at least 1600")), refused)
+        assert(refused.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("at least 5100")), refused)
     }
 
     test("a character game's entry is one of the caller's characters") {
@@ -947,7 +947,7 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
             // The last to enter is rated highest, so takes the top seed.
             _ <- TestSession.resource.use(
               new EloRatingRepo(_)
-                  .set(game = f.game.gameId, player = f.players(3).playerId, rating = 1900, setBy = f.owner.playerId)
+                  .set(game = f.game.gameId, player = f.players(3).playerId, rating = 5400, setBy = f.owner.playerId)
             )
             _ <- f.players.tail.traverse(p =>
                 tournaments.enter(

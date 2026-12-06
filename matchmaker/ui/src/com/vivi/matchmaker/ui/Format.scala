@@ -56,7 +56,7 @@ object Format {
       * towards anything and "left" would be wrong. Zero is `0:00` here rather than a phrase: in a table of times it is
       * a time like the others, and it means the player never moved.
       */
-    /** A seat's Elo rating as its match began, and the match's change to it when it was rated: "Elo 1500 (+16)". The
+    /** A seat's Elo rating as its match began, and the match's change to it when it was rated: "Elo 5000 (+16)". The
       * change rather than where it ended up, because that is what this match did — the player's rating by the time it
       * finished may also carry their other matches. A minus sign that reads out as one, rather than a hyphen.
       */

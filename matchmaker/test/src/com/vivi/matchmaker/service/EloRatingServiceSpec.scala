@@ -307,14 +307,14 @@ class EloRatingServiceSpec extends PropertySuite {
             shown <- resultElo(f.second, matchId)
         } yield (f, now, recorded, shown)
         val (f, now, recorded, shown) = result.timeout(caseTimeout).unsafeRunSync()
-        assertEquals(now, Map(f.first.playerId -> (1516, 1), f.second.playerId -> (1484, 1)))
+        assertEquals(now, Map(f.first.playerId -> (5016, 1), f.second.playerId -> (4984, 1)))
         assertEquals(
           shown,
-          Map(f.first.nickname -> (1500, Some(16)), f.second.nickname -> (1500, Some(-16)))
+          Map(f.first.nickname -> (5000, Some(16)), f.second.nickname -> (5000, Some(-16)))
         )
         assertEquals(
           recorded,
-          Map(f.first.playerId -> (1500, Some(16)), f.second.playerId -> (1500, Some(-16)))
+          Map(f.first.playerId -> (5000, Some(16)), f.second.playerId -> (5000, Some(-16)))
         )
     }
 
@@ -377,12 +377,12 @@ class EloRatingServiceSpec extends PropertySuite {
             )
         } yield (winner, moved, board, unrated, noGame)
         val (winner, moved, board, unrated, noGame) = result.timeout(caseTimeout).unsafeRunSync()
-        assertEquals((winner.rank, winner.rankedRating, winner.rating), (Some(1), Some(1516), 1516))
-        assertEquals((moved.rank, moved.rankedRating, moved.rating), (Some(2), Some(1484), 1524))
+        assertEquals((winner.rank, winner.rankedRating, winner.rating), (Some(1), Some(5016), 5016))
+        assertEquals((moved.rank, moved.rankedRating, moved.rating), (Some(2), Some(4984), 5024))
         // The leaderboard is in order by what it was placed by, which is what it shows.
         assertEquals(
           board.ratings.map(r => (r.rank, r.rankedRating)),
-          List((Some(1), Some(1516)), (Some(2), Some(1484)))
+          List((Some(1), Some(5016)), (Some(2), Some(4984)))
         )
         assert(unrated.isInstanceOf[NotFoundError], unrated)
         assert(noGame.isInstanceOf[NotFoundError], noGame)
@@ -418,7 +418,7 @@ class EloRatingServiceSpec extends PropertySuite {
         val (f, first, host, blank, noGame) = result.timeout(caseTimeout).unsafeRunSync()
         assertEquals(
           first.ratings.map(r => (r.player.playerId, r.rank, r.rating)),
-          List((f.first.playerId, Some(1), 1516))
+          List((f.first.playerId, Some(1), 5016))
         )
         assert(!first.hasMore)
         assertEquals(host, Leaderboard(Nil, hasMore = false))
@@ -571,12 +571,12 @@ class EloRatingServiceSpec extends PropertySuite {
         val result = for {
             f <- fixture()
             matchId <- started(f = f, friendly = false)
-            // Changed while the match is played. The match was begun at 1500 apiece, and is rated as
+            // Changed while the match is played. The match was begun at 5000 apiece, and is rated as
             // such; the change stands, and the delta is added to it.
             _ <- services.ratings.set(
               gameId = f.game.gameId,
               playerId = f.first.playerId,
-              rating = 1700,
+              rating = 5200,
               callerExternalId = f.host.externalId
             )
             _ <- finish(f = f, matchId = matchId, winner = f.first)
@@ -586,9 +586,9 @@ class EloRatingServiceSpec extends PropertySuite {
         val (f, now, recorded) = result.timeout(caseTimeout).unsafeRunSync()
         assertEquals(
           recorded,
-          Map(f.first.playerId -> (1500, Some(16)), f.second.playerId -> (1500, Some(-16)))
+          Map(f.first.playerId -> (5000, Some(16)), f.second.playerId -> (5000, Some(-16)))
         )
-        assertEquals(now, Map(f.first.playerId -> (1716, 1), f.second.playerId -> (1484, 1)))
+        assertEquals(now, Map(f.first.playerId -> (5216, 1), f.second.playerId -> (4984, 1)))
     }
 
     test("a turn that runs out in a match that is not friendly is a loss to the player who ran out") {
@@ -654,7 +654,7 @@ class EloRatingServiceSpec extends PropertySuite {
           (Some(MatchRecord(losses = 1, forfeitLosses = 1)), Some(MatchRecord(wins = 1, forfeitWins = 1)))
         )
         assert(refreshed.isCompleted, refreshed)
-        assertEquals(now, Map(f.first.playerId -> (1484, 1), f.second.playerId -> (1516, 1)))
+        assertEquals(now, Map(f.first.playerId -> (4984, 1), f.second.playerId -> (5016, 1)))
         assertEquals(
           recorded.view.mapValues(_._2).toMap,
           Map(f.first.playerId -> Some(-16), f.second.playerId -> Some(16))
@@ -682,7 +682,7 @@ class EloRatingServiceSpec extends PropertySuite {
         val (f, refreshed, before, after) = result.timeout(caseTimeout).unsafeRunSync()
         assert(refreshed.isCompleted, refreshed)
         assertEquals(before, Map.empty[PlayerId, (Int, Int)])
-        assertEquals(after, Map(f.first.playerId -> (1516, 1), f.second.playerId -> (1484, 1)))
+        assertEquals(after, Map(f.first.playerId -> (5016, 1), f.second.playerId -> (4984, 1)))
     }
 
     test("a player cannot take two seats of a challenge") {
@@ -749,7 +749,7 @@ class EloRatingServiceSpec extends PropertySuite {
             _ <- services.ratings.set(
               gameId = f.game.gameId,
               playerId = f.first.playerId,
-              rating = 1600,
+              rating = 5100,
               callerExternalId = f.host.externalId
             )
             matchId <- started(f = f, friendly = true)
@@ -765,10 +765,10 @@ class EloRatingServiceSpec extends PropertySuite {
             recorded <- eloSeats(f, matchId)
         } yield (f, before, after, recorded)
         val (f, before, after, recorded) = result.timeout(caseTimeout).unsafeRunSync()
-        assertEquals(before, Map(f.first.playerId -> (1600, 0)))
+        assertEquals(before, Map(f.first.playerId -> (5100, 0)))
         // Expected 0.64 for the favourite: 32 * 0.36 is 11.5, rounded to 12.
-        assertEquals(after, Map(f.first.playerId -> (1612, 1), f.second.playerId -> (1488, 1)))
-        assertEquals(recorded, Map(f.first.playerId -> (1600, Some(12)), f.second.playerId -> (1500, Some(-12))))
+        assertEquals(after, Map(f.first.playerId -> (5112, 1), f.second.playerId -> (4988, 1)))
+        assertEquals(recorded, Map(f.first.playerId -> (5100, Some(12)), f.second.playerId -> (5000, Some(-12))))
     }
 
     test("a completed match that was not friendly made friendly takes back what it did to the ratings") {
@@ -798,9 +798,9 @@ class EloRatingServiceSpec extends PropertySuite {
         // Back where they began, with no rated match behind them -- and so no longer listed, as nobody is
         // who has not been rated.
         assertEquals(after, Map.empty[PlayerId, (Int, Int)])
-        assertEquals(stored, Map(f.first.playerId -> (1500, 0), f.second.playerId -> (1500, 0)))
-        assertEquals(recorded, Map(f.first.playerId -> (1500, None), f.second.playerId -> (1500, None)))
-        assertEquals(again, Map(f.first.playerId -> (1516, 1), f.second.playerId -> (1484, 1)))
+        assertEquals(stored, Map(f.first.playerId -> (5000, 0), f.second.playerId -> (5000, 0)))
+        assertEquals(recorded, Map(f.first.playerId -> (5000, None), f.second.playerId -> (5000, None)))
+        assertEquals(again, Map(f.first.playerId -> (5016, 1), f.second.playerId -> (4984, 1)))
     }
 
     test("a completed match cannot change once a player in it has begun and finished another match since") {
@@ -828,7 +828,7 @@ class EloRatingServiceSpec extends PropertySuite {
             f <- fixture()
             first <- started(f = f, friendly = false)
             _ <- finish(f = f, matchId = first, winner = f.first)
-            // Begun at 1516 and 1484, which take in the first match.
+            // Begun at 5016 and 4984, which take in the first match.
             second <- started(f = f, friendly = false)
             began <- eloSeats(f, second)
             _ <- services.matches.setFriendly(
@@ -842,10 +842,10 @@ class EloRatingServiceSpec extends PropertySuite {
             after <- ratings(f)
         } yield (f, began, moved, after)
         val (f, began, moved, after) = result.timeout(caseTimeout).unsafeRunSync()
-        assertEquals(began, Map(f.first.playerId -> (1516, None), f.second.playerId -> (1484, None)))
-        assertEquals(moved, Map(f.first.playerId -> (1500, None), f.second.playerId -> (1500, None)))
-        // Rated from 1500 apiece, as if the first match had always been friendly.
-        assertEquals(after, Map(f.first.playerId -> (1484, 1), f.second.playerId -> (1516, 1)))
+        assertEquals(began, Map(f.first.playerId -> (5016, None), f.second.playerId -> (4984, None)))
+        assertEquals(moved, Map(f.first.playerId -> (5000, None), f.second.playerId -> (5000, None)))
+        // Rated from 5000 apiece, as if the first match had always been friendly.
+        assertEquals(after, Map(f.first.playerId -> (4984, 1), f.second.playerId -> (5016, 1)))
     }
 
     test("a friendly match records what its players began it rated, and moves nobody's rating nor gives anybody one") {
@@ -854,7 +854,7 @@ class EloRatingServiceSpec extends PropertySuite {
             _ <- services.ratings.set(
               gameId = f.game.gameId,
               playerId = f.first.playerId,
-              rating = 1600,
+              rating = 5100,
               callerExternalId = f.host.externalId
             )
             matchId <- started(f = f, friendly = true)
@@ -865,9 +865,9 @@ class EloRatingServiceSpec extends PropertySuite {
         } yield (f, now, recorded, shown)
         val (f, now, recorded, shown) = result.timeout(caseTimeout).unsafeRunSync()
         // Shown with the results even though the match is friendly: it is who they were when they played.
-        assertEquals(shown, Map(f.first.nickname -> (1600, None), f.second.nickname -> (1500, None)))
-        assertEquals(now, Map(f.first.playerId -> (1600, 0)))
-        assertEquals(recorded, Map(f.first.playerId -> (1600, None), f.second.playerId -> (1500, None)))
+        assertEquals(shown, Map(f.first.nickname -> (5100, None), f.second.nickname -> (5000, None)))
+        assertEquals(now, Map(f.first.playerId -> (5100, 0)))
+        assertEquals(recorded, Map(f.first.playerId -> (5100, None), f.second.playerId -> (5000, None)))
     }
 
     test("a rating an admin of the game set is where the next rated match moves it from") {
@@ -876,7 +876,7 @@ class EloRatingServiceSpec extends PropertySuite {
             set <- services.ratings.set(
               gameId = f.game.gameId,
               playerId = f.first.playerId,
-              rating = 1600,
+              rating = 5100,
               callerExternalId = f.host.externalId
             )
             matchId <- started(f = f, friendly = false)
@@ -886,10 +886,10 @@ class EloRatingServiceSpec extends PropertySuite {
         val (f, set, now) = result.timeout(caseTimeout).unsafeRunSync()
         assertEquals(
           set,
-          EloRating(player = PublicPlayer(f.first.playerId, f.first.nickname), rating = 1600, matches = 0)
+          EloRating(player = PublicPlayer(f.first.playerId, f.first.nickname), rating = 5100, matches = 0)
         )
         // Expected 0.64 for the favourite: 32 * 0.36 is 11.5, rounded to 12.
-        assertEquals(now, Map(f.first.playerId -> (1612, 1), f.second.playerId -> (1488, 1)))
+        assertEquals(now, Map(f.first.playerId -> (5112, 1), f.second.playerId -> (4988, 1)))
     }
 
     test("setting a rating leaves alone how many matches stand behind it, and the leaderboard is highest first") {
@@ -900,7 +900,7 @@ class EloRatingServiceSpec extends PropertySuite {
             _ <- services.ratings.set(
               gameId = f.game.gameId,
               playerId = f.second.playerId,
-              rating = 2000,
+              rating = 5500,
               callerExternalId = f.overall.externalId
             )
             // What the listener does once the set has said so: here, a run of it that has finished.
@@ -914,7 +914,7 @@ class EloRatingServiceSpec extends PropertySuite {
         val (f, listed) = result.timeout(caseTimeout).unsafeRunSync()
         assertEquals(
           listed.ratings.map(r => (r.player.playerId, r.rating, r.matches, r.rank)),
-          List((f.second.playerId, 2000, 1, Some(1)), (f.first.playerId, 1516, 1, Some(2)))
+          List((f.second.playerId, 5500, 1, Some(1)), (f.first.playerId, 5016, 1, Some(2)))
         )
         assert(!listed.hasMore)
     }
@@ -927,7 +927,7 @@ class EloRatingServiceSpec extends PropertySuite {
               services.ratings.set(
                 gameId = f.game.gameId,
                 playerId = f.first.playerId,
-                rating = 1700,
+                rating = 5200,
                 callerExternalId = f.first.externalId
               )
             )
@@ -936,7 +936,7 @@ class EloRatingServiceSpec extends PropertySuite {
               services.ratings.set(
                 gameId = f.game.gameId,
                 playerId = f.first.playerId,
-                rating = 1700,
+                rating = 5200,
                 callerExternalId = g.host.externalId
               )
             )
@@ -952,7 +952,7 @@ class EloRatingServiceSpec extends PropertySuite {
               services.ratings.set(
                 gameId = f.game.gameId,
                 playerId = PlayerId(-1),
-                rating = 1700,
+                rating = 5200,
                 callerExternalId = f.host.externalId
               )
             )
@@ -960,7 +960,7 @@ class EloRatingServiceSpec extends PropertySuite {
               services.ratings.set(
                 gameId = GameId(-1),
                 playerId = f.first.playerId,
-                rating = 1700,
+                rating = 5200,
                 callerExternalId = f.overall.externalId
               )
             )
@@ -982,7 +982,7 @@ class EloRatingServiceSpec extends PropertySuite {
             _ <- services.ratings.set(
               gameId = f.game.gameId,
               playerId = f.first.playerId,
-              rating = 1700,
+              rating = 5200,
               callerExternalId = f.host.externalId
             )
             matchId <- started(f = f, friendly = false)
@@ -1002,11 +1002,11 @@ class EloRatingServiceSpec extends PropertySuite {
         } yield (f, overall, inRole, seats, record)
         val (f, overall, inRole, seats, record) = result.timeout(caseTimeout).unsafeRunSync()
         // Expected 0.76 for the favourite overall: 32 * 0.24 is 7.7, rounded to 8. Even in the roles: 16.
-        assertEquals(overall, Map(f.first.playerId -> (1708, 1), f.second.playerId -> (1492, 1)))
-        assertEquals(inRole, Map(f.first.playerId -> (1516, 1), f.second.playerId -> (1484, 1)))
+        assertEquals(overall, Map(f.first.playerId -> (5208, 1), f.second.playerId -> (4992, 1)))
+        assertEquals(inRole, Map(f.first.playerId -> (5016, 1), f.second.playerId -> (4984, 1)))
         assertEquals(
           seats,
-          Map(f.first.playerId -> (Some(1500), Some(16)), f.second.playerId -> (Some(1500), Some(-16)))
+          Map(f.first.playerId -> (Some(5000), Some(16)), f.second.playerId -> (Some(5000), Some(-16)))
         )
         assertEquals(record, Some(MatchRecord(losses = 1)))
     }
@@ -1021,7 +1021,7 @@ class EloRatingServiceSpec extends PropertySuite {
             seats <- roleSeats(f, matchId)
         } yield (f, overall, inRole, seats)
         val (f, overall, inRole, seats) = result.timeout(caseTimeout).unsafeRunSync()
-        assertEquals(overall, Map(f.first.playerId -> (1516, 1), f.second.playerId -> (1484, 1)))
+        assertEquals(overall, Map(f.first.playerId -> (5016, 1), f.second.playerId -> (4984, 1)))
         assertEquals(inRole, Map.empty[PlayerId, (Int, Int)])
         assertEquals(seats, Map(f.first.playerId -> (None, None), f.second.playerId -> (None, None)))
     }
@@ -1050,11 +1050,11 @@ class EloRatingServiceSpec extends PropertySuite {
         } yield (f, taken, takenSeats, again, againSeats)
         val (f, taken, takenSeats, again, againSeats) = result.timeout(caseTimeout).unsafeRunSync()
         assertEquals(taken, Map.empty[PlayerId, (Int, Int)])
-        assertEquals(takenSeats, Map(f.first.playerId -> (Some(1500), None), f.second.playerId -> (Some(1500), None)))
-        assertEquals(again, Map(f.first.playerId -> (1484, 1), f.second.playerId -> (1516, 1)))
+        assertEquals(takenSeats, Map(f.first.playerId -> (Some(5000), None), f.second.playerId -> (Some(5000), None)))
+        assertEquals(again, Map(f.first.playerId -> (4984, 1), f.second.playerId -> (5016, 1)))
         assertEquals(
           againSeats,
-          Map(f.first.playerId -> (Some(1500), Some(-16)), f.second.playerId -> (Some(1500), Some(16)))
+          Map(f.first.playerId -> (Some(5000), Some(-16)), f.second.playerId -> (Some(5000), Some(16)))
         )
     }
 
@@ -1075,8 +1075,8 @@ class EloRatingServiceSpec extends PropertySuite {
             after <- roleSeats(f, later)
         } yield (f, before, after)
         val (f, before, after) = result.timeout(caseTimeout).unsafeRunSync()
-        assertEquals(before, Map(f.first.playerId -> (Some(1516), None), f.second.playerId -> (Some(1484), None)))
-        assertEquals(after, Map(f.first.playerId -> (Some(1500), None), f.second.playerId -> (Some(1500), None)))
+        assertEquals(before, Map(f.first.playerId -> (Some(5016), None), f.second.playerId -> (Some(4984), None)))
+        assertEquals(after, Map(f.first.playerId -> (Some(5000), None), f.second.playerId -> (Some(5000), None)))
     }
 
     test("each role has a leaderboard and standings of its own, and a role of no such game is not found") {
@@ -1148,13 +1148,13 @@ class EloRatingServiceSpec extends PropertySuite {
         // Each role's leaderboard has only who has played it, placed among themselves.
         assertEquals(
           asFirst.ratings.map(r => (r.player.playerId, r.rank, r.rating)),
-          List((f.first.playerId, Some(1), 1484))
+          List((f.first.playerId, Some(1), 4984))
         )
         assertEquals(
           asSecond.ratings.map(r => (r.player.playerId, r.rank, r.rating)),
-          List((f.second.playerId, Some(1), 1516))
+          List((f.second.playerId, Some(1), 5016))
         )
-        assertEquals((standing.rank, standing.rating), (Some(1), 1484))
+        assertEquals((standing.rank, standing.rating), (Some(1), 4984))
         assert(notPlayed.isInstanceOf[NotFoundError], notPlayed)
         assertEquals(found.ratings.map(_.player.playerId), List(f.second.playerId))
         assert(noRole.isInstanceOf[NotFoundError], noRole)

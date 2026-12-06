@@ -87,7 +87,7 @@ object Leaderboard {
 object EloRating {
 
     /** What a player's first rated match in a game takes as their rating before it moves. */
-    val initial: Int = 1500
+    val initial: Int = 5000
 
     /** How far one match can move a rating: the most a seat can gain, against a field it was certain to lose to. */
     val k: Double = 32.0
