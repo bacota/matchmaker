@@ -54,4 +54,14 @@ class SummaryHtmlSpec extends FunSuite {
         assertEquals(SummaryHtml.accept(Some("x" * (SummaryHtml.MaxLength + 1))), None)
         assertEquals(SummaryHtml.accept(Some("x" * SummaryHtml.MaxLength)).map(_.length), Some(SummaryHtml.MaxLength))
     }
+
+    // A mail is plain text: the summary's markup goes, and its references are written out.
+    test("plainText drops tags and writes out references") {
+        assertEquals(
+          SummaryHtml.plainText("<strong>Iron Mike</strong> knocked out <strong>Glass Joe</strong> in round 4."),
+          "Iron Mike knocked out Glass Joe in round 4."
+        )
+        assertEquals(SummaryHtml.plainText("a<br>b<ul><li>c</li><li>d</li></ul>"), "a b c d")
+        assertEquals(SummaryHtml.plainText("Tom &amp; Jerry &lt;3 &#39;x&#x27; &bogus;"), "Tom & Jerry <3 'x' &bogus;")
+    }
 }

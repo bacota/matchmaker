@@ -86,4 +86,33 @@ object SummaryHtml {
         open.foreach(t => out ++= s"</$t>")
         out.toString
     }
+
+    /** A stored summary as plain text, for a mail: tags dropped (one that breaks a line becomes a space, since a
+      * summary is told as one line), character references written out, runs of spaces made one. A reference this does
+      * not know stays as it was written.
+      */
+    def plainText(html: String): String = {
+        val untagged = AnyTag.replaceAllIn(
+          html,
+          m => if (Breaking(m.group(1).toLowerCase)) " " else ""
+        )
+        val decoded = Entity.replaceAllIn(
+          untagged,
+          m => scala.util.matching.Regex.quoteReplacement(decode(m.group(1)).getOrElse(m.matched))
+        )
+        decoded.replaceAll("\\s+", " ").trim
+    }
+
+    private val AnyTag = "</?([a-zA-Z][a-zA-Z0-9]*)[^>]*>".r
+    private val Breaking = Set("br", "p", "ul", "ol", "li")
+    private val Named = Map("amp" -> "&", "lt" -> "<", "gt" -> ">", "quot" -> "\"", "apos" -> "'", "nbsp" -> " ")
+
+    private def decode(reference: String): Option[String] =
+        if (reference.startsWith("#x") || reference.startsWith("#X"))
+            scala.util.Try(Integer.parseInt(reference.drop(2), 16)).toOption.flatMap(codePoint)
+        else if (reference.startsWith("#")) reference.drop(1).toIntOption.flatMap(codePoint)
+        else Named.get(reference)
+
+    private def codePoint(value: Int): Option[String] =
+        Option.when(java.lang.Character.isValidCodePoint(value))(new String(java.lang.Character.toChars(value)))
 }

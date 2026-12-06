@@ -48,6 +48,9 @@ case class SeatOutcome(participantId: ParticipantId, name: String, isWinner: Boo
   *   score, and congratulate or console. Empty when it ended before any were recorded.
   * @param seat
   *   the recipient's own seat, which decides which of those the mail says
+  * @param summary
+  *   the engine's one line on how the match came out ("Iron Mike knocked out Glass Joe in round 4."), as plain text,
+  *   when it sent one
   */
 case class MatchNews(
     gameName: String,
@@ -60,7 +63,8 @@ case class MatchNews(
     playUrl: Option[String] = None,
     ending: Option[MatchEnding] = None,
     outcomes: Seq[SeatOutcome] = Seq.empty,
-    seat: Option[ParticipantId] = None
+    seat: Option[ParticipantId] = None,
+    summary: Option[String] = None
 )
 
 /** What a player is told about a match: that it has begun, that somebody has moved, that it is their turn, that it is
@@ -168,11 +172,14 @@ object MatchMail extends NotificationMail[MatchNews] {
 
                 Some((MailTemplates.render("mail.match.yourTurn.subject", "game" -> name), body))
 
-            // Who won, by what score, and a word for the recipient on how they did -- once there are results to
+            // How it came out, who won, by what score, and a word for the recipient on how they did -- once there are results to
             // say it from. A cancellation forfeits everyone, so it has nothing of that to tell.
             case NotificationType.MatchEnded =>
                 val how = news.ending.getOrElse(MatchEnding.Finished)
-                val told = outcome(news).filter(_ => how != MatchEnding.Cancelled)
+                // The engine's line on how it came out goes first, before what the results say to this reader.
+                val told = (news.summary.toSeq ++ outcome(news))
+                    .filter(_ => how != MatchEnding.Cancelled)
+                    .reduceOption(_ + "\n\n" + _)
                 val said = told.fold(MailTemplates.render(how.template))(result =>
                     if (how == MatchEnding.Forfeited)
                         MailTemplates.render("mail.match.ended.forfeited.decided", "outcome" -> result)

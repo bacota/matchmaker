@@ -25,7 +25,8 @@ class MatchMailSpec extends FunSuite {
         ending: Option[MatchEnding] = None,
         description: String = "friendly game",
         outcomes: Seq[SeatOutcome] = Seq.empty,
-        seat: Option[ParticipantId] = None
+        seat: Option[ParticipantId] = None,
+        summary: Option[String] = None
     ) =
         MatchNews(
           gameName = "Tic-Tac-Toe",
@@ -38,7 +39,8 @@ class MatchMailSpec extends FunSuite {
           playUrl = playUrl,
           ending = ending,
           outcomes = outcomes,
-          seat = seat
+          seat = seat,
+          summary = summary
         )
 
     private val main = MailSite(name = "matchmaker", url = "https://matchmaker.example.com")
@@ -258,6 +260,29 @@ class MatchMailSpec extends FunSuite {
         assert(body.contains("ended on a forfeit."), body)
         assert(!body.contains("see the result"), body)
         assert(body.contains("alice won."), body)
+    }
+
+    test("an ending tells the engine's summary before who won") {
+        val body = compose(
+          kind = NotificationType.MatchEnded,
+          news = news(
+            ending = Some(MatchEnding.Finished),
+            outcomes = aliceWins,
+            seat = Some(alice),
+            summary = Some("alice took the centre and the game.")
+          )
+        ).get.body
+        assert(body.contains("alice took the centre and the game.\n\nYou won."), body)
+    }
+
+    // An ending told before its results still says how it came out, when the engine said.
+    test("a summary with no results is told in place of the plain ending") {
+        val body = compose(
+          kind = NotificationType.MatchEnded,
+          news = news(ending = Some(MatchEnding.Finished), summary = Some("alice took the centre."))
+        ).get.body
+        assert(body.contains("alice took the centre."), body)
+        assert(!body.contains("The game is over."), body)
     }
 
     // Everyone forfeits a cancelled match: there is no winner to name or console anyone about.

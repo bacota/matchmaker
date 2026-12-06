@@ -287,7 +287,7 @@ class MatchNotificationSpec extends PropertySuite {
     }
 
     // A result is nobody in the match's doing, so everybody in it is told.
-    // Each player is told who won, the score, and a word on how they did: the winner congratulated, the loser
+    // Each player is told how it came out, who won, the score, and a word on how they did: the winner congratulated, the loser
     // consoled.
     property("a result tells everyone in the match who won") {
         forAll(genUniqueString) { seed =>
@@ -310,14 +310,17 @@ class MatchNotificationSpec extends PropertySuite {
                           isWinner = false
                         )
                       ),
-                      callerExternalId = f.game.externalId
+                      callerExternalId = f.game.externalId,
+                      summary = Some(s"<strong>${f.challenger.nickname}</strong> took the centre &amp; the game.")
                     )
                     .map { _ =>
+                        val told = s"${f.challenger.nickname} took the centre & the game."
                         val score = s"Final score: ${f.challenger.nickname} 3, ${f.accepter.nickname} 1."
                         def to(player: Player) = f.notifier.messages.filter(_.recipient == f.address(player))
                         f.notifier.recipients == Set(f.address(f.challenger), f.address(f.accepter)) &&
                         f.notifier.messages.forall(_.subject == "Your Tic-Tac-Toe match is over") &&
                         f.notifier.messages.forall(_.body.contains(score)) &&
+                        f.notifier.messages.forall(_.body.contains(told)) &&
                         to(f.challenger)
                             .forall(m => m.body.contains("You won.") && m.body.contains("Congratulations")) &&
                         to(f.accepter).forall(m =>
