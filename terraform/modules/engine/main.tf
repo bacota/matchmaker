@@ -81,8 +81,10 @@ locals {
 
   # Player routes need somewhere to verify tokens against. Without a pool the module still
   # applies — useful for an engine driven only by tests — and those routes are simply absent
-  # rather than open, which is the failure worth having.
-  has_pool = var.cognito_issuer != "" && var.cognito_client_id != ""
+  # rather than open, which is the failure worth having. A flag rather than a test of the
+  # issuer and client id: on an environment's first apply the pool does not exist yet, so those
+  # are unknown at plan time and cannot decide a count.
+  has_pool = var.has_user_pool
 }
 
 data "aws_region" "current" {}

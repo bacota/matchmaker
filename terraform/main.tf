@@ -280,6 +280,7 @@ module "tictactoe" {
   # `sub` matchmaker sent the engine as the player's cognitoId. Referencing the api module here
   # and the engine's callback url there is not a cycle: the callback url comes from the engine's
   # api id, which settles before either authorizer.
+  has_user_pool     = true
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
@@ -321,6 +322,7 @@ module "rps" {
   # copy is gone (ArchivingMatchStore). Without it the engine archives nothing.
   matchmaker_url = module.api.api_endpoint
 
+  has_user_pool     = true
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
@@ -368,6 +370,7 @@ module "boxing" {
   ]
   matchmaker_url = module.api.api_endpoint
 
+  has_user_pool     = true
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
@@ -406,6 +409,7 @@ module "stratego" {
   # copy is gone (ArchivingMatchStore). Without it the engine archives nothing.
   matchmaker_url = module.api.api_endpoint
 
+  has_user_pool     = true
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
@@ -439,6 +443,7 @@ module "wavinghands" {
   # copy is gone (ArchivingMatchStore). Without it the engine archives nothing.
   matchmaker_url = module.api.api_endpoint
 
+  has_user_pool     = true
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
@@ -472,6 +477,7 @@ module "hilo" {
   # copy is gone (ArchivingMatchStore). Without it the engine archives nothing.
   matchmaker_url = module.api.api_endpoint
 
+  has_user_pool     = true
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url

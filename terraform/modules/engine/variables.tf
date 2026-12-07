@@ -83,8 +83,7 @@ variable "cognito_issuer" {
 
     The players' routes are behind a JWT authorizer configured with this, and the play page signs
     in against the same pool, so a player is the same identity here as in matchmaker and the `sub`
-    the engine sees is the `cognitoId` matchmaker sent. Empty leaves those routes off the api
-    altogether rather than open.
+    the engine sees is the `cognitoId` matchmaker sent. Read only when has_user_pool is true.
   EOT
   type        = string
   default     = ""
@@ -94,6 +93,17 @@ variable "cognito_client_id" {
   description = "App client the play page signs in with — matchmaker's `user_pool_client_id` output. Also the audience the authorizer requires."
   type        = string
   default     = ""
+}
+
+variable "has_user_pool" {
+  description = <<-EOT
+    Whether the players sign in to a user pool, given by cognito_issuer and cognito_client_id.
+    False leaves the players' routes off the api altogether rather than open. A flag of its own
+    because those two are unknown until the pool exists, and an environment's first plan must
+    still know how many authorizers and routes to make.
+  EOT
+  type        = bool
+  default     = false
 }
 
 variable "hosted_login_url" {
