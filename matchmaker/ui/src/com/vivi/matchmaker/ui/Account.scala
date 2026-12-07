@@ -362,6 +362,9 @@ object Account {
      * mounts and cleared when it unmounts, which is the only time either happens. */
     private var panelRoot: Option[dom.Node] = None
 
+    /* Whether the panel offers the Access Code form: off until access codes are handed out, true shows it again. */
+    private val isAccessCodeShown = false
+
     private def menu: HtmlElement =
         div(
           cls := "account-menu card",
@@ -378,8 +381,11 @@ object Account {
           tabIndex := -1,
           h2(idAttr := "account-menu-heading", Headings.account.menu),
           nicknameForm,
-          // A code a game's admins handed out, which lets the player into a restricted game.
-          div(cls := "account-section", h3(Headings.access.redeem), EngineAccessViews.redeemForm()),
+          // A code a game's admins handed out, which lets the player into a restricted game. Hidden until access codes
+          // are in use; a competition's screen still offers one in place of Enter.
+          if (isAccessCodeShown)
+              div(cls := "account-section", h3(Headings.access.redeem), EngineAccessViews.redeemForm())
+          else emptyNode,
           notificationForms,
           // Nothing to change at Cognito when there is no Cognito: local mode authenticates with a
           // header, and offering forms that could only fail would be worse than leaving them out.
