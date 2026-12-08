@@ -8,7 +8,7 @@ import com.vivi.matchmaker.model._
 /** Finding players, a player's page and a character's page, and inviting someone from them. */
 object Players {
 
-    import Views.{busyButton, currentPlayer, field, freshTipId, listing, refresh, refreshableSection, withTip}
+    import Views.{busyButton, currentPlayer, field, freshTipId, listing, refresh, withTip}
 
     /* Whether a search is in flight, so the box can say so. At this level because the search is
      * submitted two ways -- the button, and Enter in the field -- and both mean the same thing. */
@@ -112,11 +112,6 @@ object Players {
           onClick --> (_ => Store.show(Store.Page.OneCharacter(character)))
         )
 
-    /* One flag for the whole of a character's page, because either section's button reloads all of it: both lists
-     * come of the one action, and dimming half a screen that is being replaced whole would be a lie
-     * to anything reading it. */
-    private val refreshingPublicMatches: Var[Boolean] = Var(false)
-
     /** Somebody else's page: a row for every game, each opening onto what that player has played of it.
       *
       * Only their public matches, which is their own statement about which ones may be looked at — the "Public" box on
@@ -142,13 +137,14 @@ object Players {
           // Their public matches in every game, running and finished, the one that last moved first.
           PublicMatchesSection.section(
             held = Store.playerPublic.signal.map(_.collect { case (id, first) if id == player.playerId => first }),
-            failed = Store.failed(Store.Fetch.PlayerPublic),
+            failed = Store.failed(Store.Fetch.PagePublic),
             fetchPage = at => {
                 def asking = ApiClient.playerPublicMatches(playerId = player.playerId, page = at)
                 if (at == 0) Store.refreshedPlayerPublic(player.playerId, asking) else asking
             },
             tip = freshTipId("public-matches-tip") -> Tips.players.publicMatches(nickname = player.nickname),
-            isAboutPlayer = true,
+            isAboutSeat = true,
+            isAboutCharacter = false,
             showGame = true,
             none = "None played in public."
           ),
@@ -201,44 +197,21 @@ object Players {
               case (_, true) => p(cls := "detail", "Loading…")
               case _         => emptyNode
           },
-          refreshableSection(
-            heading = Headings.matches.current,
-            refreshing = refreshingPublicMatches,
-            reload = () => Store.reloadCharacterMatches(character),
-            subsection = false
-          )(
-            listing(Store.publicActive.signal, Store.publicMatchesLoading.signal)(
-              p(cls := "empty", "None being played in public.")
-            )(
-              MatchTables.matchTable(
-                _,
-                showGame = false,
-                showParameters = true,
-                outcome = MatchTables.waitingFor,
-                view = MatchTables.watchControl,
-                dateHeading = "Started",
-                dated = summary => Some(summary.start),
-                showResult = false,
-                aboutCharacter = true
-              )
-            )
-          ),
-          refreshableSection(
-            heading = Headings.matches.recentlyCompleted,
-            refreshing = refreshingPublicMatches,
-            reload = () => Store.reloadCharacterMatches(character),
-            subsection = false
-          )(
-            MatchSections.completedWindow(Store.CompletedList.OfCharacter(character), "None finished in public.")(
-              MatchTables.matchTable(
-                _,
-                showGame = false,
-                showParameters = true,
-                outcome = MatchTables.publicOutcome,
-                view = MatchTables.watchControl,
-                aboutCharacter = true
-              )
-            )
+          // Its public matches, running and finished, the one that last moved first.
+          PublicMatchesSection.section(
+            held = Store.characterPublic.signal.map(_.collect {
+                case (id, first) if id == character.characterId => first
+            }),
+            failed = Store.failed(Store.Fetch.PagePublic),
+            fetchPage = at => {
+                def asking = ApiClient.characterPublicMatches(character = character, page = at)
+                if (at == 0) Store.refreshedCharacterPublic(character.characterId, asking) else asking
+            },
+            tip = freshTipId("public-matches-tip") -> Tips.character.publicMatches,
+            isAboutSeat = true,
+            isAboutCharacter = true,
+            showGame = false,
+            none = "None played in public."
           )
         )
 

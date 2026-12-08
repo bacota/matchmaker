@@ -575,38 +575,34 @@ object Router {
                     )
                 }
 
-            // A character's page in one request: the character as anybody may see it, its public running matches
-            // and a window of its finished ones -- the same lists as a player's page, and the same rule for which
-            // matches are on them. Previous, Next and a change of frame ask the finished list's own route.
+            // A character's page in one request: the character as anybody may see it, and the first page of its public
+            // matches running and finished -- the same rule as a player's page for which matches are on it. Previous and
+            // Next ask the list's own route.
             case ("GET", "games" :: gameId :: "characters" :: characterId :: "screen" :: Nil) =>
                 withGameId(gameId)(gid =>
                     withCharacterId(characterId)(id =>
-                        withCompletedQuery(request)(query =>
-                            ok(
-                              services.publicScreens
-                                  .character(callerExternalId = caller, gameId = gid, characterId = id, query = query)
-                                  .map(screen =>
-                                      Json.CharacterScreen(
-                                        profile = screen.profile,
-                                        running = screen.running,
-                                        completed = screen.completed
-                                      )
-                                  )
-                            )
+                        ok(
+                          services.publicScreens
+                              .character(callerExternalId = caller, gameId = gid, characterId = id)
+                              .map(screen =>
+                                  Json.CharacterScreen(profile = screen.profile, publicMatches = screen.publicMatches)
+                              )
                         )
                     )
                 )
 
-            case ("GET", "games" :: gameId :: "characters" :: characterId :: "matches" :: "completed" :: Nil) =>
+            /* A character's public matches, running and finished, a page at a time from `page` 0 and the one that last
+             * moved first. */
+            case ("GET", "games" :: gameId :: "characters" :: characterId :: "public-matches" :: Nil) =>
                 withGameId(gameId) { gid =>
                     withCharacterId(characterId)(id =>
-                        withCompletedQuery(request)(query =>
+                        withPage(request)(page =>
                             ok(
-                              services.matches.characterCompleted(
+                              services.matches.characterPublic(
                                 callerExternalId = caller,
                                 gameId = gid,
                                 characterId = id,
-                                query = query
+                                page = page
                               )
                             )
                         )

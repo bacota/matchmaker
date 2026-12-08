@@ -757,33 +757,21 @@ class MatchServiceSpec extends PropertySuite {
               Some(CharacterName(characterId = theirs.characterId, gameId = game.gameId, name = "rival"))
             )
 
-        val active = run(
-          matchService.characterActive(
-            callerExternalId = buyer,
-            gameId = game.gameId,
-            characterId = character.characterId
-          )
-        )
-        assertEquals(active.map(_.matchId), List(running))
-        assertEquals(active.map(_.opponents), List(Seq(against)))
-        assertEquals(active.map(_.character), List(Some(mine)))
+        def listed(of: CharacterId) =
+            run(
+              matchService.characterPublic(callerExternalId = buyer, gameId = game.gameId, characterId = of, page = 0)
+            ).matches
+        // The finished one last moved at its completion, after the running one began.
+        val public = listed(character.characterId)
+        assertEquals(public.map(_.matchId), List(done, running))
+        assertEquals(public.map(_.opponents), List(Seq(against), Seq(against)))
+        assertEquals(public.map(_.character), List(Some(mine), Some(mine)))
 
-        val over = run(
-          matchService.characterCompleted(
-            callerExternalId = buyer,
-            gameId = game.gameId,
-            characterId = character.characterId,
-            query = CompletedQuery()
-          )
+        // From the rival's side the same matches, with this player's character as the opponent.
+        assertEquals(
+          listed(theirs.characterId).flatMap(_.opponents).distinct,
+          List(Opponent(Some(PublicPlayer(player.playerId, unique)), Some(mine)))
         )
-        assertEquals(over.matches.map(_.matchId), List(done))
-        assertEquals(over.matches.map(_.opponents), List(Seq(against)))
-
-        // From the rival's side the same match, with this player's character as the opponent.
-        val seen = run(
-          matchService.characterActive(callerExternalId = buyer, gameId = game.gameId, characterId = theirs.characterId)
-        )
-        assertEquals(seen.flatMap(_.opponents), List(Opponent(Some(PublicPlayer(player.playerId, unique)), Some(mine))))
 
         // And the page's heading names the owner it has now.
         val profile = run(

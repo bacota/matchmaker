@@ -94,18 +94,19 @@ object ApiClient {
     def playerScreen(playerId: PlayerId): Future[Json.PlayerScreen] =
         get[Json.PlayerScreen](s"/players/${playerId.value}/screen")
 
-    /** A character's page in one request: the character, its public running matches and a window of its finished ones.
+    /** A character's page in one request: the character, and the first page of its public matches, running and
+      * finished.
       */
-    def characterScreen(character: CharacterName, query: CompletedQuery): Future[Json.CharacterScreen] =
-        get[Json.CharacterScreen](characterPath(character) + "/screen" + completedQueryString(query))
+    def characterScreen(character: CharacterName): Future[Json.CharacterScreen] =
+        get[Json.CharacterScreen](characterPath(character) + "/screen")
 
     /** A page of another player's public matches, running and finished, the one that last moved first. */
     def playerPublicMatches(playerId: PlayerId, page: Int): Future[PublicMatches] =
         get[PublicMatches](s"/players/${playerId.value}/public-matches?page=$page")
 
-    /** One window of the public matches a character has finished. */
-    def characterCompletedMatches(character: CharacterName, query: CompletedQuery): Future[CompletedPage] =
-        get[CompletedPage](characterPath(character) + "/matches/completed" + completedQueryString(query))
+    /** A page of a character's public matches, running and finished, the one that last moved first. */
+    def characterPublicMatches(character: CharacterName, page: Int): Future[PublicMatches] =
+        get[PublicMatches](characterPath(character) + s"/public-matches?page=$page")
 
     /** The game screen's one request: everything its sections show as it is opened, its completed list the first window
       * of `frame`. Each section's refresh, paging and retry still ask its own route.

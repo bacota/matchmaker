@@ -475,15 +475,6 @@ class FormatSpec extends FunSuite {
     }
 
     test("a player's page and a character's page round-trip") {
-        val window = CompletedPage(
-          matches = Seq.empty,
-          frame = CompletedFrame.Day,
-          page = 0,
-          asOf = Instant.parse("2030-01-08T00:00:00Z"),
-          from = Instant.parse("2030-01-07T00:00:00Z"),
-          until = Instant.parse("2030-01-08T00:00:00Z"),
-          hasOlder = true
-        )
         val summary = MatchSummary(
           gameId = GameId(1),
           matchId = MatchId(1),
@@ -520,8 +511,7 @@ class FormatSpec extends FunSuite {
             description = "",
             owner = Some(PublicPlayer(PlayerId(2), "ann"))
           ),
-          running = Seq.empty,
-          completed = window
+          publicMatches = PublicMatches(matches = Nil, hasMore = false)
         )
         assertEquals(read[Json.CharacterScreen](write(character)), character)
     }

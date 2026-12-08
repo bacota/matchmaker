@@ -23,15 +23,17 @@ object PublicMatchesSection {
       * through the store, which writes the first page back so that the section built again shows it.
       *
       * `failed` says the screen's request failed for the list, for the section to say so while it has nothing to show.
-      * `isAboutPlayer` is for a player's page: each row is about their seat, so it says how it came out for them, and
-      * names the other players as their opponents. On a game's screen every seat is somebody else's.
+      * `isAboutSeat` is for a player's or a character's page: each row is about their seat, so it says how it came out
+      * for them, and names the others as their opponents. On a game's screen every seat is somebody else's.
+      * `isAboutCharacter` leaves out the column that would name the character on every row of its own page.
       */
     private[ui] def section(
         held: Signal[Option[PublicMatches]],
         failed: Signal[Boolean],
         fetchPage: Int => Future[PublicMatches],
         tip: (String, String),
-        isAboutPlayer: Boolean,
+        isAboutSeat: Boolean,
+        isAboutCharacter: Boolean,
         // Where the list mixes games, as a player's does.
         showGame: Boolean,
         // Said when the list holds nothing at all.
@@ -171,9 +173,10 @@ object PublicMatchesSection {
                           view = MatchTables.watchControl,
                           dateHeading = "Last turn",
                           dated = _.lastTurn,
-                          showResult = isAboutPlayer,
-                          ownSeat = isAboutPlayer,
-                          opponentHeading = if (isAboutPlayer) "Opponent" else "Players"
+                          showResult = isAboutSeat,
+                          aboutCharacter = isAboutCharacter,
+                          ownSeat = isAboutSeat,
+                          opponentHeading = if (isAboutSeat) "Opponent" else "Players"
                         )
                       )
                     )

@@ -139,6 +139,7 @@ object Store {
         publicActive.set(Seq.empty)
         publicRecords.set(Seq.empty)
         playerPublic.set(None)
+        characterPublic.set(None)
         publicMatchesLoading.set(false)
         characterProfile.set(None)
         // Dropped with the rest: they are one player's answers, and the next player to sign in
@@ -191,9 +192,9 @@ object Store {
          * another is asked for, or it lands under the new page's heading; and the page's one request (`loadScreen`)
          * carries all of it under that one stamp, so no part of it can supersede another. */
         case PublicPage
-        // The first page of the public matches of the player whose page is open, from that page's request or the
-        // section's own refresh. Unkeyed, as `PublicPage` is, and for the same reason.
-        case PlayerPublic
+        // The first page of the public matches of the player or character whose page is open, from that page's request
+        // or the section's own refresh. Unkeyed, as `PublicPage` is, and for the same reason.
+        case PagePublic
         case PlayerSearch
         case NotificationSettings
         // Tournaments: the caller's own, the seats waiting on them, a game's, and the one shown.
@@ -352,8 +353,19 @@ object Store {
       * answers.
       */
     def refreshedPlayerPublic(playerId: PlayerId, request: => Future[PublicMatches]): Future[PublicMatches] =
-        refreshedFirstPage(fetch = Fetch.PlayerPublic, request = request)(found =>
+        refreshedFirstPage(fetch = Fetch.PagePublic, request = request)(found =>
             playerPublic.set(Some(playerId -> found))
+        )
+
+    /** A section's own refresh of the first page of a character's public matches, `request`, written back here when it
+      * answers.
+      */
+    def refreshedCharacterPublic(
+        characterId: CharacterId,
+        request: => Future[PublicMatches]
+    ): Future[PublicMatches] =
+        refreshedFirstPage(fetch = Fetch.PagePublic, request = request)(found =>
+            characterPublic.set(Some(characterId -> found))
         )
 
     /* A first page a section asked for itself, stamped for its list as it is asked, as every fetch here is: so that the
@@ -396,26 +408,21 @@ object Store {
     val missingTournaments: Var[Set[TournamentId]] = Var(Set.empty)
     val active: Var[Seq[MatchSummary]] = Var(Seq.empty)
 
-    /** Which completed list a window belongs to: the caller's own, in every game or in one, or a character's public
-      * matches. Each has its own oldest match, so each has its own last window.
+    /** Which completed list a window belongs to: the caller's own, in every game or in one. Each has its own oldest
+      * match, so each has its own last window.
       */
     enum CompletedList {
         case Mine(game: Option[GameId])
 
-        /** A character's public matches, which are all in its own game. */
-        case OfCharacter(character: CharacterName)
-
         def gameId: Option[GameId] = this match {
-            case Mine(game)             => game
-            case OfCharacter(character) => Some(character.gameId)
+            case Mine(game) => game
         }
     }
 
     /** The window of a completed list being shown, with the list it is a window of.
       *
       * `results` are the rows of the result table under each finished match in the window, keyed by match id: loaded
-      * with the window in one request, by `showCompleted` or with the rest of a game's screen, not per row. Empty for a
-      * public or character list, which shows no result tables.
+      * with the window in one request, by `showCompleted` or with the rest of a game's screen, not per row.
       */
     case class CompletedView(
         list: CompletedList,
@@ -638,8 +645,8 @@ object Store {
       */
     val playerResults: Var[Option[PlayerSearchResult]] = Var(None)
 
-    /** The public matches still being played of the player or character whose page is open: the character's page lists
-      * them, and the player's page counts them in each game's row.
+    /** The public matches still being played of the player whose page is open, which the page counts in each game's
+      * row.
       *
       * Emptied and re-fetched for each player, which is why they carry no `Fetch` flag like the caller's own lists: a
       * `Fetch` says "this has been answered once this session", and it would report the previous player's lists as
@@ -662,6 +669,9 @@ object Store {
       * [[refreshedPlayerPublic]].
       */
     val playerPublic: Var[Option[(PlayerId, PublicMatches)]] = Var(None)
+
+    /** The same, for the character whose page is open, through [[refreshedCharacterPublic]]. */
+    val characterPublic: Var[Option[(CharacterId, PublicMatches)]] = Var(None)
 
     /* Why these lists are [[Fetch.PublicPage]] and not a fetch keyed by the player.
      *
@@ -724,7 +734,7 @@ object Store {
             }
           ),
           Section[Json.PlayerScreen](
-            fetch = Fetch.PlayerPublic,
+            fetch = Fetch.PagePublic,
             commit = screen => playerPublic.set(Some(playerId -> screen.publicMatches))
           )
         )
@@ -739,48 +749,27 @@ object Store {
     /** The character whose page is open, as anybody may see it: `None` until it has arrived. */
     val characterProfile: Var[Option[CharacterProfile]] = Var(None)
 
-    /** A character's page: the character, its public running matches, and a window of its finished ones, in one
-      * request.
+    /** A character's page: the character and the first page of its public matches, running and finished, in one
+      * request, when its page is opened.
       *
-      * Into the same slots as a player's page and under the same fetch, [[Fetch.PublicPage]], since one of the two
-      * pages is on screen at a time and the answer wanted is the one to the question that page is asking now.
+      * Under the same fetches as a player's page, [[Fetch.PublicPage]] and [[Fetch.PagePublic]], since one of the two
+      * pages is on screen at a time and the answer wanted is the one to the question that page is asking now. Shown as
+      * loading from the ask until no request for the page is out any more, as a player's page is.
       */
-    def reloadCharacterMatches(character: CharacterName): Future[Unit] =
-        loadPublicScreen[Json.CharacterScreen](
-          action = query => ApiClient.characterScreen(character, query),
-          list = CompletedList.OfCharacter(character),
-          commit = screen => {
-              characterProfile.set(Some(screen.profile))
-              publicActive.set(screen.running)
-          },
-          window = _.completed
-        )
-
-    /* A character's page in its one request (`loadScreen`): `commit` writes what `Fetch.PublicPage` holds, and
-     * the finished window is shown through `showWindow`, the first window in the frame chosen. Shown as loading from
-     * the ask -- the page has just been emptied for whoever it is about -- until no request for the page is out any
-     * more, and cleared only in the session that asked: the next player's page is theirs. Previous, Next and a change
-     * of frame ask the finished list's own route, through `showCompleted`. */
-    private def loadPublicScreen[A](
-        action: CompletedQuery => Future[A],
-        list: CompletedList,
-        commit: A => Unit,
-        window: A => CompletedPage
-    ): Future[Unit] = {
+    def loadCharacterPage(character: CharacterName): Future[Unit] = {
         val signIn = currentSignIn
         publicMatchesLoading.set(true)
-        val query = CompletedQuery(frame = completedFrame.now(), gameId = list.gameId)
         val sections = Seq(
-          Section[A](fetch = Fetch.PublicPage, commit = commit),
-          Section[A](
-            fetch = Fetch.Completed(list),
-            commit = answer =>
-                showWindow(list = list, answer = Json.MyCompletedPage(page = window(answer), results = Seq.empty))
+          Section[Json.CharacterScreen](
+            fetch = Fetch.PublicPage,
+            commit = screen => characterProfile.set(Some(screen.profile))
+          ),
+          Section[Json.CharacterScreen](
+            fetch = Fetch.PagePublic,
+            commit = screen => characterPublic.set(Some(character.characterId -> screen.publicMatches))
           )
         )
-        val loaded = loadScreen(action = action(query), sections = sections, completed = Some(list))
-        // After `loadScreen`, which has recorded this request as the page's newest: waits for it, and for any asked
-        // after it, so that an older page's answer does not say this one has finished.
+        val loaded = loadScreen(action = ApiClient.characterScreen(character), sections = sections, completed = None)
         val running =
             answered(Seq(Fetch.PublicPage)).map(_ => if (isStillSignedInAs(signIn)) publicMatchesLoading.set(false))
         loaded.zip(running).map(_ => ())
@@ -916,8 +905,8 @@ object Store {
             // Emptied for the same reason, the description with the lists.
             case Page.OneCharacter(character) =>
                 characterProfile.set(None)
-                publicActive.set(Seq.empty)
-                reloadCharacterMatches(character)
+                characterPublic.set(None)
+                loadCharacterPage(character)
             case _ => Future.unit
         }
         history.zip(screen).map(_ => ())
@@ -2271,9 +2260,7 @@ object Store {
             case _ => (0, None)
         }
 
-    /** The completed list a screen shows, if it shows one of the caller's: the main page's, or a game's. A character's
-      * page asks for its own with the rest of that page, in `reloadCharacterMatches`.
-      */
+    /** The completed list a screen shows: the main page's, or a game's. */
     def completedFor(screen: Page): Option[CompletedList] = screen match {
         case Page.Home            => Some(CompletedList.Mine(None))
         case Page.OneGame(gameId) => Some(CompletedList.Mine(Some(gameId)))
@@ -2296,10 +2283,6 @@ object Store {
         val query = CompletedQuery(frame = completedFrame.now(), page = page, asOf = asOf, gameId = list.gameId)
         def fetch: Future[Json.MyCompletedPage] = list match {
             case CompletedList.Mine(_) => ApiClient.completedMatches(query)
-            case CompletedList.OfCharacter(c) =>
-                ApiClient
-                    .characterCompletedMatches(c, query)
-                    .map(page => Json.MyCompletedPage(page = page, results = Seq.empty))
         }
         // `reload` settles once no newer ask of this list is out, so an older ask cannot end a newer one's busy.
         reload(fetch, Fetch.Completed(list), owed = answer => Owed(completed = answer.owedResults))(answer =>

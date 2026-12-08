@@ -141,8 +141,6 @@ class PublicScreenServiceSpec extends FunSuite {
             )
         } yield written.matchId
 
-    private val week = CompletedQuery(frame = CompletedFrame.Week)
-
     test("a player's page is what its three parts' own calls answer, and holds only public matches") {
         val f = fixture
         val scope = GameScope.only(f.game.gameId)
@@ -176,26 +174,22 @@ class PublicScreenServiceSpec extends FunSuite {
         val viewer = f.viewer.externalId
         val id = f.character.characterId
         val screen = run(
-          services.publicScreens
-              .character(callerExternalId = viewer, gameId = f.game.gameId, characterId = id, query = week)
+          services.publicScreens.character(callerExternalId = viewer, gameId = f.game.gameId, characterId = id)
         )
-        val sameWindow = week.copy(asOf = Some(screen.completed.asOf))
         val expected = run(
           for {
               profile <- services.characters
                   .profile(gameId = f.game.gameId, characterId = id, callerExternalId = viewer)
-              running <- services.matches
-                  .characterActive(callerExternalId = viewer, gameId = f.game.gameId, characterId = id)
-              completed <- services.matches.characterCompleted(
+              publicMatches <- services.matches.characterPublic(
                 callerExternalId = viewer,
                 gameId = f.game.gameId,
                 characterId = id,
-                query = sameWindow
+                page = 0
               )
-          } yield CharacterScreenSections(profile = profile, running = running, completed = completed)
+          } yield CharacterScreenSections(profile = profile, publicMatches = publicMatches)
         )
         assertEquals(screen, expected)
-        val shown = (screen.running ++ screen.completed.matches).map(_.matchId).toSet
+        val shown = screen.publicMatches.matches.map(_.matchId).toSet
         assertEquals(shown, f.publicIds)
         assert(shown.intersect(f.privateIds).isEmpty)
     }
@@ -206,7 +200,7 @@ class PublicScreenServiceSpec extends FunSuite {
         val viewer = f.viewer.externalId
         val screen = run(
           services.publicScreens
-              .character(callerExternalId = viewer, gameId = f.game.gameId, characterId = unknown, query = week)
+              .character(callerExternalId = viewer, gameId = f.game.gameId, characterId = unknown)
               .attempt
         )
         val alone =

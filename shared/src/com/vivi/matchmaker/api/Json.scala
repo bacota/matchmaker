@@ -533,8 +533,9 @@ object Json {
     given ReadWriter[PlayerScreen] = macroRW
 
     /** A character's page as it is opened, in one answer: `GET /games/{gameId}/characters/{characterId}/screen`. The
-      * character as anybody may see it, its public matches still running, and a window of those it has finished.
+      * character as anybody may see it, and the first page of its public matches, running and finished, as
+      * `/games/{gameId}/characters/{characterId}/public-matches` answers it.
       */
-    case class CharacterScreen(profile: CharacterProfile, running: Seq[MatchSummary], completed: CompletedPage)
+    case class CharacterScreen(profile: CharacterProfile, publicMatches: PublicMatches)
     given ReadWriter[CharacterScreen] = macroRW
 }

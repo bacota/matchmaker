@@ -252,13 +252,27 @@ class MatchService(
                     .flatMap(summarised(repo, _))
             ).flatMap(publicPage)
 
-    /** The public matches a character is in that are still running, whoever owned it for each: a character's page, as
-      * [[publicActive]] is a player's, and under the same rule -- only matches marked public.
+    /** A page of a character's public matches, running and finished, whoever owned it for each, from `page` 0, the one
+      * that last moved first: a character's page, as [[playerPublic]] is a player's, and under the same rule -- only
+      * matches marked public.
       */
-    def characterActive(callerExternalId: String, gameId: GameId, characterId: CharacterId): IO[List[MatchSummary]] =
-        forRegistered(callerExternalId)(repo =>
-            repo.listPublicActiveForCharacter(gameId, characterId).flatMap(summarised(repo, _))
-        ).flatMap(viewed)
+    def characterPublic(
+        callerExternalId: String,
+        gameId: GameId,
+        characterId: CharacterId,
+        page: Int
+    ): IO[PublicMatches] =
+        checkPublicPage(page) >>
+            forRegistered(callerExternalId)(repo =>
+                repo
+                    .listPublicForCharacter(
+                      game = gameId,
+                      character = characterId,
+                      offset = page * PublicMatches.pageSize,
+                      limit = PublicMatches.pageSize + 1
+                    )
+                    .flatMap(summarised(repo, _))
+            ).flatMap(publicPage)
 
     /** A page of the game's public matches, running and finished, from `page` 0, the one that last moved first: the
       * list anybody registered may watch them from, under the same rule as [[publicActive]] -- only matches marked
@@ -300,20 +314,6 @@ class MatchService(
               hasMore = found.sizeIs > PublicMatches.pageSize
             )
         )
-
-    /** One window of the public matches a character has finished, as [[completed]] is of the caller's own. */
-    def characterCompleted(
-        callerExternalId: String,
-        gameId: GameId,
-        characterId: CharacterId,
-        query: CompletedQuery
-    ): IO[CompletedPage] =
-        forRegistered(callerExternalId) { repo =>
-            completedPage(repo = repo, query = query, games = GameScope.only(gameId))(
-              span => repo.listPublicCompletedForCharacter(game = gameId, character = characterId, span = span),
-              from => repo.hasPublicCompletedBeforeForCharacter(game = gameId, character = characterId, before = from)
-            )
-        }.map(_._1).flatMap(viewedPage)
 
     /* One window of a completed list, whoever's it is: the window the query names, the matches in
      * it, and whether the list holds anything older -- which is what says the oldest match the list

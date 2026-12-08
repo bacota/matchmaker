@@ -370,7 +370,7 @@ locals {
     # A character's page in one request: the character, and its public matches running and finished;
     # and the finished ones a window at a time.
     "GET /games/{gameId}/characters/{characterId}/screen",
-    "GET /games/{gameId}/characters/{characterId}/matches/completed",
+    "GET /games/{gameId}/characters/{characterId}/public-matches",
     # No route that creates a character: a character is made in its game engine, which tells
     # matchmaker about it with "POST /characters", among the engine's routes below.
 

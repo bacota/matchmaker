@@ -196,7 +196,8 @@ object Games {
               if (at == 0) Store.refreshedGamePublic(game.gameId, asking) else asking
           },
           tip = s"public-matches-tip-${game.gameId.value}" -> Tips.games.publicMatches,
-          isAboutPlayer = false,
+          isAboutSeat = false,
+          isAboutCharacter = false,
           showGame = false,
           none = "No public match of this game has been played."
         )

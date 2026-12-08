@@ -764,75 +764,47 @@ class MatchRepo(session: Session[IO]) {
 
     private val characterIdOf = SkunkIdCodecs.characterId
 
-    /* The same two public lists, for a character rather than a player: the seats the character has
-     * held, whoever owned it at the time, in the matches marked public -- the same rule as a player's
-     * page, for the same reason, and written out for the same reason too. `p` is the character's
-     * seat, so everything caller-relative is relative to it.
-     *
-     * From `character_participant`, by its index on (game_id, character_id). */
-    private val selectPublicActiveForCharacter =
-        sql"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
-                 (tn.owner = p.player_id) IS TRUE, m.start,
-                 EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
-                 p.participant_id, cp.character_id, p.is_pending, p.due,
-                 seat_player.nickname, seat.is_pending, seat.completed_at IS NOT NULL, seat.due,
-                 m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
-                 m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
-                 seat_cp.character_id, seat_char.name
-          FROM character_participant cp
-          JOIN participant p ON p.game_id = cp.game_id AND p.participant_id = cp.participant_id
-          JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
-          JOIN tournament tn ON tn.game_id = m.game_id AND tn.tournament_id = m.tournament_id
-          JOIN game g ON g.game_id = m.game_id
-          JOIN participant seat ON seat.game_id = m.game_id AND seat.match_id = m.match_id
-          -- Outer: a seat whose character had no owner is nobody's, and is still a seat of the match.
-          LEFT JOIN player seat_player ON seat_player.player_id = seat.player_id
-          LEFT JOIN result r ON r.game_id = seat.game_id AND r.participant_id = seat.participant_id
-          LEFT JOIN character_participant seat_cp
-                 ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
-          LEFT JOIN character seat_char
-                 ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
-          WHERE m.start IS NOT NULL AND cp.game_id = $gameId AND cp.character_id = $characterIdOf
-            AND m.is_public AND p.completed_at IS NULL
-          ORDER BY m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow)
-
-    private val selectPublicOverForCharacter =
-        sql"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
-                 (tn.owner = p.player_id) IS TRUE, m.start,
-                 EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
-                 p.participant_id, cp.character_id, p.is_pending, p.due,
-                 seat_player.nickname, seat.is_pending, seat.completed_at IS NOT NULL, seat.due,
-                 m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
-                 m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
-                 seat_cp.character_id, seat_char.name
-          FROM character_participant cp
-          JOIN participant p ON p.game_id = cp.game_id AND p.participant_id = cp.participant_id
-          JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
-          JOIN tournament tn ON tn.game_id = m.game_id AND tn.tournament_id = m.tournament_id
-          JOIN game g ON g.game_id = m.game_id
-          JOIN participant seat ON seat.game_id = m.game_id AND seat.match_id = m.match_id
-          -- Outer: a seat whose character had no owner is nobody's, and is still a seat of the match.
-          LEFT JOIN player seat_player ON seat_player.player_id = seat.player_id
-          LEFT JOIN result r ON r.game_id = seat.game_id AND r.participant_id = seat.participant_id
-          LEFT JOIN character_participant seat_cp
-                 ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
-          LEFT JOIN character seat_char
-                 ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
-          WHERE m.start IS NOT NULL AND cp.game_id = $gameId AND cp.character_id = $characterIdOf AND m.is_public
-            AND p.completed_at >= $instant AND p.completed_at < $instant
-            AND NOT m.is_cancelled
-          ORDER BY p.completed_at DESC, m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow)
-
-    private val selectPublicCompletedBeforeForCharacter: Query[(GameId, CharacterId, Instant), Boolean] =
-        sql"""SELECT EXISTS (
-            SELECT 1 FROM character_participant cp
+    /* A page of the public matches a character has played or is playing, whoever owned it for each, by when each last
+     * moved, newest first: the list on its page, under the same rule as a player's, and written out for the same
+     * reason. `p` is the character's seat, so everything caller-relative is relative to it. The page is picked from its
+     * seats alone, from `character_participant` by its index on (game_id, character_id), and every seat of each match
+     * joined to it after, so the LIMIT counts matches, not seats. */
+    private val selectPublicForCharacter: Query[(GameId, CharacterId, Int, Int), MatchSeatRow] =
+        sql"""WITH shown AS (
+            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn
+            FROM character_participant cp
             JOIN participant p ON p.game_id = cp.game_id AND p.participant_id = cp.participant_id
             JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
-            WHERE m.start IS NOT NULL AND cp.game_id = $gameId AND cp.character_id = $characterIdOf AND m.is_public
-              AND p.completed_at < $instant AND NOT m.is_cancelled
-          )""".query(bool)
+            WHERE m.start IS NOT NULL AND cp.game_id = $gameId AND cp.character_id = $characterIdOf
+              AND m.is_public AND NOT m.is_cancelled
+            ORDER BY m.last_turn DESC, m.match_id
+            LIMIT $int4 OFFSET $int4
+          )
+          SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
+                 (tn.owner = p.player_id) IS TRUE, m.start,
+                 EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
+                 p.participant_id, cp.character_id, p.is_pending, p.due,
+                 seat_player.nickname, seat.is_pending, seat.completed_at IS NOT NULL, seat.due,
+                 m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
+                 m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
+                 seat_cp.character_id, seat_char.name, s.last_turn
+          FROM shown s
+          JOIN participant p ON p.game_id = s.game_id AND p.participant_id = s.participant_id
+          JOIN character_participant cp ON cp.game_id = p.game_id AND cp.participant_id = p.participant_id
+          JOIN match m ON m.game_id = s.game_id AND m.match_id = s.match_id
+          JOIN tournament tn ON tn.game_id = m.game_id AND tn.tournament_id = m.tournament_id
+          JOIN game g ON g.game_id = m.game_id
+          JOIN participant seat ON seat.game_id = m.game_id AND seat.match_id = m.match_id
+          -- Outer: a seat whose character had no owner is nobody's, and is still a seat of the match.
+          LEFT JOIN player seat_player ON seat_player.player_id = seat.player_id
+          LEFT JOIN result r ON r.game_id = seat.game_id AND r.participant_id = seat.participant_id
+          LEFT JOIN character_participant seat_cp
+                 ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
+          LEFT JOIN character seat_char
+                 ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
+          ORDER BY s.last_turn DESC, m.match_id, seat.participant_id"""
+            .query(seatRow *: instant)
+            .map((row, lastTurn) => toSeatRow(row).copy(lastTurn = Some(lastTurn)))
 
     /* A game's public matches, running and finished, `$int4` of them from the `$int4`th, the one that last moved first:
      * the page picked from the match table alone -- through the partial index `match_public_last_turn`, read backwards,
@@ -875,25 +847,16 @@ class MatchRepo(session: Session[IO]) {
     def listPublicForGame(game: GameId, offset: Int, limit: Int): IO[List[MatchSeatRow]] =
         session.execute(selectPublicForGame)((game, limit, offset))
 
-    /** The public matches a character is in that are still running, one row per seat. */
-    def listPublicActiveForCharacter(game: GameId, character: CharacterId): IO[List[MatchSeatRow]] =
-        session.execute(selectPublicActiveForCharacter)((game, character)).map(_.map(toSeatRow))
-
-    /** One window of the public matches a character has finished, most recent first, one row per seat. Always in the
-      * character's own game, whatever `span.games` says.
+    /** At most `limit` of the public matches a character has played or is playing, skipping the first `offset`, the one
+      * that last moved first, one row per seat. The character's seat is the caller's on each row.
       */
-    def listPublicCompletedForCharacter(
+    def listPublicForCharacter(
         game: GameId,
         character: CharacterId,
-        span: CompletedSpan
+        offset: Int,
+        limit: Int
     ): IO[List[MatchSeatRow]] =
-        session
-            .execute(selectPublicOverForCharacter)((game, character, span.from, span.until))
-            .map(_.map(toSeatRow))
-
-    /** Whether the character finished anything public before `before`. */
-    def hasPublicCompletedBeforeForCharacter(game: GameId, character: CharacterId, before: Instant): IO[Boolean] =
-        session.unique(selectPublicCompletedBeforeForCharacter)((game, character, before))
+        session.execute(selectPublicForCharacter)((game, character, limit, offset))
 
     /** The database's clock, which a first window is measured back from, so that the windows and the completion times
       * they hold are read off one clock.
