@@ -22,7 +22,8 @@ case class Config(
     authMode: String,
     localExternalId: String,
     siteHeading: Option[String],
-    siteGame: Option[String]
+    siteGame: Option[String],
+    environmentLabel: Option[String]
 ) {
 
     /** True in the local development mode, where there is no Cognito and the caller's identity is asserted rather than
@@ -99,9 +100,18 @@ object Config {
           // can be two players, which is what testing a challenge and an acceptance needs.
           localExternalId = optional("localExternalId").getOrElse("local-dev-1"),
           siteHeading = site.heading,
-          siteGame = site.game
+          siteGame = site.game,
+          // Which environment this is, e.g. "Test", added to the tab's title so a tester can tell dev, test and
+          // prod apart. Production sets none.
+          environmentLabel = optional("environmentLabel")
         )
     }
+
+    /** The tab's title: the game site's heading, or the app's own name, followed by the environment's label when there
+      * is one ("Blue & Gray Test", "Matchmaker Dev").
+      */
+    def pageTitle(siteHeading: Option[String], environmentLabel: Option[String], appTitle: String): String =
+        (siteHeading.getOrElse(appTitle) :: environmentLabel.toList).mkString(" ")
 
     /** The game site this page is served as, when it is one: `sites` is keyed by origin, each value `{ heading, game
       * }`, and the page's own origin picks one. `game` is the name (`Game.name`) of a single-game site's one game,

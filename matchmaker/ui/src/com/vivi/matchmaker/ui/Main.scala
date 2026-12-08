@@ -14,8 +14,12 @@ object Main {
 
     @JSExportTopLevel("main")
     def main(): Unit = {
-        // A game site is titled by its own name: see design/game-sites-plan.md.
-        Config.current.siteHeading.foreach(heading => dom.document.title = heading)
+        // A game site is titled by its own name (design/game-sites-plan.md), and any environment but prod by its label.
+        dom.document.title = Config.pageTitle(
+          siteHeading = Config.current.siteHeading,
+          environmentLabel = Config.current.environmentLabel,
+          appTitle = Headings.app.title
+        )
         // Must run before anything reads the token: this may be the page load that carries an
         // authorization code back from the hosted sign-up or password-reset pages, and until it has
         // been redeemed there is no session. An ordinary load has no code and falls straight through.

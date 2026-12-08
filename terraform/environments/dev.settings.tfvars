@@ -34,6 +34,9 @@ advanced_security_mode = "OFF"
 // Long sessions, so testing is not interrupted by signing in again.
 refresh_token_validity_days = 30
 
+// Added to the UI's tab title ("Matchmaker Dev", "Blue & Gray Dev"). Prod sets none.
+ui_environment_label = "Dev"
+
 // The bundled engines. Independent of each other — tic-tac-toe is a game of alternating turns,
 // rps one where both players move at once, boxing a character game played in rounds, and stratego
 // a game of hidden information with a simultaneous setup, wavinghands a duel without roles for any

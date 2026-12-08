@@ -74,6 +74,15 @@ variable "cognito_region" {
   type        = string
 }
 
+variable "environment_label" {
+  description = <<-EOT
+    Added after the page's title, e.g. "Test" makes "Blue & Gray Test", so a tester can tell the
+    environments' tabs apart. Empty, as on prod, adds nothing. Written into the generated config.js.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "price_class" {
   description = <<-EOT
     CloudFront price class, which decides which edge locations serve the site.

@@ -319,6 +319,8 @@ resource "aws_s3_object" "config" {
   hostedLoginUrl = var.hosted_login_url
   clientId       = var.user_pool_client_id
   region         = var.cognito_region
+  # Added to the page's title ("Blue & Gray Test"); null on prod, which adds nothing.
+  environmentLabel = var.environment_label == "" ? null : var.environment_label
   # Each game site's heading, by origin: the page served on one shows it. See design/game-sites-plan.md.
   # `game` is a single-game site's one game, which the page opens on: design/blue-and-gray-site-plan.md.
   sites = { for domain, site in var.sites : "https://${domain}" => {

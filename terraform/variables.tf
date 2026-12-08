@@ -297,6 +297,16 @@ variable "ui_sites" {
   }
 }
 
+variable "ui_environment_label" {
+  description = <<-EOT
+    Added after the UI's page title, e.g. "Test" makes "Blue & Gray Test" and "Matchmaker Test",
+    so a tester can tell the environments' tabs apart. Empty, as on prod, adds nothing. Set it per
+    environment in environments/<env>.settings.tfvars.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "ui_price_class" {
   description = <<-EOT
     CloudFront price class for the UI distribution. PriceClass_All serves from every edge region;

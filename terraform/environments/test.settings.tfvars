@@ -13,6 +13,9 @@ advanced_security_mode = "OFF"
 // Long sessions, so testing is not interrupted by signing in again.
 refresh_token_validity_days = 30
 
+// Added to the UI's tab title ("Matchmaker Test", "Blue & Gray Test"). Prod sets none.
+ui_environment_label = "Test"
+
 deploy_tictactoe   = true
 deploy_rps         = true
 deploy_boxing      = true

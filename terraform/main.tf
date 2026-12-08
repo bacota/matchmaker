@@ -220,6 +220,8 @@ module "ui" {
   certificate_arn = var.ui_certificate_arn
   sites           = var.ui_sites
 
+  environment_label = var.ui_environment_label
+
   api_endpoint        = module.api.api_endpoint
   hosted_login_url    = module.api.hosted_login_url
   user_pool_client_id = module.api.user_pool_client_id

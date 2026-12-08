@@ -37,4 +37,23 @@ class ConfigSpec extends FunSuite {
         assertEquals(Config.siteOf(config, origin), SiteConfig(heading = None, game = None))
         assertEquals(Config.siteOf(js.Dynamic.literal(), origin), SiteConfig(heading = None, game = None))
     }
+
+    test("the page's title is the site's heading or the app's name, then the environment's label when there is one") {
+        assertEquals(
+          Config.pageTitle(siteHeading = Some("Blue & Gray"), environmentLabel = Some("Test"), appTitle = "Matchmaker"),
+          "Blue & Gray Test"
+        )
+        assertEquals(
+          Config.pageTitle(siteHeading = None, environmentLabel = Some("Dev"), appTitle = "Matchmaker"),
+          "Matchmaker Dev"
+        )
+        assertEquals(
+          Config.pageTitle(siteHeading = Some("Blue & Gray"), environmentLabel = None, appTitle = "Matchmaker"),
+          "Blue & Gray"
+        )
+        assertEquals(
+          Config.pageTitle(siteHeading = None, environmentLabel = None, appTitle = "Matchmaker"),
+          "Matchmaker"
+        )
+    }
 }
