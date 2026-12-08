@@ -188,7 +188,8 @@ ${authScript(Some(login))}
   const StateKey = "$storagePrefix.authState";
   const ReturnKey = "$storagePrefix.returnTo";
   // "Keep me signed in": the kept refresh token (localStorage), the box's state while a hosted page
-  // is away (sessionStorage), and the sign-out broadcast (localStorage, written and removed at once).
+  // is away (sessionStorage), and the sign-ins signed out in the last day (localStorage, a JSON
+  // array of { origin, at }; see `kept.signedOut`).
   const KeptKey = "$storagePrefix.keptRefreshToken";
   const KeepKey = "$storagePrefix.keepSignedIn";
   const SignedOutKey = "$storagePrefix.signedOut";
@@ -204,8 +205,13 @@ ${authScript(Some(login))}
    *   ended       a refused token is forgotten only if it is the kept one.
    *   replaced    a refresh that returns a new refresh token moves the kept copy along. Cognito does
    *               not, while refresh-token rotation is off.
-   *   signedOut   forgets the kept token, whoever's, and tells the other tabs of the same sign-in by
-   *               its `origin_jti`, shared by every token of one sign-in and not a secret. */
+   *   signedOut   forgets the kept token, whoever's, and records the sign-in that ended by its
+   *               `origin_jti`, shared by every token of one sign-in and not a secret. Writing the
+   *               record tells the other tabs of it; it is kept for a day, and its last 20, so that
+   *               a tab that could not act on that finds it when it next reaches for its token: one
+   *               resumed from the kept token with no ID token yet to know its sign-in by, whose
+   *               refresh Cognito answered before the revoke, or one the browser had frozen.
+   *   isSignedOut whether that record names a sign-in. */
   const kept = {
     get() { try { return localStorage.getItem(KeptKey) || null; } catch (e) { return null; } },
     set(token) { try { localStorage.setItem(KeptKey, token); } catch (e) { /* not kept */ } },
@@ -222,18 +228,38 @@ ${authScript(Some(login))}
       kept.forget();
       if (!origin) return;
       try {
-        localStorage.setItem(SignedOutKey, origin);
-        localStorage.removeItem(SignedOutKey);
+        const now = Date.now();
+        const record = signOutsIn(localStorage.getItem(SignedOutKey), now).slice(-19);
+        record.push({ origin: origin, at: now });
+        localStorage.setItem(SignedOutKey, JSON.stringify(record));
       } catch (e) { /* the other tabs find out at their next refresh */ }
+    },
+    isSignedOut(origin) {
+      if (!origin) return false;
+      try {
+        return signOutsIn(localStorage.getItem(SignedOutKey), Date.now()).some(o => o.origin === origin);
+      } catch (e) { return false; }
     }
   };
 
-  /* The stored ID token's `origin_jti`, expired or not. */
-  function originJti() {
-    const token = sessionStorage.getItem(TokenKey);
+  /* The sign-outs a record holds that are no more than a day old at `now`, which is well past the
+   * hour an ID token lasts. A record that cannot be read holds none. */
+  function signOutsIn(record, now) {
+    let entries;
+    try { entries = JSON.parse(record); } catch (e) { return []; }
+    if (!Array.isArray(entries)) return [];
+    return entries.filter(o => o && typeof o.origin === "string" && typeof o.at === "number" &&
+      o.at > now - 24 * 60 * 60 * 1000);
+  }
+
+  /* The `origin_jti` of an ID token, or null. */
+  function originOf(token) {
     const claims = token && claimsOf(token);
     return claims && typeof claims.origin_jti === "string" ? claims.origin_jti : null;
   }
+
+  /* The stored ID token's `origin_jti`, expired or not. */
+  function originJti() { return originOf(sessionStorage.getItem(TokenKey)); }
 
   /* True while the token's `exp` is still in the future, with a margin so one about to expire is
    * not sent on a request that would outlive it. The signature is deliberately not checked: the
@@ -279,8 +305,12 @@ ${authScript(Some(login))}
    * session back, or end the new one. */
   let generation = 0;
 
+  /* Ends the session first when its sign-in was signed out in another tab that this tab missed
+   * hearing of (`kept.signedOut`): checked before every request, so such a tab goes on no further
+   * than its next one. */
   async function freshIdToken() {
     if (handingOff) await handingOff;
+    if (kept.isSignedOut(originJti())) { clearSession(); return null; }
     const token = idToken();
     if (token) return token;
     await refreshed();
@@ -310,7 +340,11 @@ ${authScript(Some(login))}
         AuthParameters: { REFRESH_TOKEN: token }
       }));
       if (generation !== begun) return;
-      if (outcome.tokens) {
+      if (outcome.tokens && kept.isSignedOut(originOf(outcome.tokens.idToken))) {
+        // Tokens of a sign-in signed out in another tab, which Cognito handed over before the revoke
+        // landed: good for another hour, so not stored.
+        clearSession();
+      } else if (outcome.tokens) {
         // A refresh, not a sign-in: the kept session is left as it is, unless it is moving along.
         storeTokens(outcome.tokens);
         kept.replaced(token, outcome.tokens.refreshToken);
@@ -425,12 +459,14 @@ ${authScript(Some(login))}
   }
 
   /* Another tab of this same sign-in signed out: do as its Sign out did. A browser does not fire
-   * `storage` in the tab that wrote the key. A tab whose token carries no `origin_jti`, or that has
-   * no ID token yet, finds out at its next refresh instead. */
+   * `storage` in the tab that wrote the key. A tab that has no ID token yet finds the record at its
+   * next request (`freshIdToken`), and one whose token carries no `origin_jti` at its next refresh,
+   * which the revoke refuses. */
   if (typeof addEventListener === "function")
     addEventListener("storage", event => {
       const own = originJti();
-      if (event.key === SignedOutKey && event.newValue && own && event.newValue === own) {
+      if (event.key === SignedOutKey && own &&
+          signOutsIn(event.newValue, -Infinity).some(o => o.origin === own)) {
         clearSession();
         location.reload();
       }

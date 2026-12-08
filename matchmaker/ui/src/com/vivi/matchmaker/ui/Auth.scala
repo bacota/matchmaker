@@ -155,15 +155,33 @@ object Auth {
 
     /** An ID token that is good to send, refreshing first if the current one has run out.
       *
-      * `None` means there is no session left — either nothing was stored, or the refresh token was rejected, in which
-      * case the stored session has already been cleared. A failed future means the refresh could not be attempted
-      * (Cognito unreachable, a 5xx); the session survives and the caller's request fails instead.
+      * `None` means there is no session left — either nothing was stored, or the refresh token was rejected, or its
+      * sign-in was signed out in another tab (`isEndedElsewhere`), in which case the stored session has already been
+      * cleared. A failed future means the refresh could not be attempted (Cognito unreachable, a 5xx); the session
+      * survives and the caller's request fails instead.
       */
     def freshIdToken(): Future[Option[String]] =
-        idToken match {
-            case Some(token) => Future.successful(Some(token))
-            case None        => refreshed().map(_ => idToken)
-        }
+        if (isEndedElsewhere) {
+            clearSession()
+            Future.successful(None)
+        } else
+            idToken match {
+                case Some(token) => Future.successful(Some(token))
+                case None        => refreshed().map(_ => idToken)
+            }
+
+    /** Whether the sign-in this tab holds was signed out in another tab, which this tab missed hearing of — it was
+      * frozen, or had no ID token yet to know its sign-in by (`KeptSession.signedOut`). Checked before every request,
+      * so such a tab goes on no further than its next one.
+      */
+    private def isEndedElsewhere: Boolean = isSignedOutOn(storedIdToken)
+
+    private def isSignedOutOn(token: Option[String]): Boolean =
+        KeptSession.isSignedOut(
+          originJti = token.flatMap(claimOf(_, "origin_jti")),
+          browser = KeptSession.browser,
+          now = js.Date.now()
+        )
 
     /** An access token that is good to send to the Cognito user pools API, refreshing first if there is not one — which
       * includes a session established before access tokens were stored at all, where the ID token is still perfectly
@@ -229,13 +247,20 @@ object Auth {
       * out while it was in flight, and someone else may have signed in since: storing the tokens then would put the
       * signed-out player's session back, for the next page load to sign straight into, and clearing would sign out
       * whoever is here now.
+      *
+      * Tokens of a sign-in signed out in another tab end the session rather than being stored. That is a tab resumed
+      * from the kept token whose refresh Cognito answered before the other tab's revoke landed: it did not know its
+      * sign-in when the sign-out was announced, and the tokens it is handed are good for another hour.
       */
     private def refresh(token: String): Future[Option[String]] = {
         def isStillTheSession = refreshToken.contains(token)
         CognitoIdp
             .refresh(token)
             .map { tokens =>
-                if (isStillTheSession) {
+                if (isStillTheSession && isSignedOutOn(Some(tokens.idToken))) {
+                    clearSession()
+                    None
+                } else if (isStillTheSession) {
                     // A refresh, not a sign-in: the kept session is left as it is, unless it is moving along.
                     storeTabTokens(tokens)
                     KeptSession.replaced(old = token, next = tokens.refreshToken, browser = KeptSession.browser)
@@ -450,13 +475,14 @@ object Auth {
       * redirecting every sign-out away from the page.
       *
       * The browser's kept session is forgotten too, whoever it belongs to — the player asked to leave — and the other
-      * tabs of this same sign-in are told to end theirs (`KeptSession.signedOut`, and the listener in `Main`).
+      * tabs of this same sign-in are told to end theirs (`KeptSession.signedOut`, and the listener in `Main`); one that
+      * misses that finds the sign-out recorded at its next request (`freshIdToken`).
       */
     def signOut(): Unit = {
         val token = refreshToken
         val origin = originJti
         clearSession()
-        KeptSession.signedOut(origin, KeptSession.browser)
+        KeptSession.signedOut(originJti = origin, browser = KeptSession.browser, now = js.Date.now())
         token.foreach(t => CognitoIdp.revoke(t).failed.foreach(_ => ()))
     }
 

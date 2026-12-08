@@ -187,16 +187,84 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
         assertEquals(after.browser.get(KeptKey), None)
     }
 
-    test("Sign out forgets the kept session and tells the other tabs, leaving no key behind") {
+    private val hour = 60 * 60 * 1000L
+
+    /** The record of sign-outs a page keeps, naming each `origin` as signed out `ago` milliseconds before now. */
+    private def record(signOuts: (String, Long)*): String = {
+        val now = System.currentTimeMillis()
+        ujson.write(ujson.Arr.from(signOuts.map((origin, ago) => ujson.Obj("origin" -> origin, "at" -> (now - ago).toDouble))))
+    }
+
+    /** `text` as a JavaScript string literal. */
+    private def js(text: String): String = ujson.write(ujson.Str(text))
+
+    private def origins(record: Option[String]): Seq[String] =
+        record.toSeq.flatMap(r => ujson.read(r).arr.toSeq.map(_("origin").str))
+
+    /** Cognito answering every call with a refresh's tokens, `issued` as the new ID token. */
+    private def refreshAnswering(issued: String): String =
+        s"""globalThis.fetch = () => Promise.resolve({ ok: true,
+              text: async () => JSON.stringify({ AuthenticationResult: { IdToken: "$issued" } }) });"""
+
+    test("Sign out forgets the kept session and records the sign-in that ended, which tells the other tabs") {
         val after = load(
           tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
-          browser = Map(KeptKey -> "rt"),
+          browser = Map(KeptKey -> "rt", SignedOutKey -> record("o-0" -> hour, "o-old" -> 25 * hour)),
           isSignOutPressed = true
         )
-        assertEquals(after.browser, Map.empty[String, String])
-        assertEquals(after.browserWrites, Seq(SignedOutKey -> "o-1"))
+        assertEquals(after.browser.get(KeptKey), None)
+        // A day's sign-outs, this one last; the older one is dropped.
+        assertEquals(origins(after.browser.get(SignedOutKey)), Seq("o-0", "o-1"))
         assertEquals(after.tab.get(TokenKey), None)
         assert(after.isReloaded)
+    }
+
+    test("the record of sign-outs holds the last 20") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-new""""), RefreshKey -> "rt"),
+          browser = Map(SignedOutKey -> record((1 to 25).map(n => s"o-$n" -> (25 - n) * 1000L)*)),
+          isSignOutPressed = true
+        )
+        val held = origins(after.browser.get(SignedOutKey))
+        assertEquals(held.size, 20)
+        assertEquals(held.last, "o-new")
+        assertEquals(held.head, "o-7")
+    }
+
+    test("a refresh that brings tokens of a sign-in signed out in another tab ends the session instead") {
+        val after = load(
+          browser = Map(KeptKey -> "kept", SignedOutKey -> record("o-1" -> 1000L)),
+          `then` = refreshAnswering(idToken(""""sub":"s","origin_jti":"o-1"""")) + "await freshIdToken();"
+        )
+        assertEquals(after.tab, Map.empty[String, String])
+    }
+
+    test("a refresh that brings tokens of another sign-in stores them") {
+        val issued = idToken(""""sub":"s","origin_jti":"o-2"""")
+        val after = load(
+          browser = Map(KeptKey -> "kept", SignedOutKey -> record("o-1" -> 1000L)),
+          `then` = refreshAnswering(issued) + "await freshIdToken();"
+        )
+        assertEquals(after.tab.get(TokenKey), Some(issued))
+    }
+
+    test("a tab holding a token of a sign-in signed out in another tab ends its session at its next request") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
+          browser = Map(SignedOutKey -> record("o-1" -> 1000L)),
+          `then` = """if (await freshIdToken() !== null) throw new Error("a token was handed out");"""
+        )
+        assertEquals(after.tab, Map.empty[String, String])
+    }
+
+    test("a sign-out older than a day no longer ends a session") {
+        val token = idToken(""""sub":"s","origin_jti":"o-1"""")
+        val after = load(
+          tab = Map(TokenKey -> token, RefreshKey -> "rt"),
+          browser = Map(SignedOutKey -> record("o-1" -> 25 * hour)),
+          `then` = "await freshIdToken();"
+        )
+        assertEquals(after.tab.get(TokenKey), Some(token))
     }
 
     test("Sign out revokes the refresh token at Cognito, and reloads even when Cognito does not answer") {
@@ -221,17 +289,18 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
     test("a sign-out of this tab's own sign-in elsewhere clears it and reloads") {
         val after = load(
           tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
-          `then` = s"""fire("$SignedOutKey", "o-1");"""
+          `then` = s"""fire("$SignedOutKey", ${js(record("o-0" -> 1000L, "o-1" -> 0L))});"""
         )
         assertEquals(after.tab.get(TokenKey), None)
         assertEquals(after.tab.get(RefreshKey), None)
         assert(after.isReloaded)
     }
 
-    test("another sign-in's sign-out, its removal, or another key does nothing") {
+    test("another sign-in's sign-out, a removal, another key or an unreadable record does nothing") {
         val after = load(
           tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
-          `then` = s"""fire("$SignedOutKey", "o-2"); fire("$SignedOutKey", null); fire("$KeptKey", "o-1");"""
+          `then` = s"""fire("$SignedOutKey", ${js(record("o-2" -> 0L))}); fire("$SignedOutKey", null);
+            fire("$KeptKey", ${js(record("o-1" -> 0L))}); fire("$SignedOutKey", "o-1");"""
         )
         assertEquals(after.tab.get(RefreshKey), Some("rt"))
         assert(!after.isReloaded)

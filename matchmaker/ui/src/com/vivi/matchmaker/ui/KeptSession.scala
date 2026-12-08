@@ -17,7 +17,8 @@ import org.scalajs.dom
   *   - A refused refresh forgets the kept token only if it is the one refused (`ended`); a refresh that comes back with
   *     a new refresh token moves the kept copy along (`replaced`).
   *   - A sign-out forgets the kept token whoever's it is, and tells the browser's other tabs of the same sign-in to end
-  *     theirs (`signedOut`, `isSignedOutElsewhere`).
+  *     theirs (`signedOut`, `isSignedOutElsewhere`). It is recorded as well as announced, so that a tab that could not
+  *     act on the announcement ends its session when it next reaches for it (`isSignedOut`).
   *
   * Written over [[Slots]] rather than the storages themselves so that the rules can be tested in Node, which has
   * neither. Every storage call is wrapped: a browser that refuses `localStorage` (disabled, some private modes, a full
@@ -60,10 +61,21 @@ object KeptSession {
       */
     val KeepKey = "matchmaker.keepSignedIn"
 
-    /** In `browser`: written and removed at once by a sign-out, so that the other tabs get a `storage` event naming the
-      * sign-in that ended.
+    /** In `browser`: the sign-ins signed out in the last day, as a JSON array of `{"origin": <origin_jti>, "at":
+      * <milliseconds>}`. Writing it is also what gives the other tabs a `storage` event.
       */
     val SignedOutKey = "matchmaker.signedOut"
+
+    /** How long a sign-out is remembered: well past the hour an ID token lasts, which is the longest a tab can go on
+      * with one obtained just before the sign-out, before a refresh against the revoked refresh token ends it anyway.
+      */
+    private[ui] val SignedOutMemoryMs: Double = 24 * 60 * 60 * 1000.0
+
+    /** The most sign-outs remembered at once, so that the record cannot grow without end. */
+    private[ui] val SignedOutLimit = 20
+
+    /** One remembered sign-out: its `origin_jti`, and when it happened, in milliseconds since the epoch. */
+    private[ui] case class SignedOut(origin: String, at: Double)
 
     /** Starts a tab that has no session from the one the browser keeps: the kept refresh token becomes the tab's, and
       * its first request refreshes it into an ID token. A tab holding either token already is left as it is.
@@ -95,23 +107,47 @@ object KeptSession {
     def replaced(old: String, next: Option[String], browser: Slots): Unit =
         next.foreach(token => if (browser.get(KeptKey).contains(old)) browser.set(KeptKey, token))
 
-    /** A sign-out: forgets the kept session whoever it belongs to, and tells the other tabs of the same sign-in.
+    /** A sign-out: forgets the kept session whoever it belongs to, and records the sign-in that ended, which tells the
+      * other tabs of it.
       *
-      * The broadcast names the sign-in by its ID token's `origin_jti`, which every token from one authentication
-      * shares, refreshes included, and which is not a secret — never by the refresh token, whose revocation may not
-      * have landed. Set and removed at once: only the `storage` event it raises is wanted, not the value.
+      * The sign-in is named by its ID token's `origin_jti`, which every token from one authentication shares, refreshes
+      * included, and which is not a secret — never by the refresh token, whose revocation may not have landed.
+      *
+      * Recorded and not only announced, because an announcement reaches only the tabs that can act on it then. A tab
+      * resumed from the kept token that has not yet had its first ID token does not know its `origin_jti`; its refresh,
+      * if Cognito answered it before the revoke, brings tokens of the sign-in that ended. A tab frozen or discarded by
+      * the browser hears nothing. Each of those finds the record when it next reaches for its token. `now` is in
+      * milliseconds since the epoch.
       */
-    def signedOut(originJti: Option[String], browser: Slots): Unit = {
+    def signedOut(originJti: Option[String], browser: Slots, now: Double): Unit = {
         browser.remove(KeptKey)
         originJti.foreach { origin =>
-            browser.set(SignedOutKey, origin)
-            browser.remove(SignedOutKey)
+            val kept = signedOutIn(browser.get(SignedOutKey), now).takeRight(SignedOutLimit - 1)
+            browser.set(SignedOutKey, write(kept :+ SignedOut(origin = origin, at = now)))
         }
     }
 
-    /** Whether a `storage` event says this tab's own sign-in was signed out in another tab. A removal (`newValue`
-      * null), another key, or a tab whose token carries no `origin_jti` is not.
+    /** Whether the sign-in `originJti` names was signed out on this browser in the last day. */
+    def isSignedOut(originJti: Option[String], browser: Slots, now: Double): Boolean =
+        originJti.exists(origin => signedOutIn(browser.get(SignedOutKey), now).exists(_.origin == origin))
+
+    /** Whether a `storage` event says this tab's own sign-in was signed out in another tab: the record was written, and
+      * names it. A removal (`newValue` null), another key, or a tab whose token carries no `origin_jti` is not.
       */
     def isSignedOutElsewhere(key: Option[String], newValue: Option[String], ownOriginJti: Option[String]): Boolean =
-        key.contains(SignedOutKey) && newValue.exists(value => ownOriginJti.contains(value))
+        key.contains(SignedOutKey) && ownOriginJti.exists(own =>
+            signedOutIn(newValue, now = Double.NegativeInfinity).exists(_.origin == own)
+        )
+
+    /** The sign-outs `record` holds that are no more than a day old at `now` (all of them, at negative infinity). A
+      * record that cannot be read holds none: written by an older page, or by hand.
+      */
+    private[ui] def signedOutIn(record: Option[String], now: Double): List[SignedOut] =
+        record.toList
+            .flatMap(text => Try(ujson.read(text).arr.toList).getOrElse(Nil))
+            .flatMap(entry => Try(SignedOut(origin = entry("origin").str, at = entry("at").num)).toOption)
+            .filter(_.at > now - SignedOutMemoryMs)
+
+    private def write(signOuts: List[SignedOut]): String =
+        ujson.write(ujson.Arr.from(signOuts.map(o => ujson.Obj("origin" -> o.origin, "at" -> o.at))))
 }
