@@ -75,6 +75,9 @@ engine page   ◀── {idToken, refreshToken?} ── stored as a sign-in, as 
   why (`signIn.handOffFailed`).
 - Anyone can make a code for their own account and send the link (login CSRF). So a tab already signed in as another
   account asks before switching (`signIn.switchAccount`), and the line saying who is signed in stays.
+- A handed session is never kept on the engine's page ("Keep me signed in", design/keep-signed-in-plan.md): the page
+  keeps a session only when the player ticks the box on its own form. A kept matchmaker session hands off like any
+  other, since the tab it is resumed in holds an ordinary session.
 - An engine with no `MATCHMAKER_URL`, or offline, answers every code 503, and its page asks the player to sign in.
   `RecordingMatchmaker.handOffs` redeems codes a test puts there.
 

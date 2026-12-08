@@ -88,6 +88,7 @@ ${authScript(Some(login))}
       sessionStorage.removeItem(VerifierKey);
       sessionStorage.removeItem(StateKey);
       sessionStorage.removeItem(ReturnKey);
+      sessionStorage.removeItem(KeepKey);
       return location.replace(back);
     }
     if (failure) return fail(failure);
@@ -130,9 +131,13 @@ ${authScript(Some(login))}
     // Stored the same way a sign-in on the board stores them, refresh token included: a player who
     // arrives here from the hosted sign-up has a session that behaves like any other.
     storeTokens({ idToken: tokens.id_token, accessToken: tokens.access_token, refreshToken: tokens.refresh_token });
+    // A sign-in, so kept on this browser if the player ticked "Keep me signed in" before leaving for
+    // the hosted page, and otherwise what was kept is forgotten.
+    kept.signedIn(tokens.refresh_token, sessionStorage.getItem(KeepKey) === "true");
     sessionStorage.removeItem(VerifierKey);
     sessionStorage.removeItem(StateKey);
     sessionStorage.removeItem(ReturnKey);
+    sessionStorage.removeItem(KeepKey);
     location.replace(back);
   })();
 </script>
@@ -153,10 +158,18 @@ ${authScript(Some(login))}
      * `/oauth2/authorize` with `identity_provider=Google`, because the user pools API has no
      * federated `InitiateAuth`; no Google script is loaded for it.
      *
-     * Tokens live in `sessionStorage`: they die with the tab and are not shared between tabs. The
-     * refresh token is kept alongside the ID token, as on the main page, so a board left open for
-     * longer than the ID token's hour renews itself rather than asking the player to sign in in
-     * the middle of a game. */
+     * A tab's tokens live in `sessionStorage`: they die with the tab and are not shared between
+     * tabs. The refresh token is kept alongside the ID token, as on the main page, so a board left
+     * open for longer than the ID token's hour renews itself rather than asking the player to sign
+     * in in the middle of a game.
+     *
+     * "Keep me signed in", ticked on this page's own form, also keeps that sign-in's refresh token
+     * in `localStorage`, so that a new tab, or the browser reopened, starts from it (`kept`, the
+     * same rules as matchmaker's `KeptSession`, design/keep-signed-in-plan.md). Unticked, the
+     * default, nothing is kept and the session dies with the tab. A session handed over from
+     * matchmaker is never kept here. The trade is the one matchmaker's `Auth` header describes: a
+     * kept refresh token is readable by an injected script between visits too, until it runs out
+     * or the player signs out. */
     def authScript(login: Option[LoginConfig]): String =
         s"""  const login = ${login
                 .map(l =>
@@ -174,6 +187,53 @@ ${authScript(Some(login))}
   const VerifierKey = "$storagePrefix.pkceVerifier";
   const StateKey = "$storagePrefix.authState";
   const ReturnKey = "$storagePrefix.returnTo";
+  // "Keep me signed in": the kept refresh token (localStorage), the box's state while a hosted page
+  // is away (sessionStorage), and the sign-out broadcast (localStorage, written and removed at once).
+  const KeptKey = "$storagePrefix.keptRefreshToken";
+  const KeepKey = "$storagePrefix.keepSignedIn";
+  const SignedOutKey = "$storagePrefix.signedOut";
+
+  /* Which sign-in this browser keeps between visits — matchmaker's `KeptSession`, rule for rule.
+   * Every `localStorage` call is in `try`: a browser that refuses it (disabled, some private modes,
+   * a full quota) keeps nothing, and signing in is unaffected.
+   *
+   *   resume      a tab with no session of its own starts from the kept refresh token; a tab never
+   *               swaps its session for what the browser keeps later.
+   *   signedIn    a sign-in keeps its token when the box was ticked, and otherwise forgets what was
+   *               kept (without revoking it: another tab may be using it).
+   *   ended       a refused token is forgotten only if it is the kept one.
+   *   replaced    a refresh that returns a new refresh token moves the kept copy along. Cognito does
+   *               not, while refresh-token rotation is off.
+   *   signedOut   forgets the kept token, whoever's, and tells the other tabs of the same sign-in by
+   *               its `origin_jti`, shared by every token of one sign-in and not a secret. */
+  const kept = {
+    get() { try { return localStorage.getItem(KeptKey) || null; } catch (e) { return null; } },
+    set(token) { try { localStorage.setItem(KeptKey, token); } catch (e) { /* not kept */ } },
+    forget() { try { localStorage.removeItem(KeptKey); } catch (e) { /* nothing kept */ } },
+    resume() {
+      if (sessionStorage.getItem(TokenKey) || sessionStorage.getItem(RefreshKey)) return;
+      const token = kept.get();
+      if (token) sessionStorage.setItem(RefreshKey, token);
+    },
+    signedIn(token, isKept) { if (token && isKept) kept.set(token); else kept.forget(); },
+    ended(token) { if (kept.get() === token) kept.forget(); },
+    replaced(old, next) { if (next && kept.get() === old) kept.set(next); },
+    signedOut(origin) {
+      kept.forget();
+      if (!origin) return;
+      try {
+        localStorage.setItem(SignedOutKey, origin);
+        localStorage.removeItem(SignedOutKey);
+      } catch (e) { /* the other tabs find out at their next refresh */ }
+    }
+  };
+
+  /* The stored ID token's `origin_jti`, expired or not. */
+  function originJti() {
+    const token = sessionStorage.getItem(TokenKey);
+    const claims = token && claimsOf(token);
+    return claims && typeof claims.origin_jti === "string" ? claims.origin_jti : null;
+  }
 
   /* True while the token's `exp` is still in the future, with a margin so one about to expire is
    * not sent on a request that would outlive it. The signature is deliberately not checked: the
@@ -250,11 +310,20 @@ ${authScript(Some(login))}
         AuthParameters: { REFRESH_TOKEN: token }
       }));
       if (generation !== begun) return;
-      if (outcome.tokens) storeTokens(outcome.tokens);
-      // A 200 with no tokens in it. Retrying would loop, so this ends the session too.
-      else clearSession();
+      if (outcome.tokens) {
+        // A refresh, not a sign-in: the kept session is left as it is, unless it is moving along.
+        storeTokens(outcome.tokens);
+        kept.replaced(token, outcome.tokens.refreshToken);
+      } else {
+        // A 200 with no tokens in it. Retrying would loop, so this ends the session too.
+        kept.ended(token);
+        clearSession();
+      }
     } catch (error) {
-      if (error && error.idp && generation === begun) clearSession();
+      if (error && error.idp && generation === begun) {
+        kept.ended(token);
+        clearSession();
+      }
     }
   }
 
@@ -269,7 +338,9 @@ ${authScript(Some(login))}
 
   function clearSession() {
     generation++;
-    [TokenKey, AccessKey, RefreshKey, VerifierKey, StateKey].forEach(key => sessionStorage.removeItem(key));
+    // Not the browser's kept session: a refused ID token does not mean the kept refresh token is
+    // dead. `kept.ended` and Sign out are what forget it.
+    [TokenKey, AccessKey, RefreshKey, VerifierKey, StateKey, KeepKey].forEach(key => sessionStorage.removeItem(key));
     renderSignedInAs();
   }
 
@@ -308,12 +379,35 @@ ${authScript(Some(login))}
     if (who.textContent !== text) who.textContent = text;
   }
 
-  /* Signing out drops the session and loads the page again, which then offers the sign-in form as
-   * it does to anyone arriving signed out. */
+  /* Before anything reads the session: a tab with none of its own starts from the one this browser
+   * keeps. A hand-off arriving below replaces it as it replaces any session; the tab holds no ID
+   * token yet, so `isSwitchAgreed` does not ask. */
+  kept.resume();
+
+  /* Signing out drops the session, forgets the one this browser keeps, tells the other tabs of the
+   * same sign-in, and loads the page again, which then offers the sign-in form as it does to anyone
+   * arriving signed out. */
   (function bindSignOut() {
     const button = typeof document === "undefined" ? null : document.getElementById("sign-out");
-    if (button) button.addEventListener("click", () => { clearSession(); location.reload(); });
+    if (button) button.addEventListener("click", () => {
+      const origin = originJti();
+      clearSession();
+      kept.signedOut(origin);
+      location.reload();
+    });
   })();
+
+  /* Another tab of this same sign-in signed out: do as its Sign out did. A browser does not fire
+   * `storage` in the tab that wrote the key. A tab whose token carries no `origin_jti`, or that has
+   * no ID token yet, finds out at its next refresh instead. */
+  if (typeof addEventListener === "function")
+    addEventListener("storage", event => {
+      const own = originJti();
+      if (event.key === SignedOutKey && event.newValue && own && event.newValue === own) {
+        clearSession();
+        location.reload();
+      }
+    });
 
   /* A sign-in handed over by matchmaker's UI, which opens this page with a one-time code in the
    * fragment — `#handoff=CODE`, see `Auth.handOff` there — so that a player signed in on the main
@@ -486,8 +580,9 @@ ${authScript(Some(login))}
   /* Sign-up, password reset and Google. All come back to `/auth/callback` with an authorization
    * code — where a player who has just confirmed a sign-up, set a new password or chosen a Google
    * account arrives already signed in. `identityProvider`, when given, sends the player straight on
-   * to that provider ("Google", with page "oauth2/authorize") rather than to managed login's page. */
-  async function hosted(page, returnTo, identityProvider) {
+   * to that provider ("Google", with page "oauth2/authorize") rather than to managed login's page.
+   * `isKept` is the form's "Keep me signed in", carried through the round trip. */
+  async function hosted(page, returnTo, identityProvider, isKept) {
     if (!login) return;
     // crypto.subtle exists only in a secure context: https, or http on localhost. Saying so is
     // better than failing later with "undefined is not a function".
@@ -503,6 +598,9 @@ ${authScript(Some(login))}
     sessionStorage.setItem(VerifierKey, verifier);
     sessionStorage.setItem(StateKey, state);
     sessionStorage.setItem(ReturnKey, returnTo);
+    // "Keep me signed in" as the form had it, for `/auth/callback` to act on.
+    if (isKept) sessionStorage.setItem(KeepKey, "true");
+    else sessionStorage.removeItem(KeepKey);
 
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     const challenge = base64Url(new Uint8Array(digest));
@@ -554,6 +652,9 @@ ${authScript(Some(login))}
   let problem = null;
   let signInEmail = "";
   let signInPassword = "";
+  /* "Keep me signed in", as the player set it on the first step: kept across the re-render a failed
+   * attempt causes and across "Start again", cleared once a sign-in succeeds. */
+  let signInKeep = false;
 
   function renderSignIn() {
     const box = document.getElementById("signin");
@@ -582,6 +683,8 @@ ${authScript(Some(login))}
         "<form><h2>" + ${jsString(escape(Headings.signIn.signIn))} + "</h2>" +
         field("si-email", "email", "username", "Email", signInEmail) +
         field("si-password", "password", "current-password", "Password", signInPassword) +
+        '<label class="keep"><input id="si-keep" type="checkbox"' + (signInKeep ? " checked" : "") +
+        "> Keep me signed in</label>" +
         '<button type="submit" id="si-submit"' + off + ">" + ${jsString(escape(Buttons.signIn.signIn))} + "</button>" +
         '<div class="alternatives">' +
         // The passwordless route, kept but not put first — which is the whole reason this form
@@ -600,6 +703,8 @@ ${authScript(Some(login))}
       // their address to correct a typo in the password.
       email.addEventListener("input", () => { signInEmail = email.value; });
       password.addEventListener("input", () => { signInPassword = password.value; });
+      const keep = document.getElementById("si-keep");
+      keep.addEventListener("change", () => { signInKeep = keep.checked; });
 
       // The browser's own submit is what makes Enter work in either field, and what gets password
       // managers to offer to fill and to save. preventDefault, or the page reloads.
@@ -613,10 +718,10 @@ ${authScript(Some(login))}
         signInPassword = "";
         step(username, () => initiateUserAuth(username, "EMAIL_OTP", null));
       });
-      document.getElementById("si-forgot").addEventListener("click", () => hosted("forgotPassword", location.href));
-      document.getElementById("si-signup").addEventListener("click", () => hosted("signup", location.href));
+      document.getElementById("si-forgot").addEventListener("click", () => hosted("forgotPassword", location.href, null, signInKeep));
+      document.getElementById("si-signup").addEventListener("click", () => hosted("signup", location.href, null, signInKeep));
       const google = document.getElementById("si-google");
-      if (google) google.addEventListener("click", () => hosted("oauth2/authorize", location.href, "Google"));
+      if (google) google.addEventListener("click", () => hosted("oauth2/authorize", location.href, "Google", signInKeep));
 
     } else if (stage.kind === "code") {
       box.innerHTML = trouble +
@@ -748,6 +853,8 @@ ${authScript(Some(login))}
     // A new session, which a refresh still out for the one before must not overwrite; see `generation`.
     generation++;
     storeTokens(tokens);
+    kept.signedIn(tokens.refreshToken, signInKeep);
+    signInKeep = false;
     resetSignIn();
     signedIn();
   }
@@ -832,6 +939,11 @@ object SignIn {
   #signin .alternatives { display: flex; flex-direction: column; align-items: flex-start; margin-top: .25rem; }
   #signin .alternatives button { font: inherit; min-height: 44px; padding: 0; border: 0; background: none;
                   color: inherit; text-decoration: underline; cursor: pointer; }
+  /* "Keep me signed in": the box and its caption on one line, the whole caption the 44px target. */
+  #signin label.keep { display: flex; align-items: center; gap: .5rem; min-height: 44px; margin: 0 0 .75rem;
+                  font-size: 16px; cursor: pointer; }
+  #signin label.keep input { width: 1.25rem; height: 1.25rem; min-height: 0; margin: 0; padding: 0; flex: none; }
+  #signin label.keep input:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
   #signin button:disabled, #signin button[aria-disabled="true"] { opacity: .45; cursor: default; }
   #signin .problem { color: var(--error); font-size: .875rem; margin-bottom: .5rem; }
   /* "Sign in with Google": Google's branding guidelines, not the page's look -- light scheme, or

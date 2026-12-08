@@ -1,0 +1,222 @@
+package com.vivi.engine
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.Files
+import munit.FunSuite
+
+/** "Keep me signed in" on a play page — `kept` in [[SignIn.authScript]], and the form's box in [[SignIn.signInScript]]
+  * (design/keep-signed-in-plan.md). Matchmaker's own copy of the rules is `KeptSessionSpec` in the UI's tests.
+  *
+  * The page's own script, run in Node as [[SignInHandOffSpec]] runs it, with `sessionStorage`, `localStorage` and the
+  * window's `storage` event stood in for. What is checked is what a mistake would quietly do: a tab that does not
+  * resume, a handed session kept on a browser it was never asked to be kept on, a sign-out that leaves a session behind
+  * or does not reach the other tabs, a tab signed out by somebody else's sign-out, or a refused `localStorage` that
+  * breaks signing in.
+  */
+class SignInKeptSpec extends FunSuite {
+
+    private val signIn = new SignIn("hilo")
+    private val prefix = "hilo"
+    private val TokenKey = s"$prefix.idToken"
+    private val RefreshKey = s"$prefix.refreshToken"
+    private val KeptKey = s"$prefix.keptRefreshToken"
+    private val SignedOutKey = s"$prefix.signedOut"
+
+    private val login = LoginConfig(
+      hostedLoginUrl = "https://auth.example.com",
+      clientId = "client",
+      redirectUri = "https://engine.example.com/auth/callback",
+      region = "us-west-2"
+    )
+
+    /** An unsigned ID token with these claims, good until 2100. */
+    private def idToken(claims: String): String = {
+        val encoded =
+            java.util.Base64.getUrlEncoder.withoutPadding
+                .encodeToString(s"""{"exp":4102444800,$claims}""".getBytes(UTF_8))
+        s"h.$encoded.s"
+    }
+
+    /** What the page left: both storages, every `localStorage` write (a broadcast is set and removed at once), whether
+      * it reloaded, and the form's drawn markup.
+      */
+    private case class After(
+        tab: Map[String, String],
+        browser: Map[String, String],
+        browserWrites: Seq[(String, String)],
+        isReloaded: Boolean,
+        form: String
+    )
+
+    /** Loads the page's scripts, sign-in form included, with `tab` and `browser` already stored, then runs `then`
+      * (JavaScript, awaited). `isBrowserRefused` makes every touch of `localStorage` throw. `fire(key, value)` in
+      * `then` delivers a `storage` event from another tab; `handOff` (a JavaScript expression) puts `#handoff=` in the
+      * address and is what the engine answers with.
+      */
+    private def load(
+        tab: Map[String, String] = Map.empty,
+        browser: Map[String, String] = Map.empty,
+        isBrowserRefused: Boolean = false,
+        isSignOutPressed: Boolean = false,
+        handOff: Option[String] = None,
+        `then`: String = ""
+    ): After = {
+        def mapOf(values: Map[String, String]) = ujson.write(ujson.Obj.from(values.view.mapValues(ujson.Str(_))))
+        val program =
+            s"""const tabStore = new Map(Object.entries(${mapOf(tab)}));
+const browserStore = new Map(Object.entries(${mapOf(browser)}));
+const browserWrites = [];
+globalThis.sessionStorage = {
+  getItem: k => tabStore.has(k) ? tabStore.get(k) : null,
+  setItem: (k, v) => tabStore.set(k, String(v)),
+  removeItem: k => tabStore.delete(k)
+};
+const refused = () => { throw new Error("storage refused"); };
+globalThis.localStorage = $isBrowserRefused ? { getItem: refused, setItem: refused, removeItem: refused } : {
+  getItem: k => browserStore.has(k) ? browserStore.get(k) : null,
+  setItem: (k, v) => { browserStore.set(k, String(v)); browserWrites.push([k, String(v)]); },
+  removeItem: k => browserStore.delete(k)
+};
+const windowListeners = {};
+globalThis.addEventListener = (type, f) => { windowListeners[type] = f; };
+const fire = (key, newValue) => windowListeners.storage({ key, newValue });
+let reloaded = false;
+const handOff = ${handOff.getOrElse("null")};
+globalThis.fetch = () => handOff === null ? Promise.reject(new TypeError("no answer"))
+  : Promise.resolve({ ok: true, json: () => Promise.resolve(handOff) });
+globalThis.confirm = () => true;
+globalThis.location = { hash: handOff === null ? "" : "#handoff=c0de", pathname: "/matches/m-1/play", search: "",
+  href: "", reload: () => { reloaded = true; } };
+globalThis.history = { state: null, replaceState: () => {} };
+const listeners = {};
+const control = () => ({ addEventListener: () => {}, focus: () => {}, value: "", checked: false });
+const elements = {
+  "signed-in-as": { hidden: true },
+  "signed-in-who": { textContent: "" },
+  "sign-out": { addEventListener: (type, f) => { listeners[type] = f; } },
+  "signin": { innerHTML: "", dataset: {}, contains: () => false, querySelector: () => control() }
+};
+globalThis.document = { activeElement: null, readyState: "loading", getElementById: id => elements[id] || control() };
+${HtmlText.escapeScript}
+${signIn.authScript(Some(login))}
+${signIn.signInScript}
+function signedIn() {}
+if ($isSignOutPressed) listeners.click();
+(async () => {
+  while (handingOff) await handingOff;
+  ${`then`}
+  console.log(JSON.stringify({ tab: Object.fromEntries(tabStore), browser: Object.fromEntries(browserStore),
+    browserWrites, reloaded, form: elements.signin.innerHTML }));
+})();
+"""
+        val file = Files.createTempFile("signin-kept", ".js")
+        try {
+            Files.writeString(file, program, UTF_8)
+            val process =
+                try new ProcessBuilder("node", file.toString).redirectErrorStream(true).start()
+                catch {
+                    case e: java.io.IOException =>
+                        fail(s"these tests run the page's script in Node, which is not on the PATH: ${e.getMessage}")
+                }
+            val output = new String(process.getInputStream.readAllBytes(), UTF_8)
+            assertEquals(process.waitFor(), 0, output)
+            val json = ujson.read(output)
+            After(
+              tab = json("tab").obj.view.mapValues(_.str).toMap,
+              browser = json("browser").obj.view.mapValues(_.str).toMap,
+              browserWrites = json("browserWrites").arr.toSeq.map(w => (w(0).str, w(1).str)),
+              isReloaded = json("reloaded").bool,
+              form = json("form").str
+            )
+        } finally Files.deleteIfExists(file)
+    }
+
+    test("a tab with no session starts from the kept one") {
+        val after = load(browser = Map(KeptKey -> "kept"))
+        assertEquals(after.tab.get(RefreshKey), Some("kept"))
+    }
+
+    test("a tab with a session of its own keeps it") {
+        val after = load(tab = Map(RefreshKey -> "mine"), browser = Map(KeptKey -> "kept"))
+        assertEquals(after.tab.get(RefreshKey), Some("mine"))
+    }
+
+    test("a handed session replaces a resumed one and is never kept") {
+        val handed = idToken(""""sub":"s-2"""")
+        val after = load(
+          browser = Map(KeptKey -> "kept"),
+          handOff = Some(s"""{ idToken: "$handed", refreshToken: "handed-rt" }""")
+        )
+        assertEquals(after.tab.get(TokenKey), Some(handed))
+        assertEquals(after.tab.get(RefreshKey), Some("handed-rt"))
+        assertEquals(after.browser.get(KeptKey), Some("kept"))
+        assert(!after.browserWrites.exists(_._2 == "handed-rt"), after.browserWrites.toString)
+    }
+
+    test("a ticked sign-in on the form keeps its token, and the box is unticked after") {
+        val after = load(`then` = s"""signInKeep = true; succeed({ idToken: "${idToken(
+              """"sub":"s""""
+            )}", refreshToken: "rt" });""")
+        assertEquals(after.browser.get(KeptKey), Some("rt"))
+        assert(!after.form.contains("checked"), after.form)
+    }
+
+    test("an unticked sign-in forgets what was kept, another account's included") {
+        val after = load(
+          browser = Map(KeptKey -> "someone-else"),
+          `then` = s"""succeed({ idToken: "${idToken(""""sub":"s"""")}", refreshToken: "rt" });"""
+        )
+        assertEquals(after.browser.get(KeptKey), None)
+    }
+
+    test("Sign out forgets the kept session and tells the other tabs, leaving no key behind") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
+          browser = Map(KeptKey -> "rt"),
+          isSignOutPressed = true
+        )
+        assertEquals(after.browser, Map.empty[String, String])
+        assertEquals(after.browserWrites, Seq(SignedOutKey -> "o-1"))
+        assertEquals(after.tab.get(TokenKey), None)
+        assert(after.isReloaded)
+    }
+
+    test("a sign-out of this tab's own sign-in elsewhere clears it and reloads") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
+          `then` = s"""fire("$SignedOutKey", "o-1");"""
+        )
+        assertEquals(after.tab.get(TokenKey), None)
+        assertEquals(after.tab.get(RefreshKey), None)
+        assert(after.isReloaded)
+    }
+
+    test("another sign-in's sign-out, its removal, or another key does nothing") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
+          `then` = s"""fire("$SignedOutKey", "o-2"); fire("$SignedOutKey", null); fire("$KeptKey", "o-1");"""
+        )
+        assertEquals(after.tab.get(RefreshKey), Some("rt"))
+        assert(!after.isReloaded)
+    }
+
+    test("a refused localStorage leaves signing in working") {
+        val token = idToken(""""sub":"s"""")
+        val after = load(
+          isBrowserRefused = true,
+          `then` = s"""signInKeep = true; succeed({ idToken: "$token", refreshToken: "rt" });"""
+        )
+        assertEquals(after.tab.get(TokenKey), Some(token))
+        assertEquals(after.tab.get(RefreshKey), Some("rt"))
+    }
+
+    test("a refused localStorage leaves Sign out working") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
+          isBrowserRefused = true,
+          isSignOutPressed = true
+        )
+        assertEquals(after.tab.get(TokenKey), None)
+        assert(after.isReloaded)
+    }
+}

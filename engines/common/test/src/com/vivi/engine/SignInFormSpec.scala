@@ -93,4 +93,11 @@ console.log(JSON.stringify({ html: box.innerHTML }));
     test("the Google button's words are escaped like the others") {
         assert(SignIn.googleButton.contains(s"<span>${HtmlText.escape(Buttons.signIn.google)}</span>"))
     }
+
+    test("Keep me signed in is drawn on the first step only, and a tick survives a re-render") {
+        assert(drawn(setUp = "").contains("""id="si-keep""""))
+        assert(!drawn(setUp = "").contains("""id="si-keep" type="checkbox" checked"""))
+        assert(drawn(setUp = "signInKeep = true;").contains("""id="si-keep" type="checkbox" checked"""))
+        assert(!drawn(setUp = """stage = { kind: "code", deliveredTo: "a@x.io" };""").contains("si-keep"))
+    }
 }
