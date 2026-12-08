@@ -272,15 +272,40 @@ object Tournaments {
               controlled(value <-- joinMessage.signal, onInput.mapToValue --> joinMessage.writer)
             )
           ),
-          // Mounted before it has anything to say, and saying it only near the end, so that it is not read out on
-          // every key. Not among what describes the box: `tipField` names its tip there, and this speaks for itself.
+          // Shown near the end, on every key, but not read out: a screen reader is told only as the count crosses
+          // one of `EntryMessage.spokenAt`'s steps, by the region below. Not among what describes the box: `tipField`
+          // names its tip there, and the region speaks for itself.
           p(
             cls := "message-count",
-            aria.live := "polite",
+            aria.hidden := true,
             child.text <-- left.map(n => if (n <= 50) Labels.competition.messageLeft(left = n.toString) else "")
+          ),
+          // Mounted before it has anything to say, so that what it then says is announced.
+          p(
+            cls := "sr-only",
+            aria.live := "polite",
+            child.text <-- spokenCount(left)
           )
         )
     }
+
+    /* What the message box's live region says: the count as it crosses into one of the steps -- the last 50, 20 and
+     * 10 characters, and none left -- and nothing above the first; unchanged while it stays within a step, so that it
+     * is not read out on every key. */
+    private def spokenCount(left: Signal[Int]): Signal[String] = {
+        val steps = Seq(50, 20, 10, 0)
+        def step(n: Int): Option[Int] = steps.filter(n <= _).lastOption
+        left
+            .scanLeft(n => (step(n), said(n, step(n)))) { case ((was, text), n) =>
+                val now = step(n)
+                if (now == was) (was, text) else (now, said(n, now))
+            }
+            .map(_._2)
+            .distinct
+    }
+
+    private def said(n: Int, step: Option[Int]): String =
+        step.fold("")(_ => Labels.competition.messageLeft(left = n.max(0).toString))
 
     /* The entry made from the join dialog, with its message and, from the preferences form, its preferences, in one
      * request, so that both are in before the entry can start the challenge. Its answer carries the competition's page,

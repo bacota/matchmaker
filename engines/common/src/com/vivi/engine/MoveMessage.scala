@@ -9,8 +9,7 @@ package com.vivi.engine
   *   1. its route passes that to [[GameEngine.applyMove]]'s `message`;
   *   1. its play page puts [[markup]] by the board, [[css]] among its styles and [[script]] in its script, sends
   *      `message: sent` with each move, `sent` being `moveMessage()` read once as the move goes out, calls
-  *      `clearMoveMessage(sent)` once a move is accepted, and calls
-  *      `showMoveMessage(state, me)` from `render()`;
+  *      `clearMoveMessage(sent)` once a move is accepted, and calls `showMoveMessage(state, me)` from `render()`;
   *   1. its README's Security section says it collects this text and passes it on.
   *
   * The cap and the cleaning restate matchmaker's `EntryMessage`, since `common` must not depend on matchmaker; the
@@ -18,7 +17,8 @@ package com.vivi.engine
   * text whichever engine sends it.
   *
   * Accessibility: a real label beside the box where the width allows, a 16px field, and a count of what is left that is
-  * read out only near the end, politely, rather than on every key.
+  * shown on every key near the end but read out, politely, only as it crosses a step: the last 50, 20 and 10
+  * characters, and none left.
   */
 object MoveMessage {
 
@@ -54,7 +54,8 @@ object MoveMessage {
         s"""<div id="move-message-box" class="move-message" hidden>
     <label for="move-message">Message with your move <span class="move-message-optional">(optional)</span></label>
     <textarea id="move-message" rows="2" maxlength="$maxLength" aria-describedby="move-message-count"></textarea>
-    <p id="move-message-count" class="move-message-count" aria-live="polite"></p>
+    <p id="move-message-count" class="move-message-count" aria-hidden="true"></p>
+    <p id="move-message-spoken" class="move-message-spoken" aria-live="polite"></p>
   </div>"""
 
     val css: String =
@@ -66,7 +67,9 @@ object MoveMessage {
                            background: transparent; border: 1px solid var(--line, #8888); border-radius: 6px;
                            padding: .5rem; resize: vertical; }
   .move-message textarea:focus-visible { outline: 3px solid seagreen; outline-offset: 1px; }
-  .move-message-count { flex: 1 0 100%; margin: 0; font-size: .875rem; opacity: .75; min-height: 1.25rem; }"""
+  .move-message-count { flex: 1 0 100%; margin: 0; font-size: .875rem; opacity: .75; min-height: 1.25rem; }
+  .move-message-spoken { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+                         clip: rect(0 0 0 0); white-space: nowrap; border: 0; }"""
 
     /** `moveMessage()`, `clearMoveMessage(sent)` and `showMoveMessage(state, me)`. */
     val script: String =
@@ -74,13 +77,22 @@ object MoveMessage {
   const moveMessageBox = document.getElementById("move-message-box");
   const moveMessageField = document.getElementById("move-message");
   const moveMessageCount = document.getElementById("move-message-count");
+  const moveMessageSpoken = document.getElementById("move-message-spoken");
+  // The step the count was last read out at: the last 50, 20 or 10 characters, or none left; undefined above them.
+  let moveMessageStep;
   // Counted as matchmaker counts: by character, so an emoji is one.
   function moveMessageLeft() { return $maxLength - Array.from(moveMessageField.value.trim()).length; }
   function countMoveMessage() {
     const left = moveMessageLeft();
-    // Only near the end, so that a screen reader is not told the count on every key.
+    // Shown near the end, on every key, but hidden from a screen reader, which is told below.
     const text = left <= 50 ? left + " characters left" : "";
     if (moveMessageCount.textContent !== text) moveMessageCount.textContent = text;
+    // Read out only as the count crosses into a step, so that it is not said on every key.
+    const step = [50, 20, 10, 0].filter(at => left <= at).pop();
+    if (step !== moveMessageStep) {
+      moveMessageStep = step;
+      moveMessageSpoken.textContent = step === undefined ? "" : Math.max(left, 0) + " characters left";
+    }
   }
   moveMessageField.addEventListener("input", countMoveMessage);
   /* What to send with a move: the trimmed text, or nothing for a blank box. */
