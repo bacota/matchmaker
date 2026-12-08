@@ -208,13 +208,27 @@ object Games {
         // earlier mount is not written into a later one.
         var request = 0
 
+        // The line that says which matches the page holds, for the focus to go to when a step it was on goes.
+        var countLine: Option[dom.html.Element] = None
+        // What holds the table, while there is one.
+        var tableBox: Option[dom.html.Element] = None
+
         /* The first page as the store holds it from the screen's request: not while a page of the section's own is
          * on its way, or another page is shown. */
         def seed(held: OngoingMatches): Unit =
             if (page.now() == 0 && !busy.now()) {
                 loadError.set(None)
-                shown.set(Some(held))
+                showPage(held)
             }
+
+        /* A page put on screen. Other rows rebuild the table, taking a Watch button that had the focus with it: the
+         * focus goes to the line saying what is now shown, as it does from a step that goes. */
+        def showPage(found: OngoingMatches): Unit = {
+            def isInTable = tableBox.exists(_.contains(dom.document.activeElement))
+            val hadFocus = isInTable
+            shown.set(Some(found))
+            if (hadFocus && !isInTable) countLine.foreach(_.focus())
+        }
 
         /* The section's own request. Dropped if a newer request or mount has overtaken it, or it belongs to another
          * sign-in. A first page goes through the store (`Store.refreshedOngoing`), which writes it back so that the
@@ -232,7 +246,7 @@ object Games {
                     if (current) {
                         loadError.set(None)
                         page.set(at)
-                        shown.set(Some(found))
+                        showPage(found)
                     }
                 }
                 .recover { case error =>
@@ -248,9 +262,6 @@ object Games {
                 }
                 .andThen(_ => if (asked == request) busy.set(false))
         }
-
-        // The line that says which matches the page holds, for the focus to go to when a step it was on goes.
-        var countLine: Option[dom.html.Element] = None
 
         /* There only when there is somewhere to go, as the leaderboard's are: built once and mounted or not, and a
          * step that goes while it has the focus hands it to the line saying what is now shown. */
@@ -306,6 +317,8 @@ object Games {
                 case false => emptyNode
                 case true =>
                     div(
+                      onMountCallback(context => tableBox = Some(context.thisNode.ref)),
+                      onUnmountCallback(_ => tableBox = None),
                       child <-- matches.map(
                         MatchTables.matchTable(
                           _,
