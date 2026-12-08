@@ -102,8 +102,7 @@ object MatchSections {
               showParameters = game.nonEmpty,
               outcome = MatchTables.playingStatus,
               view = MatchTables.playControls(MatchTables.MatchRowIn.CurrentMatches),
-              dateHeading = "Started",
-              dated = summary => Some(summary.start),
+              dates = Seq(MatchTables.DateColumn.started),
               showResult = false,
               // The main page lists every game's matches as a plain game's: who was played, not as what.
               characterColumns = game.nonEmpty

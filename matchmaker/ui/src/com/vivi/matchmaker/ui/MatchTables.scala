@@ -90,11 +90,19 @@ object MatchTables {
     private[ui] def publicOutcome(summary: MatchSummary): Modifier[HtmlElement] =
         summary.resultSummary.map(resultSummary).getOrElse(emptyNode)
 
-    /** Matches as a table: a row per match — its game (where the list mixes games), who it was played against, when it
-      * ended (or, for matches still being played, started), what it did to their Elo rating -- or, for matches still
-      * being played, whether it is friendly -- one column per game parameter (on a page about one game, where every
-      * match has the same ones), and the way to look at its board — and under each, a row of its own across the table:
-      * how a finished match came out, marked won, lost or drawn, or whom a running one is waiting for.
+    /** A date column of [[matchTable]]: its heading, and the date it shows for a match, if it has one. */
+    private[ui] case class DateColumn(heading: String, of: MatchSummary => Option[java.time.Instant])
+
+    private[ui] object DateColumn {
+        val started: DateColumn = DateColumn(heading = "Started", of = summary => Some(summary.start))
+        val completed: DateColumn = DateColumn(heading = "Completed", of = _.completedAt)
+    }
+
+    /** Matches as a table: a row per match — its game (where the list mixes games), who it was played against, its
+      * dates (when it ended, by default, or when it started, or both), what it did to their Elo rating -- or, for
+      * matches still being played, whether it is friendly -- one column per game parameter (on a page about one game,
+      * where every match has the same ones), and the way to look at its board — and under each, a row of its own across
+      * the table: how a finished match came out, marked won, lost or drawn, or whom a running one is waiting for.
       *
       * The parameter columns are the parameters the matches shown were played under, in the order the first of them
       * lists them, so a game with none has no such column.
@@ -110,10 +118,9 @@ object MatchTables {
         showParameters: Boolean,
         outcome: MatchSummary => Modifier[HtmlElement],
         view: MatchSummary => HtmlElement,
-        // The date column: when a finished match ended, or -- for a list of matches still being played --
-        // when one started.
-        dateHeading: String = "Completed",
-        dated: MatchSummary => Option[java.time.Instant] = _.completedAt,
+        // The date columns, in order: when a finished match ended, by default, or -- for a list of matches still being
+        // played -- when one started.
+        dates: Seq[MatchTables.DateColumn] = Seq(MatchTables.DateColumn.completed),
         // A column for won, lost or drawn: only where the matches are finished and there is one to say.
         showResult: Boolean = true,
         // Whether the list is one character's matches, which leaves out the column naming it.
@@ -130,7 +137,8 @@ object MatchTables {
             if (showParameters) matches.flatMap(_.parameters.map(_.displayName)).distinct else Seq.empty
         val showOwner = characterColumns && matches.exists(_.character.isDefined)
         val showCharacter = showOwner && !aboutCharacter && ownSeat
-        val columns = Seq(showGame, showResult, showCharacter, showOwner).count(identity) + 4 + parameters.size
+        val columns = Seq(showGame, showResult, showCharacter, showOwner).count(identity) + 3 + dates.size +
+            parameters.size
 
         def matchRow(summary: MatchSummary): Seq[HtmlElement] = {
             // Everyone else in it, each a way to their page -- the character's, where they played one; a match
@@ -147,8 +155,8 @@ object MatchTables {
             // already the player.
             val owners = summary.opponents.filter(_.character.isDefined).map(Players.seatPlayer)
 
-            val ended: Modifier[HtmlElement] =
-                dated(summary) match {
+            def dated(column: MatchTables.DateColumn): Modifier[HtmlElement] =
+                column.of(summary) match {
                     case Some(when) =>
                         // The day, with the instant it was trimmed from kept machine-readable.
                         timeTag(
@@ -185,7 +193,14 @@ object MatchTables {
                 if (showResult)
                     td(role := "cell", cls := "result", summary.outcome.map(outcomeMark).getOrElse(emptyNode))
                 else emptyNode,
-                td(role := "cell", ended),
+                // Labelled in the cell where there is more than one, for the narrow layout's card to tell them apart.
+                dates.map(column =>
+                    td(
+                      role := "cell",
+                      Option.when(dates.size > 1)(dataAttr("label") := column.heading),
+                      dated(column)
+                    )
+                ),
                 // Where the matches are finished, what each did to the player's rating -- or, for a friendly match,
                 // which moved nobody, that it was one. Otherwise a mark for a friendly match and nothing for a rated
                 // one, with a word for a screen reader either way.
@@ -242,7 +257,7 @@ object MatchTables {
                 if (showOwner) heading("Owner") else emptyNode,
                 if (showGame) heading("Game") else emptyNode,
                 if (showResult) heading(cls := "result", "Result") else emptyNode,
-                heading(dateHeading),
+                dates.map(column => heading(column.heading)),
                 if (showResult) heading(cls := "elo", "Elo") else heading(cls := "friendly", friendlyHeading()),
                 parameters.map(parameter => heading(parameter)),
                 heading(span(cls := "sr-only", "Board"))

@@ -7,9 +7,10 @@ import com.raquo.laminar.api.L.{*, given}
 import org.scalajs.dom
 import com.vivi.matchmaker.model._
 
-/** A "Public Matches" section: public matches, running and finished, [[PublicMatches.pageSize]] at a time and the one
-  * that last moved first, each with a Watch link that opens its board in the game's engine. A game's screen lists
-  * everybody's in that game; a player's page lists that player's.
+/** A "Public Matches" section: public matches, running and finished, [[PublicMatches.pageSize]] at a time, in the order
+  * the server gives them -- a game's by the one that last moved first, a player's or a character's with the ones still
+  * being played first -- each with the dates it started and completed, and with a Watch link that opens its board in
+  * the game's engine. A game's screen lists everybody's in that game; a player's page lists that player's.
   */
 object PublicMatchesSection {
 
@@ -171,8 +172,8 @@ object PublicMatchesSection {
                               if (summary.isCompleted) MatchTables.publicOutcome(summary)
                               else MatchTables.waitingFor(summary),
                           view = MatchTables.watchControl,
-                          dateHeading = "Last turn",
-                          dated = _.lastTurn,
+                          // When each started and, once it has, when it finished: a running one's second is blank.
+                          dates = Seq(MatchTables.DateColumn.started, MatchTables.DateColumn.completed),
                           showResult = isAboutSeat,
                           aboutCharacter = isAboutCharacter,
                           ownSeat = isAboutSeat,
