@@ -10,9 +10,9 @@ import org.scalajs.dom.{HttpMethod, RequestInit, URLSearchParams}
 import com.vivi.matchmaker.api.Json
 import com.vivi.matchmaker.model.{GameId, WebUrl}
 
-/** Sign-in against the Cognito user pools API, with the hosted pages kept for sign-up and reset.
+/** Sign-in against the Cognito user pools API, with the hosted pages kept for sign-up and reset, and Google.
   *
-  * Two ways in, and the split is deliberate:
+  * Three ways in, and the split is deliberate:
   *
   *   - *Signing in* is done here, by `SignIn` driving `CognitoIdp.initiateUserAuth`. That is what buys the thing
   *     managed login will not do: with `EMAIL_OTP` enabled on the pool, managed login puts the emailed code forward and
@@ -21,6 +21,10 @@ import com.vivi.matchmaker.model.{GameId, WebUrl}
   *   - *Signing up* and *resetting a password* still redirect to the hosted pages (`hostedSignUp`,
   *     `hostedForgotPassword`), which come back through the authorization code grant below. Those flows are several
   *     screens each and Cognito already has them.
+  *   - *Signing in with Google* (`googleSignIn`) goes through the same hosted round trip, to `/oauth2/authorize` with
+  *     `identity_provider=Google`. There is no other way to do it: the user pools API has no federated `InitiateAuth`.
+  *     Cognito sends the player on to Google and back, then here with an ordinary code, so the tokens are this pool's
+  *     like any other. Google's own script is not loaded for it — see the next paragraph.
   *
   * The cost of the first half is that the password is typed into this application rather than into Cognito's own page,
   * so script running on this origin could read it — not merely steal a session, as before. What holds that line is that
@@ -66,6 +70,52 @@ object Auth {
       * token is new enough for the claim to be current — see `Store.syncEmail`.
       */
     def email: Option[String] = storedIdToken.flatMap(claimOf(_, "email"))
+
+    /** Whether this session's account exists only through an external provider (Google), with no password of its own
+      * and an address the provider owns — so the account panel offers neither form. See `isExternalOnly(token)`.
+      *
+      * Read from the stored ID token whether or not it has expired, like `email`.
+      */
+    def isExternalOnly: Boolean = storedIdToken.exists(isExternalOnly)
+
+    /** Whether `token` is a federated user's own.
+      *
+      * A user Cognito made at a Google sign-in is named `<provider>_<userId>` (`cognito:username`, e.g.
+      * `google_1234567890`; the case of the prefix is not something to rely on, so it is compared ignoring case), and
+      * its token's `identities` claim names that provider and user id. An account linked by hand (terraform/README.md,
+      * "Linking a Google sign-in to an existing account") carries the same `identities` entry, but its username is the
+      * native user's, and it still has a password: that is the case the username comparison tells apart.
+      *
+      * `identities` is a JSON array of objects with `providerName` and `userId`; it is also read when it arrives as a
+      * string holding that array. A token without it, or with one that cannot be read, is a native account.
+      */
+    private[ui] def isExternalOnly(token: String): Boolean =
+        claimOf(token, "cognito:username").exists { username =>
+            identitiesOf(token).exists(identity =>
+                s"${identity.providerName}_${identity.userId}".equalsIgnoreCase(username)
+            )
+        }
+
+    /** One entry of a token's `identities` claim: an external provider the user signs in through. */
+    private[ui] case class Identity(providerName: String, userId: String)
+
+    private def identitiesOf(token: String): List[Identity] = {
+        val claim = claimsOf(token).toOption.collect { case ujson.Obj(obj) => obj }.flatMap(_.get("identities"))
+        val entries = claim.flatMap {
+            case ujson.Arr(values) => Some(values.toList)
+            case ujson.Str(text) =>
+                Try(ujson.read(text)).toOption.collect { case ujson.Arr(values) => values.toList }
+            case _ => None
+        }
+        entries.getOrElse(Nil).flatMap {
+            case ujson.Obj(fields) =>
+                for {
+                    provider <- fields.get("providerName").collect { case ujson.Str(v) => v }
+                    userId <- fields.get("userId").collect { case ujson.Str(v) => v }
+                } yield Identity(providerName = provider, userId = userId)
+            case _ => None
+        }
+    }
 
     private def storedIdToken: Option[String] =
         Option(dom.window.sessionStorage.getItem(TokenKey)).filter(_.nonEmpty)
@@ -280,16 +330,50 @@ object Auth {
 
     /** Sends the browser to one of the hosted pages. Does not return: the page navigates away.
       *
-      * Only sign-up and password reset go through here now — signing in is `SignIn`, on this page. Both come back to
-      * `redirectUri` with an authorization code, so both need PKCE set up first, and both land in `completeSignIn` on
-      * the way back: a player who has just confirmed a sign-up or set a new password arrives already signed in, which
-      * is the point of sending them to a page that can do that rather than back to the sign-in form.
+      * Sign-up, password reset and Google go through here — signing in with a password or a code is `SignIn`, on this
+      * page. All three come back to `redirectUri` with an authorization code, so all need PKCE set up first, and all
+      * land in `completeSignIn` on the way back: a player who has just confirmed a sign-up, set a new password or
+      * chosen a Google account arrives already signed in.
       */
-    def hostedSignUp(): Future[Unit] = hosted("signup")
+    def hostedSignUp(): Future[Unit] = hosted(path = "signup", extra = Nil)
 
-    def hostedForgotPassword(): Future[Unit] = hosted("forgotPassword")
+    def hostedForgotPassword(): Future[Unit] = hosted(path = "forgotPassword", extra = Nil)
 
-    private def hosted(page: String): Future[Unit] = {
+    /** Straight on to Google, through Cognito's authorize endpoint: `identity_provider` skips managed login's own page.
+      */
+    def googleSignIn(): Future[Unit] =
+        hosted(path = "oauth2/authorize", extra = List("identity_provider" -> "Google"))
+
+    /** What every hosted round trip asks for.
+      *
+      * `aws.cognito.signin.user.admin` is what lets the account panel change the password and the address: an access
+      * token from the authorization-code grant carries only the scopes asked for, and Cognito refuses `ChangePassword`,
+      * `UpdateUserAttributes` and `VerifyUserAttribute` without this one. Tokens from `InitiateAuth` carry it
+      * regardless. The app client allows it (terraform/modules/api/cognito.tf).
+      */
+    private[ui] val HostedScope = "openid email profile aws.cognito.signin.user.admin"
+
+    /** The authorize query, in order: the PKCE challenge and `state` of this round trip, then `extra`. Plain pairs
+      * rather than a `URLSearchParams`, so it can be tested off a page.
+      */
+    private[ui] def hostedQuery(
+        clientId: String,
+        redirectUri: String,
+        challenge: String,
+        state: String,
+        extra: List[(String, String)]
+    ): List[(String, String)] =
+        List(
+          "client_id" -> clientId,
+          "response_type" -> "code",
+          "scope" -> HostedScope,
+          "redirect_uri" -> redirectUri,
+          "code_challenge" -> challenge,
+          "code_challenge_method" -> "S256",
+          "state" -> state
+        ) ++ extra
+
+    private def hosted(path: String, extra: List[(String, String)]): Future[Unit] = {
         val verifier = Pkce.newVerifier()
         val state = Pkce.newState()
 
@@ -300,15 +384,15 @@ object Auth {
             dom.window.sessionStorage.setItem(StateKey, state)
 
             val query = new URLSearchParams()
-            query.set("client_id", Config.current.clientId)
-            query.set("response_type", "code")
-            query.set("scope", "openid email profile")
-            query.set("redirect_uri", Config.current.redirectUri)
-            query.set("code_challenge", challenge)
-            query.set("code_challenge_method", "S256")
-            query.set("state", state)
+            hostedQuery(
+              clientId = Config.current.clientId,
+              redirectUri = Config.current.redirectUri,
+              challenge = challenge,
+              state = state,
+              extra = extra
+            ).foreach((name, value) => query.set(name, value))
 
-            dom.window.location.href = s"${Config.current.hostedLoginUrl}/$page?${query.toString}"
+            dom.window.location.href = s"${Config.current.hostedLoginUrl}/$path?${query.toString}"
         }
     }
 
@@ -354,11 +438,20 @@ object Auth {
       * Returns `Some` only when a code was present, so the caller can tell "just signed in" from "ordinary page load".
       * Errors from Cognito arrive as `?error=` on the same redirect and are surfaced rather than ignored — an unusable
       * login that reports nothing is the worst outcome.
+      *
+      * The one exception is a player who cancelled at Google: Cognito comes back with `?error=access_denied`, and that
+      * is the player's choice, not a fault, so it shows nothing and leaves them on the sign-in form.
       */
     def completeSignIn(): Option[Future[Unit]] = {
         val params = new URLSearchParams(dom.window.location.search)
 
         Option(params.get("error")) match {
+            case Some(error) if isCancelled(error) =>
+                stripQuery()
+                dom.window.sessionStorage.removeItem(VerifierKey)
+                dom.window.sessionStorage.removeItem(StateKey)
+                Some(Future.unit)
+
             case Some(error) =>
                 val description = Option(params.get("error_description")).getOrElse(error)
                 stripQuery()
@@ -387,6 +480,11 @@ object Auth {
                 }
         }
     }
+
+    /** Whether a hosted round trip's `?error=` is the player declining, at Google's consent or account chooser, rather
+      * than a failure. OAuth's own code for it, which Cognito passes on from Google.
+      */
+    private[ui] def isCancelled(error: String): Boolean = error == "access_denied"
 
     /** Redeems the authorization code for tokens, presenting the PKCE verifier.
       *

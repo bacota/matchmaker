@@ -114,7 +114,10 @@ object EngineConfig {
                     hostedLoginUrl = hostedLogin.stripSuffix("/"),
                     clientId = clientId,
                     redirectUri = s"$baseUrl/auth/callback",
-                    region = region(env)
+                    region = region(env),
+                    // Set by terraform beside HOSTED_LOGIN_URL; absent, as locally and in an environment without a
+                    // Google client, is no button.
+                    isGoogleSignInEnabled = env("GOOGLE_SIGN_IN_ENABLED").exists(_.trim.equalsIgnoreCase("true"))
                   )
                 )
             case (None, None) => None

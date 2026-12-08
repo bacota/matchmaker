@@ -26,9 +26,18 @@ trait PlayAuth {
   * redirect handling as matchmaker's own UI.
   *
   * `region` names the user pools API endpoint the page authenticates against directly; `hostedLoginUrl` is still wanted
-  * for sign-up and password reset, which stay on Cognito's own pages.
+  * for sign-up and password reset, which stay on Cognito's own pages, and for signing in with Google.
+  *
+  * `isGoogleSignInEnabled` draws the form's "Sign in with Google" button: the pool has the Google identity provider
+  * (`GOOGLE_SIGN_IN_ENABLED`, from terraform). False by default, which is how an environment without it is built.
   */
-case class LoginConfig(hostedLoginUrl: String, clientId: String, redirectUri: String, region: String)
+case class LoginConfig(
+    hostedLoginUrl: String,
+    clientId: String,
+    redirectUri: String,
+    region: String,
+    isGoogleSignInEnabled: Boolean = false
+)
 
 object PlayAuth {
 

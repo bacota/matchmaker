@@ -112,6 +112,16 @@ Everything else still goes to the hosted pages: **sign-up** and **password reset
 `/signup` and `/forgotPassword`, and come back through the authorization code grant in
 `Auth.completeSignIn`. Those flows are several screens each, and Cognito already has them.
 
+**Signing in with Google** is the third way in, shown when `config.js` has
+`isGoogleSignInEnabled: true` (terraform's output of that name; absent reads as false, and local
+mode never shows it). The button goes to Cognito's `/oauth2/authorize` with
+`identity_provider=Google` and PKCE (`Auth.googleSignIn`) — the user pools API has no federated
+`InitiateAuth` — and comes back through `Auth.completeSignIn` like sign-up. A player who cancels at
+Google comes back with `?error=access_denied` and sees the form again with no error. No Google
+script is loaded: the button is our own markup. A Google-only account (`Auth.isExternalOnly`) gets
+no email or password form on the account panel, since Google owns both; see terraform/README.md,
+"Signing in with Google".
+
 The trade is that the password is typed into this application rather than into Cognito's page, so
 script on this origin could read it — not merely steal a session. This page loads no third-party
 script, which is what holds that line.
@@ -121,10 +131,10 @@ script, which is what holds that line.
 | File | |
 | --- | --- |
 | `Config.scala` | the public values from terraform, read from `window.matchmakerConfig` |
-| `Pkce.scala` | verifier, S256 challenge, state — for the hosted sign-up and reset redirects |
+| `Pkce.scala` | verifier, S256 challenge, state — for the hosted sign-up, reset and Google redirects |
 | `CognitoIdp.scala` | `InitiateAuth`, `RespondToAuthChallenge`, `RevokeToken` against the user pools API |
 | `SignIn.scala` | the sign-in form and the challenge run behind it |
-| `Auth.scala` | token storage, refresh, sign-out, and the redirects out to the hosted pages |
+| `Auth.scala` | token storage, refresh, sign-out, and the redirects out to the hosted pages and Google |
 | `ApiClient.scala` | one method per route, bearer token attached, non-2xx as a failed `Future` |
 | `Store.scala` | the `Var`s the views read, and the reloads |
 | `Main.scala` | entry point and every view |

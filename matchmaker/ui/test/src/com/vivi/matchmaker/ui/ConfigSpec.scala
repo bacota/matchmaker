@@ -56,4 +56,13 @@ class ConfigSpec extends FunSuite {
           "Matchmaker"
         )
     }
+
+    test("Google sign-in is on only when config.js says true, and off when it says nothing") {
+        assert(Config.isGoogleSignInEnabledIn(js.Dynamic.literal(isGoogleSignInEnabled = true)))
+        assert(!Config.isGoogleSignInEnabledIn(js.Dynamic.literal(isGoogleSignInEnabled = false)))
+        // A config.js written before the field existed.
+        assert(!Config.isGoogleSignInEnabledIn(js.Dynamic.literal()))
+        assert(!Config.isGoogleSignInEnabledIn(js.Dynamic.literal(isGoogleSignInEnabled = null)))
+        assert(!Config.isGoogleSignInEnabledIn(js.Dynamic.literal(isGoogleSignInEnabled = "true")))
+    }
 }

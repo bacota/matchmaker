@@ -47,4 +47,72 @@ class AuthClaimsSpec extends FunSuite {
         assertEquals(Auth.claimOf("", "email"), None)
         assertEquals(Auth.claimOf("header.@@@.signature", "email"), None)
     }
+
+    // Whether an account exists only through Google: a user Cognito made at a Google sign-in is named for the
+    // provider and the Google user id, and its `identities` names the same pair.
+    private val googleIdentity =
+        """[{"userId":"1234567890","providerName":"Google","providerType":"Google","issuer":null,"primary":"true","dateCreated":"1700000000000"}]"""
+
+    test("a native account is not external-only") {
+        val jwt = token("""{"sub":"s-1","cognito:username":"0f8e-uuid","email":"a@x.io"}""")
+        assert(!Auth.isExternalOnly(jwt))
+    }
+
+    test("a Google-only account is external-only, whatever the case of the username's prefix") {
+        List("google_1234567890", "Google_1234567890").foreach { username =>
+            val jwt = token(s"""{"sub":"s-2","cognito:username":"$username","identities":$googleIdentity}""")
+            assert(Auth.isExternalOnly(jwt), username)
+        }
+    }
+
+    test("identities given as a string holding the array are read the same") {
+        val quoted = ujson.write(ujson.Str(googleIdentity))
+        val jwt = token(s"""{"sub":"s-2","cognito:username":"google_1234567890","identities":$quoted}""")
+        assert(Auth.isExternalOnly(jwt))
+    }
+
+    test("an account linked to Google keeps its own username and is not external-only") {
+        val jwt = token(s"""{"sub":"s-3","cognito:username":"0f8e-uuid","identities":$googleIdentity}""")
+        assert(!Auth.isExternalOnly(jwt))
+    }
+
+    test("a missing or malformed identities claim is not external-only") {
+        List(
+          """{"cognito:username":"google_1234567890"}""",
+          """{"cognito:username":"google_1234567890","identities":"not json"}""",
+          """{"cognito:username":"google_1234567890","identities":{"userId":"1234567890"}}""",
+          """{"cognito:username":"google_1234567890","identities":[{"providerName":"Google","userId":1234567890}]}""",
+          """{"cognito:username":"google_1234567890","identities":[7]}"""
+        ).foreach(payload => assert(!Auth.isExternalOnly(token(payload)), payload))
+        assert(!Auth.isExternalOnly("not-a-jwt"))
+    }
+
+    // The authorize query every hosted round trip sends: PKCE, state, and the scope that lets the account panel work.
+    test("the hosted query asks for the admin scope and adds what it is given, after the rest") {
+        val query = Auth.hostedQuery(
+          clientId = "client",
+          redirectUri = "https://ui.example/",
+          challenge = "chal",
+          state = "st",
+          extra = List("identity_provider" -> "Google")
+        )
+        assertEquals(query.toMap.get("scope"), Some("openid email profile aws.cognito.signin.user.admin"))
+        assertEquals(query.toMap.get("code_challenge"), Some("chal"))
+        assertEquals(query.toMap.get("code_challenge_method"), Some("S256"))
+        assertEquals(query.toMap.get("state"), Some("st"))
+        assertEquals(query.last, "identity_provider" -> "Google")
+        val plain = Auth.hostedQuery(
+          clientId = "client",
+          redirectUri = "https://ui.example/",
+          challenge = "chal",
+          state = "st",
+          extra = Nil
+        )
+        assert(!plain.toMap.contains("identity_provider"))
+    }
+
+    test("a cancel at Google is told apart from a failure") {
+        assert(Auth.isCancelled("access_denied"))
+        assert(!Auth.isCancelled("invalid_request"))
+    }
 }

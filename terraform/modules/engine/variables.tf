@@ -112,6 +112,12 @@ variable "hosted_login_url" {
   default     = ""
 }
 
+variable "is_google_sign_in_enabled" {
+  description = "Whether the play page's sign-in offers \"Sign in with Google\": matchmaker's `is_google_sign_in_enabled` output."
+  type        = bool
+  default     = false
+}
+
 variable "lambda_memory_mb" {
   description = "Lambda memory, which also sets its CPU share."
   type        = number

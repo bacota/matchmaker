@@ -1208,6 +1208,46 @@ button.toggle {
   padding-left: 0;
 }
 
+/* "Sign in with Google", set apart below the alternatives: a different account, not another way
+   into this one. Its look is Google's branding guidelines' light scheme -- white, a #747775
+   outline, #1F1F1F text, the 18px "G" 12px from the words -- not this page's buttons. */
+.sign-in .federated {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+.sign-in button.google {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 12px;
+  background: #ffffff;
+  color: #1f1f1f;
+  border: 1px solid #747775;
+  border-radius: 4px;
+  font-family: Roboto, system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.sign-in button.google:hover {
+  background: #f8f9fa;
+}
+
+.sign-in .google-mark {
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .sign-in button.google {
+    min-height: 44px;
+  }
+}
+
 /* `button.link + button.link` spaces adjacent links horizontally, which is what the match rows
    want. These are stacked, so that margin only indents the second one onwards -- here and in the
    account panel and its dialogs, which stack theirs the same way. */

@@ -391,6 +391,10 @@ object Account {
           // header, and offering forms that could only fail would be worse than leaving them out.
           if (Config.current.isHeaderAuth)
               p(cls := "empty", "Email and password are managed by the sign-in service, which is not in use locally.")
+          // An account that exists only through Google has no password to change, and Google's address is written
+          // over the pool's at every sign-in (terraform/modules/api/cognito.tf), so a change here would not last.
+          else if (Auth.isExternalOnly)
+              p(cls := "empty", "You sign in with Google, so your email address and password are managed there.")
           else
               div(emailForm, passwordForm),
           div(

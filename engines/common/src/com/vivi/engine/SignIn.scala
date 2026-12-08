@@ -7,9 +7,9 @@ import HtmlText.{escape, escapeJs, jsString}
   *
   * The sign-in is the same one matchmaker's own UI uses — same user pool, same app client, and the same flow, copied
   * from `SignIn.scala`, `Auth.scala` and `CognitoIdp.scala` there rather than shared with them: email and password on
-  * the page against `InitiateAuth`, with the emailed code offered second, and only sign-up and password reset
-  * redirecting to Cognito's hosted pages. So a player signs in on any engine exactly as they do on the main page, with
-  * the same account, and the `sub` the engine sees is the `cognitoId` matchmaker sent it.
+  * the page against `InitiateAuth`, with the emailed code offered second, and only sign-up, password reset and "Sign in
+  * with Google" redirecting to Cognito's hosted pages. So a player signs in on any engine exactly as they do on the
+  * main page, with the same account, and the `sub` the engine sees is the `cognitoId` matchmaker sent it.
   *
   * Each engine's play page lays itself out and inlines these where it wants them: [[authScript]] and [[signInScript]]
   * in its script, after [[HtmlText.escapeScript]], [[SignIn.css]] in its styles, and a `#signin` element for the form
@@ -82,6 +82,14 @@ ${authScript(Some(login))}
     }
     document.getElementById("retry").addEventListener("click", () => location.reload());
 
+    // The player cancelled at Google (or at a hosted page): their choice, not a fault, so straight back to the
+    // board, signed out as they were, with nothing to explain.
+    if (params.get("error") === "access_denied") {
+      sessionStorage.removeItem(VerifierKey);
+      sessionStorage.removeItem(StateKey);
+      sessionStorage.removeItem(ReturnKey);
+      return location.replace(back);
+    }
     if (failure) return fail(failure);
     if (!code) return fail(${jsString(ErrorText.signIn.noCode)});
     // A callback this page did not start is not acted on (RFC 6749 §10.12).
@@ -139,9 +147,11 @@ ${authScript(Some(login))}
      * page, against the same pool and the same app client.
      *
      * So: signing in is done on this page, by `InitiateAuth` with `PREFERRED_CHALLENGE = PASSWORD`
-     * (see `signInScript`). Signing up and resetting a password still redirect to the hosted pages
-     * and come back through `/auth/callback` with an authorization code, which is what the PKCE
-     * half below is for.
+     * (see `signInScript`). Signing up, resetting a password and signing in with Google still
+     * redirect to the hosted pages and come back through `/auth/callback` with an authorization
+     * code, which is what the PKCE half below is for. Google goes through Cognito's
+     * `/oauth2/authorize` with `identity_provider=Google`, because the user pools API has no
+     * federated `InitiateAuth`; no Google script is loaded for it.
      *
      * Tokens live in `sessionStorage`: they die with the tab and are not shared between tabs. The
      * refresh token is kept alongside the ID token, as on the main page, so a board left open for
@@ -152,7 +162,9 @@ ${authScript(Some(login))}
                 .map(l =>
                     s"""{ hostedLoginUrl: "${escapeJs(l.hostedLoginUrl)}", clientId: "${escapeJs(
                           l.clientId
-                        )}", redirectUri: "${escapeJs(l.redirectUri)}", region: "${escapeJs(l.region)}" }"""
+                        )}", redirectUri: "${escapeJs(l.redirectUri)}", region: "${escapeJs(
+                          l.region
+                        )}", isGoogleSignInEnabled: ${l.isGoogleSignInEnabled} }"""
                 )
                 .getOrElse("null")};
 
@@ -471,10 +483,11 @@ ${authScript(Some(login))}
     return btoa(s).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=/g, "");
   }
 
-  /* Sign-up and password reset only. Both are several screens that Cognito already has, and both
-   * come back to `/auth/callback` with an authorization code — where a player who has just
-   * confirmed a sign-up or set a new password arrives already signed in. */
-  async function hosted(page, returnTo) {
+  /* Sign-up, password reset and Google. All come back to `/auth/callback` with an authorization
+   * code — where a player who has just confirmed a sign-up, set a new password or chosen a Google
+   * account arrives already signed in. `identityProvider`, when given, sends the player straight on
+   * to that provider ("Google", with page "oauth2/authorize") rather than to managed login's page. */
+  async function hosted(page, returnTo, identityProvider) {
     if (!login) return;
     // crypto.subtle exists only in a secure context: https, or http on localhost. Saying so is
     // better than failing later with "undefined is not a function".
@@ -498,11 +511,14 @@ ${authScript(Some(login))}
       response_type: "code",
       client_id: login.clientId,
       redirect_uri: login.redirectUri,
-      scope: "openid email profile",
+      // aws.cognito.signin.user.admin as in matchmaker's UI, where the account panel needs it. These
+      // pages make no account calls, but the two copies stay alike.
+      scope: "openid email profile aws.cognito.signin.user.admin",
       state: state,
       code_challenge_method: "S256",
       code_challenge: challenge
     });
+    if (identityProvider) query.set("identity_provider", identityProvider);
     location.assign(login.hostedLoginUrl + "/" + page + "?" + query.toString());
   }
 """
@@ -573,7 +589,10 @@ ${authScript(Some(login))}
         '<button type="button" id="si-code"' + off + ">" + ${jsString(escape(Buttons.signIn.emailCode))} + "</button>" +
         '<button type="button" id="si-forgot">' + ${jsString(escape(Buttons.signIn.forgotPassword))} + "</button>" +
         '<button type="button" id="si-signup">' + ${jsString(escape(Buttons.signIn.signUp))} + "</button>" +
-        "</div></form>";
+        "</div></form>" +
+        // Set apart below the form: another account, not another way into this one. Google's
+        // branding, with the mark inline and nothing loaded from Google; see `googleButton`.
+        (login.isGoogleSignInEnabled ? ${jsString(SignIn.googleButton)} : "");
 
       const email = document.getElementById("si-email");
       const password = document.getElementById("si-password");
@@ -596,6 +615,8 @@ ${authScript(Some(login))}
       });
       document.getElementById("si-forgot").addEventListener("click", () => hosted("forgotPassword", location.href));
       document.getElementById("si-signup").addEventListener("click", () => hosted("signup", location.href));
+      const google = document.getElementById("si-google");
+      if (google) google.addEventListener("click", () => hosted("oauth2/authorize", location.href, "Google"));
 
     } else if (stage.kind === "code") {
       box.innerHTML = trouble +
@@ -782,6 +803,18 @@ object SignIn {
               Buttons.signIn.signOut
             )}</button></p>"""
 
+    /** "Sign in with Google", drawn to Google's branding guidelines: the four-colour "G" inline (decoration, so hidden
+      * from screen readers; the words are the button's name), and their light scheme, or dark where the page is.
+      */
+    val googleButton: String =
+        s"""<div class="federated"><button type="button" id="si-google" class="google">""" +
+            """<svg class="google-mark" viewBox="0 0 48 48" width="18" height="18" aria-hidden="true" focusable="false">""" +
+            """<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>""" +
+            """<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>""" +
+            """<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>""" +
+            """<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>""" +
+            s"""</svg><span>${escape(Buttons.signIn.google)}</span></button></div>"""
+
     /** The styles of the `#signin` form, for a page to put among its own. */
     val css: String =
         """  #signin { margin: 1.25rem auto 0; text-align: left; max-width: 20rem; }
@@ -801,6 +834,18 @@ object SignIn {
                   color: inherit; text-decoration: underline; cursor: pointer; }
   #signin button:disabled, #signin button[aria-disabled="true"] { opacity: .45; cursor: default; }
   #signin .problem { color: var(--error); font-size: .875rem; margin-bottom: .5rem; }
+  /* "Sign in with Google": Google's branding guidelines, not the page's look -- light scheme, or
+     dark where the page is dark; the "G" 18px and 12px from the words. 44px to tap, as above. */
+  #signin .federated { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+  #signin button.google { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px;
+                  background: #ffffff; color: #1f1f1f; border: 1px solid #747775; border-radius: 4px;
+                  font-family: Roboto, system-ui, sans-serif; font-size: 14px; font-weight: 500; line-height: 20px;
+                  cursor: pointer; }
+  #signin button.google:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+  #signin .google-mark { flex: none; }
+  @media (prefers-color-scheme: dark) {
+    #signin button.google { background: #131314; color: #e3e3e3; border-color: #8e918f; }
+  }
   /* An address can be long and has no spaces to break at, so it may break anywhere rather than
      push the page sideways on a phone. */
   #signed-in-as { font-size: .875rem; margin: 0 0 .75rem; overflow-wrap: anywhere; }

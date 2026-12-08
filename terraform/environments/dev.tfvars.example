@@ -41,3 +41,8 @@ ui_bucket_name = "matchmaker-dev-ui"
 ui_domain_name     = ""
 hosted_zone_id     = ""
 ui_certificate_arn = ""
+
+// Sign in with Google: the client id of this environment's Google OAuth client, made by hand in
+// Google Cloud (README, "Signing in with Google"). Its secret goes in dev.secrets.tfvars as
+// google_client_secret. Leave both unset for no Google sign-in.
+// google_client_id = "1234567890-abcdefghijklmnop.apps.googleusercontent.com"

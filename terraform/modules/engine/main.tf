@@ -282,6 +282,8 @@ resource "aws_lambda_function" "engine" {
       COGNITO_ISSUER    = var.cognito_issuer
       COGNITO_CLIENT_ID = var.cognito_client_id
       HOSTED_LOGIN_URL  = var.hosted_login_url
+      # Puts "Sign in with Google" on the sign-in form; absent or "false" leaves it off.
+      GOOGLE_SIGN_IN_ENABLED = tostring(var.is_google_sign_in_enabled)
 
       # Play Live: where the page connects, where the engine pushes, and where it remembers who
       # is connected. LIVE_URL is what puts the switch on the play page.

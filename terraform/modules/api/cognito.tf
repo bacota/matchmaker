@@ -166,6 +166,62 @@ resource "aws_cognito_managed_login_branding" "hosted_login" {
   use_cognito_provided_values = true
 }
 
+# ---------------------------------------------------------------------------
+# Sign in with Google
+# ---------------------------------------------------------------------------
+
+locals {
+  # Empty google_client_id leaves Google out of the environment: `test` has none.
+  is_google_enabled = var.google_client_id != ""
+}
+
+/* Google as a social identity provider, so a player can sign in with a Google account instead of
+ * an address and a password.
+ *
+ * The browser never talks to Google for us: our pages send the player to Cognito's
+ * /oauth2/authorize with identity_provider=Google, Cognito sends them on to Google and back to
+ * /oauth2/idpresponse, and then on to our own callback with an ordinary authorization code. The
+ * tokens that come back are this pool's, from this client, so nothing behind API Gateway knows
+ * the difference.
+ *
+ * A Google sign-in makes its own user, `google_<number>`, with its own `sub` — even when a password
+ * user already has the same address. Nothing links the two automatically (that would take a
+ * pre-sign-up Lambda calling AdminLinkProviderForUser); terraform/README.md has the runbook for
+ * linking one by hand.
+ *
+ * The client id and secret are Google's, made by hand in Google Cloud: see terraform/README.md,
+ * "Signing in with Google".
+ */
+resource "aws_cognito_identity_provider" "google" {
+  count         = local.is_google_enabled ? 1 : 0
+  user_pool_id  = aws_cognito_user_pool.users.id
+  provider_name = "Google"
+  provider_type = "Google"
+
+  provider_details = {
+    client_id        = var.google_client_id
+    client_secret    = var.google_client_secret
+    authorize_scopes = "openid email profile"
+  }
+
+  /* Google's claims onto the pool's attributes.
+   *
+   * email_verified is mapped so that a Google user's address counts as verified, as Google has
+   * already verified it. Without it the pool holds the address as unverified, and the account
+   * recovery and EMAIL_OTP that depend on a verified address would not count it.
+   *
+   * The mapping is applied at *every* Google sign-in, not only the first, so a Google user's
+   * `email` is always Google's: a change made here would be overwritten at the next sign-in.
+   * That is why the account panel offers such a user no email form (Account.scala), and no
+   * password form, since they have no password.
+   */
+  attribute_mapping = {
+    email          = "email"
+    email_verified = "email_verified"
+    username       = "sub"
+  }
+}
+
 resource "aws_cognito_user_pool_client" "app" {
   name         = "${local.name}-app"
   user_pool_id = aws_cognito_user_pool.users.id
@@ -180,9 +236,23 @@ resource "aws_cognito_user_pool_client" "app" {
 
   # Authorization code only. The implicit grant would return tokens in the redirect fragment,
   # where they land in browser history and referrer headers, and it cannot use PKCE.
-  allowed_oauth_flows          = ["code"]
-  allowed_oauth_scopes         = ["openid", "email", "profile"]
-  supported_identity_providers = ["COGNITO"]
+  allowed_oauth_flows = ["code"]
+
+  /* aws.cognito.signin.user.admin is what lets a player change their own password and address.
+   *
+   * An access token from the authorization-code grant carries only the scopes the authorize
+   * request asked for, and without this one Cognito refuses ChangePassword, UpdateUserAttributes
+   * and VerifyUserAttribute with it. Tokens from InitiateAuth always carry it, which is why the
+   * account panel works for players who signed in on the UI's own form. Those who arrive through
+   * the hosted sign-up or reset pages, or through Google, hold tokens from the grant, so the
+   * pages ask for the scope explicitly (Auth.scala, and engines-common's SignIn.scala), and it
+   * has to be allowed here for that request to succeed.
+   */
+  allowed_oauth_scopes = ["openid", "email", "profile", "aws.cognito.signin.user.admin"]
+
+  # The resource rather than the literal "Google", so that the apply creates the provider first:
+  # a client that names a provider not yet in the pool is refused.
+  supported_identity_providers = concat(["COGNITO"], aws_cognito_identity_provider.google[*].provider_name)
 
   callback_urls = var.callback_urls
   logout_urls   = var.logout_urls

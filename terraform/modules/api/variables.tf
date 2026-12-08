@@ -273,6 +273,37 @@ variable "admin_initial_password" {
   }
 }
 
+variable "google_client_id" {
+  description = <<-EOT
+    Client id of the Google OAuth client players sign in with ("Sign in with Google"). Created by
+    hand in Google Cloud, once per environment: see terraform/README.md, "Signing in with Google".
+
+    Empty — the default — leaves Google out of the pool altogether: no identity provider, no
+    button on any page. Set together with google_client_secret.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = <<-EOT
+    Client secret of the Google OAuth client in google_client_id. A credential, so it belongs in
+    environments/<env>.secrets.tfvars.
+
+    Marked sensitive, which redacts it from plan output; like db_password and
+    admin_initial_password it is still stored in plaintext in the terraform state.
+  EOT
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    # Half a Google client is a provider Cognito refuses at apply, after the plan said it was fine.
+    condition     = (var.google_client_id == "") == (var.google_client_secret == "")
+    error_message = "google_client_id and google_client_secret are set together, or neither is."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Mail
 # ---------------------------------------------------------------------------

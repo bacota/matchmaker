@@ -30,7 +30,9 @@ class SignInFormSpec extends FunSuite {
     /** The `#signin` box's contents after `setUp` — JavaScript run once the scripts are loaded, with the form's own
       * state in scope — and one draw of the form.
       */
-    private def drawn(setUp: String): String = {
+    private def drawn(setUp: String): String = drawn(setUp = setUp, login = login)
+
+    private def drawn(setUp: String, login: LoginConfig): String = {
         val program =
             s"""const listening = () => ({ addEventListener: () => {}, focus: () => {}, value: "" });
 const box = { innerHTML: "", dataset: {}, contains: () => false, querySelector: () => listening() };
@@ -78,5 +80,17 @@ console.log(JSON.stringify({ html: box.innerHTML }));
         val html = drawn(setUp = s"""stage = { kind: "code", deliveredTo: ${ujson.write(markup)} };""")
         assert(!html.contains(markup), html)
         assert(html.contains(s"We sent a sign-in code to $escaped."), html)
+    }
+
+    test("the Google button is drawn when the config enables it, and not otherwise") {
+        assert(!drawn(setUp = "").contains("si-google"))
+        val html = drawn(setUp = "", login = login.copy(isGoogleSignInEnabled = true))
+        assert(html.contains("""id="si-google""""), html)
+        assert(html.contains(HtmlText.escape(Buttons.signIn.google)), html)
+        assert(html.contains("""aria-hidden="true""""), html)
+    }
+
+    test("the Google button's words are escaped like the others") {
+        assert(SignIn.googleButton.contains(s"<span>${HtmlText.escape(Buttons.signIn.google)}</span>"))
     }
 }

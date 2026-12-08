@@ -23,7 +23,8 @@ case class Config(
     localExternalId: String,
     siteHeading: Option[String],
     siteGame: Option[String],
-    environmentLabel: Option[String]
+    environmentLabel: Option[String],
+    isGoogleSignInEnabled: Boolean
 ) {
 
     /** True in the local development mode, where there is no Cognito and the caller's identity is asserted rather than
@@ -103,9 +104,18 @@ object Config {
           siteGame = site.game,
           // Which environment this is, e.g. "Test", added to the tab's title so a tester can tell dev, test and
           // prod apart. Production sets none.
-          environmentLabel = optional("environmentLabel")
+          environmentLabel = optional("environmentLabel"),
+          // The sign-in form's Google button. Header mode has no pool to sign in to, so never.
+          isGoogleSignInEnabled = mode != HeaderAuth && isGoogleSignInEnabledIn(raw)
         )
     }
+
+    /** `matchmakerConfig.isGoogleSignInEnabled`, from terraform's output of the same name. Only a literal `true` turns
+      * it on: a `config.js` written before the field existed, or by an environment without Google, reads as false, so a
+      * UI deployed ahead of the terraform shows no button that would fail.
+      */
+    def isGoogleSignInEnabledIn(raw: js.Dynamic): Boolean =
+        raw.selectDynamic("isGoogleSignInEnabled").asInstanceOf[Any] == true
 
     /** The tab's title: the game site's heading, or the app's own name, followed by the environment's label when there
       * is one ("Blue & Gray Test", "Matchmaker Dev").

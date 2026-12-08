@@ -105,6 +105,11 @@ module "api" {
   # A credential, from environments/<env>.secrets.tfvars alongside db_password.
   admin_initial_password = var.admin_initial_password
 
+  # Sign in with Google: the client id from <env>.tfvars, its secret from <env>.secrets.tfvars.
+  # Both empty leaves Google out of the environment.
+  google_client_id     = var.google_client_id
+  google_client_secret = var.google_client_secret
+
   # The deployed UI's own URL is always allowed, without anyone having to copy it into a tfvars
   # after the first apply — that copy is exactly the kind of thing that goes stale and produces a
   # sign-in that fails with an opaque error. The variables add to it: localhost in dev, a custom
@@ -226,6 +231,8 @@ module "ui" {
   hosted_login_url    = module.api.hosted_login_url
   user_pool_client_id = module.api.user_pool_client_id
   cognito_region      = var.region
+
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
 }
 
 
@@ -287,6 +294,8 @@ module "tictactoe" {
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
 
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
 }
@@ -328,6 +337,8 @@ module "rps" {
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
+
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
@@ -377,6 +388,8 @@ module "boxing" {
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
 
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
 }
@@ -416,6 +429,8 @@ module "stratego" {
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
 
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
 }
@@ -450,6 +465,8 @@ module "wavinghands" {
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
 
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
 }
@@ -483,6 +500,8 @@ module "hilo" {
   cognito_issuer    = module.api.jwt_issuer
   cognito_client_id = module.api.user_pool_client_id
   hosted_login_url  = module.api.hosted_login_url
+
+  is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days

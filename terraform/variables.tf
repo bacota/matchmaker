@@ -332,6 +332,27 @@ variable "admin_initial_password" {
   sensitive   = true
 }
 
+variable "google_client_id" {
+  description = <<-EOT
+    Client id of the Google OAuth client for "Sign in with Google", made by hand in Google Cloud
+    (README, "Signing in with Google"). An account fact, in environments/<env>.tfvars. Empty, the
+    default, leaves Google sign-in out of the environment. Set with google_client_secret.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = <<-EOT
+    Client secret of google_client_id's OAuth client. A credential, so it belongs in
+    environments/<env>.secrets.tfvars. Redacted from plan output, but stored in plaintext in the
+    state, like db_password.
+  EOT
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 # ---------------------------------------------------------------------------
 # Game engines
 # ---------------------------------------------------------------------------

@@ -118,6 +118,15 @@ class PlayAuthSpec extends FunSuite {
         )
     }
 
+    test("the Google button is offered only when GOOGLE_SIGN_IN_ENABLED says true") {
+        val pool = Map("HOSTED_LOGIN_URL" -> "https://login.test", "COGNITO_CLIENT_ID" -> "client-1")
+        def isEnabled(env: Map[String, String]): Boolean =
+            EngineConfig.loginConfig(env.get, "http://engine.test").exists(_.isGoogleSignInEnabled)
+        assert(isEnabled(pool + ("GOOGLE_SIGN_IN_ENABLED" -> "true")))
+        assert(!isEnabled(pool + ("GOOGLE_SIGN_IN_ENABLED" -> "false")))
+        assert(!isEnabled(pool))
+    }
+
     test("half a login configuration is a startup failure, not a button that goes nowhere") {
         intercept[IllegalStateException](
           EngineConfig.loginConfig(Map("COGNITO_CLIENT_ID" -> "client-1").get, "http://engine.test")

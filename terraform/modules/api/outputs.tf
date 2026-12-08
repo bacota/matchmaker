@@ -40,6 +40,11 @@ output "hosted_login_url" {
   value       = "https://${aws_cognito_user_pool_domain.hosted_login.domain}.auth.${data.aws_region.current.region}.amazoncognito.com"
 }
 
+output "is_google_sign_in_enabled" {
+  description = "Whether the pool has the Google identity provider, so the sign-in pages should offer its button."
+  value       = length(aws_cognito_identity_provider.google) > 0
+}
+
 output "jwt_issuer" {
   description = "Token issuer, whose /.well-known/jwks.json serves the public keys. Used by the local server to verify tokens itself."
   value       = "https://cognito-idp.${data.aws_region.current.region}.amazonaws.com/${aws_cognito_user_pool.users.id}"

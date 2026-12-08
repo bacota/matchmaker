@@ -504,6 +504,13 @@ requires PKCE for the authorization code grant on public clients, so there is no
 PKCE is enabled by that line and a caller cannot opt out of it. The implicit grant is not among
 `allowed_oauth_flows`, so there is no flow available that skips it.
 
+The client's `allowed_oauth_scopes` include `aws.cognito.signin.user.admin`, and every hosted round
+trip (sign-up, reset, Google) asks for it. An access token from the authorization-code grant
+carries only the scopes asked for, and without this one Cognito refuses `ChangePassword`,
+`UpdateUserAttributes` and `VerifyUserAttribute` with it, so the account panel could not change a
+password or an address for a player who arrived through a hosted page. Tokens from `InitiateAuth`
+(the UI's own form) always carry it.
+
 ### Passwordless sign-in by email
 
 The pool's `sign_in_policy.allowed_first_auth_factors` is `["PASSWORD", "EMAIL_OTP"]`, so a player
@@ -548,6 +555,73 @@ Two consequences worth knowing:
 Nothing changes in the application. The browser still goes to `/login`, still gets an authorization
 code back, and still exchanges it with PKCE — which factor the player chose is entirely Cognito's
 business, and the ID token that comes back is the same either way.
+
+### Signing in with Google
+
+Google is a social identity provider on the pool (`aws_cognito_identity_provider.google` in
+`modules/api/cognito.tf`). The sign-in forms, matchmaker's and every engine's, show a "Sign in with
+Google" button that goes to `${hosted_login_url}/oauth2/authorize` with `identity_provider=Google`
+and PKCE, and comes back through the same callback as sign-up. Managed login's own sign-up page
+offers Google too, once the client supports it. No Google script is loaded on our pages.
+
+It is off unless both variables are set:
+
+- `google_client_id`, an account fact, in `environments/<env>.tfvars`;
+- `google_client_secret`, a credential, in `environments/<env>.secrets.tfvars`. Redacted from plan
+  output, but stored in plaintext in the state.
+
+Empty (as in `test`) means no provider and no button. The `is_google_sign_in_enabled` output turns
+the button on: it goes into the UI's `config.js` and each engine's `GOOGLE_SIGN_IN_ENABLED`.
+
+**The Google side is made by hand**, once per environment — Google's OAuth clients have no API a
+terraform provider can drive. dev and prod are separate pools, so each needs its own OAuth client
+(one Google Cloud project with two clients is fine):
+
+1. In a Google Cloud project, configure the **OAuth consent screen**: External, the app's name, a
+   support email, the authorized domains (`amazoncognito.com`, and `vivi.com` once a custom
+   hosted-login domain is in use), and the scopes `openid`, `email`, `profile`. These are not
+   sensitive scopes, so publishing needs brand verification but no security review. Until the app
+   is published only the listed test users can sign in, which is what dev wants.
+2. Create an **OAuth client ID** of type "Web application". Authorized JavaScript origin:
+   `https://<domain>.auth.<region>.amazoncognito.com`, the `hosted_login_url` output. Authorized
+   redirect URI: that origin plus `/oauth2/idpresponse`. That is the only redirect Google makes;
+   our own callback urls are Cognito's business and are not registered with Google.
+3. Put the client id in `<env>.tfvars` as `google_client_id`, and the secret in
+   `<env>.secrets.tfvars` as `google_client_secret`. Apply.
+
+**A Google user's address is Google's.** The attribute mapping copies Google's `email` and
+`email_verified` onto the pool's user at *every* Google sign-in, so the address counts as verified
+and any change made in the pool would be overwritten at the next one. The account panel therefore
+offers a Google-only account no email form, and no password form, since it has none.
+
+**No automatic linking.** A Google sign-in for an address that already has a password account makes
+a *separate* Cognito user, `google_<number>`, with its own `sub` — and so a separate player once it
+registers a nickname. Linking automatically would take a pre-sign-up Lambda calling
+`AdminLinkProviderForUser`, which is not built. A player who asks is linked by hand, below.
+
+### Linking a Google sign-in to an existing account
+
+For a player who has a password account and wants Google to sign them into it:
+
+1. The player signs in with Google once. Cognito creates a user named `google_<number>`. They stop
+   at the nickname prompt and do not register. If they did register, that new player row (keyed by
+   the Google user's `sub`) has to be deleted too, before or after, and nothing else may refer to it
+   yet.
+2. Delete the Google user, then link the identity to the existing one:
+
+   ```sh
+   aws cognito-idp admin-delete-user --user-pool-id <pool> --username google_<number>
+
+   aws cognito-idp admin-link-provider-for-user --user-pool-id <pool> \
+     --destination-user ProviderName=Cognito,ProviderAttributeValue=<existing username> \
+     --source-user ProviderName=Google,ProviderAttributeName=Cognito_Subject,ProviderAttributeValue=<number>
+   ```
+
+   The existing username is the uuid the Cognito console shows for the user (also its `sub`), and
+   the pool is the `user_pool_id` output. `<number>` is the part of the deleted user's name after
+   `google_`.
+3. They sign in with Google again and land in their own account, as the same player. Their password
+   and emailed code still work, and the account panel still offers both forms.
 
 ### Who the mail comes from
 

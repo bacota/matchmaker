@@ -60,6 +60,12 @@ variable "hosted_login_url" {
   type        = string
 }
 
+variable "is_google_sign_in_enabled" {
+  description = "Whether the sign-in form offers \"Sign in with Google\": the api module's output of the same name. Written into the generated config.js."
+  type        = bool
+  default     = false
+}
+
 variable "user_pool_client_id" {
   description = "App client id, written into the generated config.js. Public: it appears in every authorize URL."
   type        = string

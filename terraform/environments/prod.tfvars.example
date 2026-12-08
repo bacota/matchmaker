@@ -52,3 +52,8 @@ logout_urls   = []
 
 // Likewise additions: the UI's own origin is already included.
 cors_allowed_origins = []
+
+// Sign in with Google: the client id of this environment's Google OAuth client, made by hand in
+// Google Cloud (README, "Signing in with Google"). Its secret goes in prod.secrets.tfvars as
+// google_client_secret. Leave both unset for no Google sign-in.
+// google_client_id = "1234567890-abcdefghijklmnop.apps.googleusercontent.com"

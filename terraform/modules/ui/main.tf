@@ -319,6 +319,8 @@ resource "aws_s3_object" "config" {
   hostedLoginUrl = var.hosted_login_url
   clientId       = var.user_pool_client_id
   region         = var.cognito_region
+  # Draws the sign-in form's Google button. A config.js without it reads as false.
+  isGoogleSignInEnabled = var.is_google_sign_in_enabled
   # Added to the page's title ("Blue & Gray Test"); null on prod, which adds nothing.
   environmentLabel = var.environment_label == "" ? null : var.environment_label
   # Each game site's heading, by origin: the page served on one shows it. See design/game-sites-plan.md.

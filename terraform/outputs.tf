@@ -29,6 +29,10 @@ output "hosted_login_url" {
   value = module.api.hosted_login_url
 }
 
+output "is_google_sign_in_enabled" {
+  value = module.api.is_google_sign_in_enabled
+}
+
 output "jwt_issuer" {
   value = module.api.jwt_issuer
 }

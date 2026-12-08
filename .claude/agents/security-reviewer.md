@@ -94,7 +94,11 @@ repo method means looking at every route that reaches it — not the whole codeb
   engine's `esc`) or set as text. Trace each changed `innerHTML` to where its values come from. In Scala-built pages,
   a value interpolated into a `<script>` is escaped for JavaScript, not HTML. The sign-in's tokens are in browser
   storage, so a script injection there is an account takeover, and it is a serious finding.
-- **Sign-in.** The OAuth `state` is checked on return, and the return path is same-origin, not an open redirect.
+- **Sign-in.** The OAuth `state` is checked on return, and the return path is same-origin, not an open redirect. The
+  ways in are the password or emailed code on the page (`InitiateAuth`), and the hosted round trips — sign-up, password
+  reset and "Sign in with Google" (`identity_provider=Google`) — which all come back through the same PKCE callback.
+  No Google script may be loaded on any page: the password form is safe only because the page loads no third-party
+  script.
 
 ## Everywhere
 
