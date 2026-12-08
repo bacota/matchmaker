@@ -853,14 +853,15 @@ class MatchRepo(session: Session[IO]) {
           )""".query(bool)
 
     /* A game's public matches still being played, `$int4` of them from the `$int4`th, most recently started first: the
-     * page picked from the match table alone -- in `match_game_listing`'s order, so the index reads only the rows it
-     * keeps -- and every seat of each joined to it after. Nobody's own seat: the list is about the game, not the
+     * page picked from the match table alone -- through the partial index `match_game_ongoing_public`, whose predicate
+     * is this WHERE and whose columns are this ORDER BY, so the scan reads only the running public matches and stops
+     * after the page -- and every seat of each joined to it after. Nobody's own seat: the list is about the game, not the
      * caller, so the caller's columns are blank, and every seat is somebody else's. */
     private val selectPublicActiveForGame: Query[(GameId, Int, Int), MatchSeatRow] =
         sql"""WITH shown AS (
             SELECT game_id, match_id FROM match
-            WHERE game_id = $gameId AND (completed_at IS NULL AND NOT is_cancelled) AND start IS NOT NULL AND is_public
-            ORDER BY (completed_at IS NULL AND NOT is_cancelled) DESC, start DESC, match_id
+            WHERE game_id = $gameId AND completed_at IS NULL AND NOT is_cancelled AND start IS NOT NULL AND is_public
+            ORDER BY start DESC, match_id
             LIMIT $int4 OFFSET $int4
           )
           SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
