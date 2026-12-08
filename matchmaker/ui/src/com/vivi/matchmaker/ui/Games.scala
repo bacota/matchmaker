@@ -217,21 +217,22 @@ object Games {
             }
 
         /* The section's own request. Dropped if a newer request or mount has overtaken it, or it belongs to another
-         * sign-in; a first page is written back to the store, so that the section built again shows it. */
+         * sign-in. A first page goes through the store (`Store.refreshedOngoing`), which writes it back so that the
+         * section built again shows it, and stamps it so that the screen's request asked before it cannot then seed
+         * the section with the older page. */
         def fetch(at: Int = page.now()): Future[Unit] = {
             request += 1
             val asked = request
             val signIn = Store.currentSignIn
             def current = asked == request && Store.isStillSignedInAs(signIn)
             busy.set(true)
-            ApiClient
-                .ongoingMatches(gameId = game.gameId, page = at)
+            def asking = ApiClient.ongoingMatches(gameId = game.gameId, page = at)
+            (if (at == 0) Store.refreshedOngoing(game.gameId, asking) else asking)
                 .map { found =>
                     if (current) {
                         loadError.set(None)
                         page.set(at)
                         shown.set(Some(found))
-                        if (at == 0) Store.ongoingByGame.update(_.updated(game.gameId, found))
                     }
                 }
                 .recover { case error =>

@@ -321,16 +321,56 @@ object Store {
     case class Rankings(board: Leaderboard, standing: Option[EloRating])
 
     /** Each game's [[Rankings]], as its screen's request brought them, for the rankings section to start from. Its
-      * refresh, paging and saves are the section's own; a refresh that lands on the first page writes it back here, so
-      * that a section built again does not show the older page.
+      * refresh, paging and saves are the section's own; a refresh of the first page writes it back here, through
+      * [[refreshedRankings]], so that a section built again does not show the older page.
       */
     val rankingsByGame: Var[Map[GameId, Rankings]] = Var(Map.empty)
 
     /** Each game's public matches still being played, their first page, as its screen's request brought them, for the
       * section at the foot of the screen to start from. Its refresh and paging are the section's own, as the
-      * leaderboard's are; a refresh that lands on the first page writes it back here.
+      * leaderboard's are; a refresh of the first page writes it back here, through [[refreshedOngoing]].
       */
     val ongoingByGame: Var[Map[GameId, OngoingMatches]] = Var(Map.empty)
+
+    /** A section's own refresh of a game's leaderboard's first page, `request`, written back here when it answers. */
+    def refreshedRankings(gameId: GameId, request: => Future[Rankings]): Future[Rankings] =
+        refreshedFirstPage(fetch = Fetch.Rankings(gameId), request = request)(found =>
+            rankingsByGame.update(_.updated(gameId, found))
+        )
+
+    /** A section's own refresh of a game's ongoing matches' first page, `request`, written back here when it answers.
+      */
+    def refreshedOngoing(gameId: GameId, request: => Future[OngoingMatches]): Future[OngoingMatches] =
+        refreshedFirstPage(fetch = Fetch.Ongoing(gameId), request = request)(found =>
+            ongoingByGame.update(_.updated(gameId, found))
+        )
+
+    /* A first page a section asked for itself, stamped for its list as it is asked, as every fetch here is: so that the
+     * screen's request asked before it, still out or held by the `Coalescer`, is dropped when it answers rather than
+     * putting back the older page -- in the store and, through it, in the section -- and so that this answer is in its
+     * turn dropped under a screen's request asked after it. Committed only in the session that asked. A failure gives
+     * the list back the stamp it had, as `act`'s withdrawn ask does, so that the screen's answer still counts. The
+     * answer is handed back as it came, for the section to show whichever page it asked for. */
+    private def refreshedFirstPage[A](fetch: Fetch, request: => Future[A])(commit: A => Unit): Future[A] = {
+        val signIn = currentSignIn
+        val previous = Map(fetch -> latestAsk.get(fetch))
+        val stamp = ask(Seq(fetch))
+        request.transform { outcome =>
+            if (isStillSignedInAs(signIn)) outcome match {
+                case Success(found) =>
+                    if (Stamps.stillNewest(stamp = stamp, fetches = Seq(fetch), latest = latestAsk.get).nonEmpty) {
+                        commit(found)
+                        outcomes.update(_.updated(fetch, true))
+                    }
+                case Failure(_) =>
+                    Stamps.withdrawn(stamp = stamp, previous = previous, latest = latestAsk.get).foreach {
+                        case (what, Some(earlier)) => latestAsk.update(what, earlier)
+                        case (what, None)          => latestAsk.remove(what)
+                    }
+            }
+            outcome
+        }
+    }
 
     /** The tournament whose page is showing: emptied as another is opened, so one tournament's page never shows
       * another's entries while it loads.

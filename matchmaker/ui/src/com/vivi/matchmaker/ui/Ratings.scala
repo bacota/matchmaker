@@ -270,8 +270,10 @@ object Ratings {
          * board's first page comes from the store, as the screen opens. Dropped if a newer request, mount
          * or save has overtaken it, or it belongs to another sign-in -- its failure as well as its answer:
          * the section is the next session's by then. Asks for the player's own standing alongside the
-         * page, so that a refresh refreshes both; and an overall first page is written back to the store,
-         * so that the section built again shows it rather than the older one. */
+         * page, so that a refresh refreshes both; and an overall first page goes through the store
+         * (`Store.refreshedRankings`), which writes it back so that the section built again shows it rather
+         * than the older one, and stamps it so that the screen's request asked before it cannot then seed
+         * the section with the older page. */
         def fetch(at: Int = page.now()): Future[Unit] = {
             request += 1
             val asked = request
@@ -291,12 +293,17 @@ object Ratings {
             standing.foreach(answer => if (currentMine) mine.set(Some(standingSaid(answer))))
             val asking = ApiClient.leaderboard(gameId = game.gameId, page = at, role = roleId)
             if (role.isEmpty && at == 0)
-                asking.zip(standing).foreach {
-                    case (found, Success(held)) if current && currentMine =>
-                        Store.rankingsByGame
-                            .update(_.updated(game.gameId, Store.Rankings(board = found, standing = held)))
-                    case _ => ()
-                }
+                Store.refreshedRankings(
+                  game.gameId,
+                  // Not written back without the standing, or with one a save has since overtaken: failed instead,
+                  // which leaves the store's page to whichever request it was waiting on before.
+                  asking.zip(standing).flatMap {
+                      case (found, Success(held)) if current && currentMine =>
+                          Future.successful(Store.Rankings(board = found, standing = held))
+                      case (_, Failure(error)) => Future.failed(error)
+                      case _                   => Future.failed(new IllegalStateException("overtaken"))
+                  }
+                )
             asking
                 .map { found =>
                     if (current) {
