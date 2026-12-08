@@ -361,7 +361,7 @@ class TournamentMatchRepo(session: Session[IO]) {
 
     private val retireSeatCommand: Command[(Option[Int], GameId, ParticipantId)] =
         sql"""UPDATE participant SET game_role_id = COALESCE(game_role_id, ${int4.opt}), completed_at = now(),
-                 is_pending = false, due = NULL
+                 is_pending = false
           WHERE game_id = $gameId AND participant_id = ${SkunkIdCodecs.participantId}""".command
 
     /** A seat that forfeits as its match begins: given a role nobody plays, if it had none, so that no seat of a match

@@ -1235,13 +1235,17 @@ class GameEngineService[T](
         pending: Boolean,
         due: Option[Instant],
         completed: Boolean = false
-    ): Participant =
+    ): Participant = {
+        // `due` is written but never cleared: a seat whose turn has ended keeps the deadline it last had. What says
+        // whether it is due is `is_pending`, which every reader of `due` checks.
+        val kept = due.orElse(p.due)
         p match {
             case cp: CharacterParticipant =>
-                cp.copy(isPending = pending, due = due, isCompleted = completed || cp.isCompleted)
+                cp.copy(isPending = pending, due = kept, isCompleted = completed || cp.isCompleted)
             case pp: PlainParticipant =>
-                pp.copy(isPending = pending, due = due, isCompleted = completed || pp.isCompleted)
+                pp.copy(isPending = pending, due = kept, isCompleted = completed || pp.isCompleted)
         }
+    }
 
     private def authorizeGame(gameRepo: GameRepo[T], gameId: GameId, callerExternalId: String): IO[Game] =
         requireGame(gameRepo, gameId).flatTap { game =>

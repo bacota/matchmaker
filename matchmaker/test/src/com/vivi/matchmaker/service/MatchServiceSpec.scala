@@ -1517,8 +1517,8 @@ class MatchServiceSpec extends PropertySuite {
         outcome.timeout(30.seconds).unsafeRunSync()
     }
 
-    // The seats, not just the match. A cancelled match is over, so nothing in it is anybody's turn and
-    // no clock in it is running -- which is what the results and forfeit paths already write, and what
+    // The seats, not just the match. A cancelled match is over, so nothing in it is anybody's turn --
+    // which is what the results and forfeit paths already write, and what
     // anything asking "is this seat still in play" now reads instead of joining `match`.
     property("cancelling retires every seat in the match") {
         forAll(genUniqueString, genUniqueString, Generators.genMatchId) { (nickname, externalId, mid) =>
@@ -1535,7 +1535,9 @@ class MatchServiceSpec extends PropertySuite {
                 _ <- matchService.cancel(gameId = game.gameId, matchId = matchId, callerExternalId = externalId)
                 after <- TestSession.resource.use(new ParticipantRepo(_).listForMatch(game.gameId, matchId))
             } yield before.nonEmpty && before.forall((p, _, _) => p.isPending && !p.isCompleted) &&
-                after.forall((p, _, _) => !p.isPending && p.isCompleted && p.due.isEmpty)
+                after.forall((p, _, _) => !p.isPending && p.isCompleted) &&
+                // Each keeps the deadline it had: `due` is never cleared, and `is_pending` says it no longer applies.
+                after.map(_._1.due) == before.map(_._1.due)
             result.timeout(10.seconds).unsafeRunSync()
         }
     }

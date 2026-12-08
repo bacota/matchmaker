@@ -12,6 +12,10 @@ sealed trait Participant {
     def playerId: PlayerId
     def isPending: Boolean
     def isCompleted: Boolean
+
+    /** When this seat's turn runs out, or last ran out: set as a turn begins in a match with a time limit and kept
+      * after it ends. A deadline only while `isPending`.
+      */
     def due: Option[Instant]
 
     /** The role this seat plays. A seat may wait for one while its match's roles are chosen, but a match is not played

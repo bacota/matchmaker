@@ -1888,6 +1888,54 @@ class GameEngineServiceSpec extends PropertySuite {
         }
     }
 
+    // `due` is kept after a turn ends rather than cleared: what says a seat is due is `is_pending`. So a
+    // seat whose turn the engine says is over still has its deadline, and nothing reads it as one.
+    property("a seat whose turn ends keeps its deadline, and is not listed as due") {
+        forAll(genUniqueString, genUniqueString, genUniqueString) { (nickname, externalId, gameExternalId) =>
+            val engine = StubEngine()
+            val services = TestServices.servicesWith(engine = engine)
+            val prevMoveAt = Instant.parse("2031-02-03T04:05:00Z")
+            def report(seat: ParticipantId, isPending: Boolean, prevMoveAt: Option[Instant]): IO[Unit] = IO {
+                engine.status = GameStatusResponse(
+                  isCompleted = false,
+                  participants = List(
+                    EngineParticipantStatus(
+                      participantId = seat.value,
+                      isPending = isPending,
+                      isCompleted = false,
+                      prevMoveAt = prevMoveAt
+                    )
+                  )
+                )
+            }
+            def refresh(started: Match) = services.engine.refresh(
+              gameId = started.gameId,
+              matchId = started.matchId,
+              callerExternalId = externalId
+            )
+            val result = for {
+                fixture <- makeFixture(nickname = nickname, externalId = externalId, gameExternalId = gameExternalId)
+                started <- begin(
+                  fixture = fixture,
+                  terms = challengeFor(fixture = fixture, timeLimit = Some(Duration.ofMinutes(10)))
+                )
+                participants <- participantsOf(started)
+                seat = participants.head.participantId
+                _ <- report(seat = seat, isPending = true, prevMoveAt = Some(prevMoveAt))
+                _ <- refresh(started)
+                _ <- report(seat = seat, isPending = false, prevMoveAt = None)
+                _ <- refresh(started)
+                after <- participantsOf(started)
+                running <- services.matches.running(externalId, GameScope.All).map(_.matches)
+                due <- services.matches.due(externalId, GameScope.All)
+            } yield !after.head.isPending &&
+                after.head.due.contains(prevMoveAt.plusSeconds(600)) &&
+                running.find(_.matchId == started.matchId).exists(row => !row.isPending && row.due.isEmpty) &&
+                !due.exists(_.matchId == started.matchId)
+            result.timeout(15.seconds).unsafeRunSync()
+        }
+    }
+
     // A match with no time limit has no deadline to compute, whatever the engine reports as the
     // start of the turn — there is nothing for the player to run out of.
     property("refresh leaves the due date unset when the match has no time limit") {
@@ -2152,7 +2200,8 @@ class GameEngineServiceSpec extends PropertySuite {
                     results.forall(_.isForfeit) &&
                     loser.exists(r => !r.isWinner && r.rank == 2) &&
                     winner.exists(r => r.isWinner && r.rank == 1) &&
-                    after.forall(p => p.isCompleted && !p.isPending && p.due.isEmpty)
+                    // Each keeps the deadline it had: `due` is never cleared.
+                    after.forall(p => p.isCompleted && !p.isPending)
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }
@@ -2455,9 +2504,9 @@ class GameEngineServiceSpec extends PropertySuite {
                 } yield challenger.isPending &&
                     // Ten minutes less the four already spent, from the moment this turn began.
                     challenger.due.contains(second.plus(Duration.ofMinutes(6))) &&
-                    // Not on the clock, so no deadline at all — their three minutes are spent but only
-                    // count against them once it is their move again.
-                    opponent.due.isEmpty
+                    // Not on the clock: their three minutes are spent but only count against them once it
+                    // is their move again. They keep the deadline of the turn they took, which is not one.
+                    !opponent.isPending
                 result.timeout(15.seconds).unsafeRunSync()
         }
     }

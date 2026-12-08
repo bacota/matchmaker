@@ -456,10 +456,11 @@ class MatchRepo(session: Session[IO]) {
           -- conditions stay, for a seat whose match ended without retiring it.
           WHERE m.start IS NOT NULL AND p.player_id = $playerId AND p.completed_at IS NULL
             AND m.completed_at IS NULL AND NOT m.is_cancelled AND ${SkunkCodecs.inGameScope("p.game_id")}
-          -- Ordered by the caller's own deadline, most urgent first, with NULLS LAST so matches
-          -- with no deadline do not crowd out ones that have one; then by seat, so a match's
+          -- Ordered by the caller's own deadline, most urgent first -- a deadline only while it is their turn, since
+          -- `due` is kept after a turn ends -- with NULLS LAST so matches with no deadline do not crowd out ones
+          -- that have one; then by seat, so a match's
           -- rows arrive together and in a stable order.
-          ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
+          ORDER BY CASE WHEN p.is_pending THEN p.due END ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
             .query(seatRow *: (text.opt *: bool *: bool))
             .map((row, statusUrl, isResultsAskable, hasPlayUrl) =>
                 toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable, hasPlayUrl = hasPlayUrl)
@@ -473,7 +474,7 @@ class MatchRepo(session: Session[IO]) {
           WHERE m.start IS NOT NULL AND p.player_id = $playerId AND p.completed_at IS NULL
             AND m.completed_at IS NULL AND NOT m.is_cancelled AND ${SkunkCodecs.inGameScope("p.game_id")}
             AND (p.game_id, p.match_id) IN (SELECT * FROM unnest(${_int4}, ${_int8}))
-          ORDER BY p.due ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
+          ORDER BY CASE WHEN p.is_pending THEN p.due END ASC NULLS LAST, m.start DESC, m.match_id, seat.participant_id"""
             .query(seatRow *: (text.opt *: bool *: bool))
             .map((row, statusUrl, isResultsAskable, hasPlayUrl) =>
                 toSeatRow(row).copy(statusUrl = statusUrl, isResultsAskable = isResultsAskable, hasPlayUrl = hasPlayUrl)
@@ -886,7 +887,7 @@ class MatchRepo(session: Session[IO]) {
     private val selectClocksFor: Query[(Arr[Int], Arr[Long]), (GameId, MatchId, String, Double, Option[Instant])] =
         sql"""SELECT p.game_id, p.match_id, pl.nickname,
                  EXTRACT(EPOCH FROM (m.time_limit - coalesce(sum(GREATEST(t.taken_at - t.started_at, INTERVAL '0')), INTERVAL '0')))::float8,
-                 p.due
+                 CASE WHEN p.is_pending THEN p.due END
           FROM unnest(${_int4}, ${_int8}) AS k (game_id, match_id)
           JOIN participant p ON p.game_id = k.game_id AND p.match_id = k.match_id
           JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
@@ -894,7 +895,7 @@ class MatchRepo(session: Session[IO]) {
           LEFT JOIN turn t ON t.game_id = p.game_id AND t.participant_id = p.participant_id
           WHERE m.start IS NOT NULL AND m.completed_at IS NULL AND NOT m.is_cancelled
             AND m.time_limit IS NOT NULL AND m.time_limit_kind = 'TOTAL'
-          GROUP BY p.game_id, p.match_id, p.participant_id, pl.nickname, p.due, m.time_limit
+          GROUP BY p.game_id, p.match_id, p.participant_id, pl.nickname, p.is_pending, p.due, m.time_limit
           ORDER BY p.participant_id"""
             .query(gameId *: matchId *: text *: float8 *: instant.opt)
 

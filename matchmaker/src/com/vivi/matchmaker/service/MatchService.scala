@@ -437,7 +437,8 @@ class MatchService(
                   isCancelled = first.isCancelled,
                   isOwner = first.isOwner,
                   start = first.start,
-                  due = first.callerDue,
+                  // `due` is kept after a turn ends, so it is the caller's deadline only while it is their turn.
+                  due = first.callerDue.filter(_ => first.isCallerPending),
                   isPending = first.isCallerPending,
                   participantId = first.callerParticipantId,
                   characterId = first.callerCharacterId,

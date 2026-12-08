@@ -247,7 +247,7 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                               news = MatchNews(
                                 gameName = notice.name,
                                 description = started.description,
-                                due = participant.flatMap(_.due),
+                                due = participant.filter(_.isPending).flatMap(_.due),
                                 // In seat order, which is the order the game was dealt in.
                                 others = seats
                                     .filter(_.player.playerId != seat.player.playerId)

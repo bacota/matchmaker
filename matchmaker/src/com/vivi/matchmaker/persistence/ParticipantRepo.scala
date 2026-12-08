@@ -75,9 +75,9 @@ class ParticipantRepo(session: Session[IO]) {
      * and the API runs in lambdas whose clocks are not the database's and need not agree with each
      * other — a player's turn must not end early or late because of which instance they reached.
      *
-     * `is_pending` on a seat not yet completed is what "it is still their turn" means; `due` is only set while
-     * that is true and the match has a time limit, so a row with a past `due` is exactly a run-out
-     * turn. */
+     * `is_pending` on a seat not yet completed is what "it is still their turn" means; `due` is set when such a
+     * turn begins in a match with a time limit, and kept after it ends, so a past `due` is a run-out turn only
+     * together with `is_pending`. */
     private val selectOverdueForMatch: Query[
       (GameId, MatchId),
       (ParticipantId, GameType, PlayerId, Boolean, Boolean, Option[Instant], Option[GameRoleId], Option[Long])
@@ -166,8 +166,8 @@ class ParticipantRepo(session: Session[IO]) {
 
     /* Every seat in a match, retired at once.
      *
-     * The same three columns the results and forfeit paths write per seat -- turn given up, no
-     * deadline, finished -- because a cancelled match is over in exactly the way those are: nobody is
+     * The same two columns the results and forfeit paths write per seat -- turn given up, finished --
+     * because a cancelled match is over in exactly the way those are: nobody is
      * waiting on anybody, and no clock is running. One statement rather than a read and a write per
      * seat, since there is nothing to decide per seat.
      *
@@ -176,10 +176,11 @@ class ParticipantRepo(session: Session[IO]) {
      *
      * update_date is left to `trg_participant_update_date`, as in `updateParticipant` above. */
     private val completeParticipantsForMatch: Command[(GameId, MatchId)] =
-        sql"""UPDATE participant SET is_pending = false, completed_at = now(), due = NULL
+        // `due` is left as it was: it is never cleared, and `is_pending` is what says it no longer applies.
+        sql"""UPDATE participant SET is_pending = false, completed_at = now()
           WHERE game_id = $gameId AND match_id = $matchId AND completed_at IS NULL""".command
 
-    /** Retires every seat in a match: nobody's turn, no deadline, finished.
+    /** Retires every seat in a match: nobody's turn, finished.
       *
       * For cancelling, which ends a match without a result. Completion marks its seats seat by seat as it records what
       * each of them scored; a cancellation has nothing to record, so it says the one thing that is true of all of them.
