@@ -18,7 +18,8 @@ package com.vivi.engine
   *
   * Accessibility: a real label beside the box where the width allows, a 16px field, and a count of what is left that is
   * shown on every key near the end but read out, politely, only as it crosses a step: the last 50, 20 and 10
-  * characters, and none left.
+  * characters, none left, and over the limit. No `maxlength`, which counts UTF-16 units where the cap counts code
+  * points: a message over the limit is marked invalid, and cut to it as it is sent.
   */
 object MoveMessage {
 
@@ -53,7 +54,7 @@ object MoveMessage {
     val markup: String =
         s"""<div id="move-message-box" class="move-message" hidden>
     <label for="move-message">Message with your move <span class="move-message-optional">(optional)</span></label>
-    <textarea id="move-message" rows="2" maxlength="$maxLength" aria-describedby="move-message-count"></textarea>
+    <textarea id="move-message" rows="2" aria-describedby="move-message-count"></textarea>
     <p id="move-message-count" class="move-message-count" aria-hidden="true"></p>
     <p id="move-message-spoken" class="move-message-spoken" aria-live="polite"></p>
   </div>"""
@@ -84,14 +85,18 @@ object MoveMessage {
   function moveMessageLeft() { return $maxLength - Array.from(moveMessageField.value.trim()).length; }
   function countMoveMessage() {
     const left = moveMessageLeft();
+    const said = left < 0 ? -left + " characters too many" : left + " characters left";
     // Shown near the end, on every key, but hidden from a screen reader, which is told below.
-    const text = left <= 50 ? left + " characters left" : "";
+    const text = left <= 50 ? said : "";
     if (moveMessageCount.textContent !== text) moveMessageCount.textContent = text;
+    // No `maxlength`, which counts UTF-16 units and would stop a message with emoji in it short of 0: over the limit,
+    // the box is marked invalid and the count says by how much, and `clean` cuts what is sent.
+    moveMessageField.setAttribute("aria-invalid", left < 0 ? "true" : "false");
     // Read out only as the count crosses into a step, so that it is not said on every key.
-    const step = [50, 20, 10, 0].filter(at => left <= at).pop();
+    const step = left < 0 ? -1 : [50, 20, 10, 0].filter(at => left <= at).pop();
     if (step !== moveMessageStep) {
       moveMessageStep = step;
-      moveMessageSpoken.textContent = step === undefined ? "" : Math.max(left, 0) + " characters left";
+      moveMessageSpoken.textContent = step === undefined ? "" : said;
     }
   }
   moveMessageField.addEventListener("input", countMoveMessage);

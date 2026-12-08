@@ -260,7 +260,9 @@ object Tournaments {
             }
 
     /* The join dialog's message box, with what is left of its characters once there are few: counted as the server
-     * counts them, by character rather than by UTF-16 unit. */
+     * counts them, by character rather than by UTF-16 unit. No `maxlength`, which counts units and would stop a message
+     * with emoji in it short of the count's 0: a message over the limit is marked invalid and says by how much, and the
+     * server refuses it, saying why. */
     private def messageField(t: Tournament): HtmlElement = {
         val tipId = s"join-${t.tournamentId.value}-message-tip"
         val left = joinMessage.signal.map(m => EntryMessage.maxLength - EntryMessage.length(m.trim)).distinct
@@ -268,17 +270,17 @@ object Tournaments {
           tipField(id = tipId, caption = Labels.competition.joinMessage, text = Tips.competition.joinMessage)(
             textArea(
               rows := 3,
-              maxLength := EntryMessage.maxLength,
+              aria.invalid <-- left.map(n => (n < 0).toString),
               controlled(value <-- joinMessage.signal, onInput.mapToValue --> joinMessage.writer)
             )
           ),
           // Shown near the end, on every key, but not read out: a screen reader is told only as the count crosses
-          // one of `EntryMessage.spokenAt`'s steps, by the region below. Not among what describes the box: `tipField`
-          // names its tip there, and the region speaks for itself.
+          // one of `spokenCount`'s steps, by the region below. Not among what describes the box: `tipField` names its
+          // tip there, and the region speaks for itself.
           p(
             cls := "message-count",
             aria.hidden := true,
-            child.text <-- left.map(n => if (n <= 50) Labels.competition.messageLeft(left = n.toString) else "")
+            child.text <-- left.map(n => if (n <= 50) countSaid(n) else "")
           ),
           // Mounted before it has anything to say, so that what it then says is announced.
           p(
@@ -290,22 +292,23 @@ object Tournaments {
     }
 
     /* What the message box's live region says: the count as it crosses into one of the steps -- the last 50, 20 and
-     * 10 characters, and none left -- and nothing above the first; unchanged while it stays within a step, so that it
-     * is not read out on every key. */
+     * 10 characters, none left, and over the limit -- and nothing above the first; unchanged while it stays within a
+     * step, so that it is not read out on every key. */
     private def spokenCount(left: Signal[Int]): Signal[String] = {
-        val steps = Seq(50, 20, 10, 0)
-        def step(n: Int): Option[Int] = steps.filter(n <= _).lastOption
+        def step(n: Int): Option[Int] = if (n < 0) Some(-1) else Seq(50, 20, 10, 0).filter(n <= _).lastOption
+        def said(n: Int): String = step(n).fold("")(_ => countSaid(n))
         left
-            .scanLeft(n => (step(n), said(n, step(n)))) { case ((was, text), n) =>
+            .scanLeft(n => (step(n), said(n))) { case ((was, text), n) =>
                 val now = step(n)
-                if (now == was) (was, text) else (now, said(n, now))
+                if (now == was) (was, text) else (now, said(n))
             }
             .map(_._2)
             .distinct
     }
 
-    private def said(n: Int, step: Option[Int]): String =
-        step.fold("")(_ => Labels.competition.messageLeft(left = n.max(0).toString))
+    private def countSaid(left: Int): String =
+        if (left < 0) Labels.competition.messageOver(over = (-left).toString)
+        else Labels.competition.messageLeft(left = left.toString)
 
     /* The entry made from the join dialog, with its message and, from the preferences form, its preferences, in one
      * request, so that both are in before the entry can start the challenge. Its answer carries the competition's page,
