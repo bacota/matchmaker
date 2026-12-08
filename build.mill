@@ -591,7 +591,7 @@ object engines extends Module {
       * 0.4.0 brings `CreateGameResponse.forfeitUrl` and `ForfeitRequest`: where matchmaker tells an engine it has ended
       * a match by forfeit, and what it says.
       */
-    def publishVersion = "0.4.0"
+    def publishVersion = "0.5.0"
 
     def pomSettings = PomSettings(
       description = "What every vivi game engine shares: the Lambda event, signed HTTP, DynamoDB, S3, sign-in",
