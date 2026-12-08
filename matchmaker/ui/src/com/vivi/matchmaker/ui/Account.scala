@@ -393,10 +393,18 @@ object Account {
               p(cls := "empty", "Email and password are managed by the sign-in service, which is not in use locally.")
           // An account that exists only through Google has no password to change, and Google's address is written
           // over the pool's at every sign-in (terraform/modules/api/cognito.tf), so a change here would not last.
-          else if (Auth.isExternalOnly)
-              p(cls := "empty", "You sign in with Google, so your email address and password are managed there.")
+          // Followed rather than read once: a tab resumed from the kept session has no ID token to tell by until its
+          // first refresh, and offers neither until then.
           else
-              div(emailForm, passwordForm),
+              div(child <-- Auth.account.map {
+                  case AccountKind.Unknown => emptyNode
+                  case AccountKind.ExternalOnly =>
+                      p(
+                        cls := "empty",
+                        "You sign in with Google, so your email address and password are managed there."
+                      )
+                  case AccountKind.Native => div(emailForm, passwordForm)
+              }),
           div(
             cls := "alternatives",
             button(tpe := "button", cls := "link", Buttons.app.close, onClick --> (_ => closeToTrigger()))

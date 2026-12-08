@@ -7,6 +7,7 @@ import scala.scalajs.js
 import scala.util.{Failure, Success, Try}
 import org.scalajs.dom
 import org.scalajs.dom.{HttpMethod, RequestInit, URLSearchParams}
+import com.raquo.laminar.api.L.{Signal, Var}
 import com.vivi.matchmaker.api.Json
 import com.vivi.matchmaker.model.{GameId, WebUrl}
 
@@ -82,12 +83,29 @@ object Auth {
       */
     def email: Option[String] = storedIdToken.flatMap(claimOf(_, "email"))
 
-    /** Whether this session's account exists only through an external provider (Google), with no password of its own
-      * and an address the provider owns — so the account panel offers neither form. See `isExternalOnly(token)`.
+    /** What kind of account the tab's session is for, as its stored ID token says, kept current as the token changes.
       *
-      * Read from the stored ID token whether or not it has expired, like `email`.
+      * `Unknown` while the tab holds no ID token: a tab resumed from the kept session has only a refresh token until
+      * its first refresh, and the token is what says whether the account exists only through Google (`isExternalOnly`),
+      * and its address (`email`). A view that read that at mount would decide wrongly for good, so the account panel
+      * follows this instead, and offers its email and password forms only to `Native`. Distinct, so the hourly refresh,
+      * which stores a new token for the same account, does not rebuild what follows it.
       */
-    def isExternalOnly: Boolean = storedIdToken.exists(isExternalOnly)
+    def account: Signal[AccountKind] = heldIdToken.signal.map(accountOf).distinct
+
+    /** The kind of account a stored ID token, or none, is for. */
+    private[ui] def accountOf(idToken: Option[String]): AccountKind = idToken match {
+        case None                                 => AccountKind.Unknown
+        case Some(token) if isExternalOnly(token) => AccountKind.ExternalOnly
+        case Some(_)                              => AccountKind.Native
+    }
+
+    /** The ID token stored in this tab, expired or not, as a signal: set wherever the token is written or cleared.
+      * Lazy, so that `Auth`'s pure parts can be used where there is no `sessionStorage`, as in the tests.
+      */
+    private lazy val heldIdToken: Var[Option[String]] = Var(storedIdToken)
+
+    private def idTokenChanged(): Unit = heldIdToken.set(storedIdToken)
 
     /** Whether `token` is a federated user's own.
       *
@@ -459,6 +477,7 @@ object Auth {
         tokens.accessToken.foreach(token => dom.window.sessionStorage.setItem(AccessKey, token))
         // Absent on a refresh, where the token already stored is still the right one.
         tokens.refreshToken.foreach(token => dom.window.sessionStorage.setItem(RefreshKey, token))
+        idTokenChanged()
     }
 
     /** Ends the session, here and at Cognito.
@@ -506,6 +525,7 @@ object Auth {
         dom.window.sessionStorage.removeItem(VerifierKey)
         dom.window.sessionStorage.removeItem(StateKey)
         KeptSession.tab.remove(KeptSession.KeepKey)
+        idTokenChanged()
     }
 
     /** Completes a sign-in if this page load is Cognito's redirect back.
@@ -615,6 +635,7 @@ object Auth {
         val refresh = Try(ujson.read(body)("refresh_token").str).toOption
         refresh.foreach(token => dom.window.sessionStorage.setItem(RefreshKey, token))
         KeptSession.signedIn(refreshToken = refresh, isKept = isKept, browser = KeptSession.browser)
+        idTokenChanged()
     }
 
     private def idTokenOf(body: String): Try[String] =
@@ -672,4 +693,17 @@ object Auth {
     /** Drops the query string without reloading, leaving the address bar clean. */
     private def stripQuery(): Unit =
         dom.window.history.replaceState((), "", dom.window.location.pathname)
+}
+
+/** What kind of account a session is for, as far as its ID token says: see [[Auth.account]]. */
+enum AccountKind {
+
+    /** The tab holds no ID token yet, so cannot tell. */
+    case Unknown
+
+    /** An account with a password of its own and an address the player can change. */
+    case Native
+
+    /** An account that exists only through Google: no password, and an address Google owns. */
+    case ExternalOnly
 }

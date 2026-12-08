@@ -87,6 +87,16 @@ class AuthClaimsSpec extends FunSuite {
         assert(!Auth.isExternalOnly("not-a-jwt"))
     }
 
+    // What the account panel offers follows from this: with no ID token yet, as in a tab resumed from the kept
+    // session before its first refresh, it cannot tell, and offers neither form.
+    test("a session's account is unknown with no ID token, and otherwise native or Google-only as the token says") {
+        val native = token("""{"sub":"s-1","cognito:username":"0f8e-uuid"}""")
+        val google = token(s"""{"sub":"s-2","cognito:username":"google_1234567890","identities":$googleIdentity}""")
+        assertEquals(Auth.accountOf(None), AccountKind.Unknown)
+        assertEquals(Auth.accountOf(Some(native)), AccountKind.Native)
+        assertEquals(Auth.accountOf(Some(google)), AccountKind.ExternalOnly)
+    }
+
     // The authorize query every hosted round trip sends: PKCE, state, and the scope that lets the account panel work.
     test("the hosted query asks for the admin scope and adds what it is given, after the rest") {
         val query = Auth.hostedQuery(
