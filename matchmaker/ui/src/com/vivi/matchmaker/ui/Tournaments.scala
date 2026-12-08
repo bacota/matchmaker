@@ -265,18 +265,28 @@ object Tournaments {
      * server refuses it, saying why. */
     private def messageField(t: Tournament): HtmlElement = {
         val tipId = s"join-${t.tournamentId.value}-message-tip"
+        val overId = s"join-${t.tournamentId.value}-message-over"
         val left = joinMessage.signal.map(m => EntryMessage.maxLength - EntryMessage.length(m.trim)).distinct
+        val box = textArea(
+          rows := 3,
+          aria.invalid <-- left.map(n => (n < 0).toString),
+          controlled(value <-- joinMessage.signal, onInput.mapToValue --> joinMessage.writer)
+        )
+        val field =
+            tipField(id = tipId, caption = Labels.competition.joinMessage, text = Tips.competition.joinMessage)(box)
+        // After `tipField`, which points the box at its tip alone: the box is described by its tip and by why it is
+        // invalid, so that coming back to it says why.
+        box.amend(aria.describedBy := (if (Tips.competition.joinMessage.nonEmpty) s"$tipId $overId" else overId))
         div(
-          tipField(id = tipId, caption = Labels.competition.joinMessage, text = Tips.competition.joinMessage)(
-            textArea(
-              rows := 3,
-              aria.invalid <-- left.map(n => (n < 0).toString),
-              controlled(value <-- joinMessage.signal, onInput.mapToValue --> joinMessage.writer)
-            )
+          field,
+          // Why the box is invalid, while it is, for the box's description: not live, as the region below announces it.
+          span(
+            idAttr := overId,
+            cls := "sr-only",
+            child.text <-- left.map(n => if (n < 0) countSaid(n) else "")
           ),
           // Shown near the end, on every key, but not read out: a screen reader is told only as the count crosses
-          // one of `spokenCount`'s steps, by the region below. Not among what describes the box: `tipField` names its
-          // tip there, and the region speaks for itself.
+          // one of `spokenCount`'s steps, by the region below, and why the box is invalid by the line above.
           p(
             cls := "message-count",
             aria.hidden := true,
