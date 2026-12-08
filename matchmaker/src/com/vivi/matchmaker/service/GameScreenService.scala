@@ -93,7 +93,7 @@ class GameScreenService[T](
                 .map(Option(_))
                 // No rating yet is something the screen says, not a failure; every other error still is one.
                 .recover { case NotFoundError(message) if message == ErrorText.rating.none => None }
-            watchable <- matches.ongoing(callerExternalId = callerExternalId, gameId = gameId, page = 0)
+            watchable <- matches.ongoingFor(caller = caller, gameId = gameId, page = 0)
         } yield GameScreenSections(
           due = due,
           running = running,

@@ -24,6 +24,7 @@ import com.vivi.matchmaker.model.{
     OwedMatch,
     RunningMatches,
     ParticipantResult,
+    Player,
     PlayerClock,
     PlayerId,
     PublicPlayer,
@@ -265,25 +266,41 @@ class MatchService(
       * One more than a page is read, to say whether there is another.
       */
     def ongoing(callerExternalId: String, gameId: GameId, page: Int): IO[OngoingMatches] =
-        // Capped so that the offset and the one row past the page are still numbers.
+        checkOngoingPage(page) >>
+            forRegistered(callerExternalId)(repo => ongoingRows(repo = repo, gameId = gameId, page = page))
+                .flatMap(ongoingPage)
+
+    /** [[ongoing]] for a caller already resolved, as the game screen has done before it asks: the same page, without
+      * looking the caller up again in a session of its own.
+      */
+    def ongoingFor(caller: Player, gameId: GameId, page: Int): IO[OngoingMatches] =
+        checkOngoingPage(page) >>
+            sessionPool
+                .use(session => ongoingRows(repo = Repos(session).matches, gameId = gameId, page = page))
+                .flatMap(ongoingPage)
+
+    // Capped so that the offset and the one row past the page are still numbers.
+    private def checkOngoingPage(page: Int): IO[Unit] =
         IO.raiseWhen(page < 0 || page >= Int.MaxValue / OngoingMatches.pageSize - 1)(
           ValidationError(ErrorText.matches.noSuchPage(page.toString))
-        ) >>
-            forRegistered(callerExternalId)(repo =>
-                repo
-                    .listPublicActiveForGame(
-                      game = gameId,
-                      offset = page * OngoingMatches.pageSize,
-                      limit = OngoingMatches.pageSize + 1
-                    )
-                    .flatMap(summarised(repo, _))
-            ).flatMap(viewed)
-                .map(found =>
-                    OngoingMatches(
-                      matches = found.take(OngoingMatches.pageSize),
-                      hasMore = found.sizeIs > OngoingMatches.pageSize
-                    )
-                )
+        )
+
+    private def ongoingRows(repo: MatchRepo, gameId: GameId, page: Int): IO[List[MatchSummary]] =
+        repo
+            .listPublicActiveForGame(
+              game = gameId,
+              offset = page * OngoingMatches.pageSize,
+              limit = OngoingMatches.pageSize + 1
+            )
+            .flatMap(summarised(repo, _))
+
+    private def ongoingPage(summaries: List[MatchSummary]): IO[OngoingMatches] =
+        viewed(summaries).map(found =>
+            OngoingMatches(
+              matches = found.take(OngoingMatches.pageSize),
+              hasMore = found.sizeIs > OngoingMatches.pageSize
+            )
+        )
 
     /** One window of the public matches a character has finished, as [[publicCompleted]] is of a player's. */
     def characterCompleted(
