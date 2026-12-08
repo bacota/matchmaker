@@ -152,7 +152,7 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
         assertEquals(after.tab.get(RefreshKey), Some("mine"))
     }
 
-    test("a handed session replaces a resumed one and is never kept") {
+    test("a handed session is stored, and never kept, whatever the browser keeps") {
         val handed = idToken(""""sub":"s-2"""")
         val after = load(
           browser = Map(KeptKey -> "kept"),
@@ -162,6 +162,13 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
         assertEquals(after.tab.get(RefreshKey), Some("handed-rt"))
         assertEquals(after.browser.get(KeptKey), Some("kept"))
         assert(!after.browserWrites.exists(_._2 == "handed-rt"), after.browserWrites.toString)
+    }
+
+    test("a tab opened by a hand-off does not start from the kept session, so a failed one leaves it signed out") {
+        val after = load(browser = Map(KeptKey -> "someone-elses"), handOff = Some("{}"))
+        assertEquals(after.tab, Map.empty[String, String])
+        assertEquals(after.browser.get(KeptKey), Some("someone-elses"))
+        assert(after.form.contains("""class="problem""""), after.form)
     }
 
     test("a ticked sign-in on the form keeps its token, and the box is unticked after") {

@@ -380,9 +380,18 @@ ${authScript(Some(login))}
   }
 
   /* Before anything reads the session: a tab with none of its own starts from the one this browser
-   * keeps. A hand-off arriving below replaces it as it replaces any session; the tab holds no ID
-   * token yet, so `isSwitchAgreed` does not ask. */
-  kept.resume();
+   * keeps -- unless it was opened by a hand-off (`takeHandOff`). That tab is for the player who
+   * followed the link, and the kept session may be somebody else's, ticked on this engine's form
+   * earlier: resumed, it would sign the tab in as them when the hand-off fails, with the board
+   * loading in their name and the form saying why the hand-off failed not shown. Without it a
+   * failed hand-off leaves the tab signed out, with the form and its message. */
+  if (!handOffCode()) kept.resume();
+
+  /* The one-time code in the address's fragment (`#handoff=CODE`), or null. */
+  function handOffCode() {
+    if (!location.hash) return null;
+    return new URLSearchParams(location.hash.substring(1)).get("handoff");
+  }
 
   /* Signing out drops the session, forgets the one this browser keeps, tells the other tabs of the
    * same sign-in, revokes the refresh token at Cognito, and loads the page again, which then offers
@@ -443,8 +452,7 @@ ${authScript(Some(login))}
    * already signed in as someone else asks before switching, and `renderSignedInAs` says whose
    * account this is. */
   (function takeHandOff() {
-    if (!location.hash) return;
-    const code = new URLSearchParams(location.hash.substring(1)).get("handoff");
+    const code = handOffCode();
     if (!code) return;
     history.replaceState(history.state, "", location.pathname + location.search);
     handingOff = redeemHandOff(code).finally(() => { handingOff = null; renderSignedInAs(); });
