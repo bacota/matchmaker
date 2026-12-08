@@ -1936,6 +1936,51 @@ class GameEngineServiceSpec extends PropertySuite {
         }
     }
 
+    // The deadline kept from a seat's last turn is not carried into its next: an engine may report a seat pending with
+    // no time its turn began, and the last turn's deadline, read as this one's, would forfeit it as soon as it passed.
+    property("a seat whose turn begins with no start time has no deadline, not its last turn's") {
+        forAll(genUniqueString, genUniqueString, genUniqueString) { (nickname, externalId, gameExternalId) =>
+            val engine = StubEngine()
+            val services = TestServices.servicesWith(engine = engine)
+            val prevMoveAt = Instant.parse("2031-02-03T04:05:00Z")
+            def report(seat: ParticipantId, isPending: Boolean, prevMoveAt: Option[Instant]): IO[Unit] = IO {
+                engine.status = GameStatusResponse(
+                  isCompleted = false,
+                  participants = List(
+                    EngineParticipantStatus(
+                      participantId = seat.value,
+                      isPending = isPending,
+                      isCompleted = false,
+                      prevMoveAt = prevMoveAt
+                    )
+                  )
+                )
+            }
+            def refresh(started: Match) = services.engine.refresh(
+              gameId = started.gameId,
+              matchId = started.matchId,
+              callerExternalId = externalId
+            )
+            val result = for {
+                fixture <- makeFixture(nickname = nickname, externalId = externalId, gameExternalId = gameExternalId)
+                started <- begin(
+                  fixture = fixture,
+                  terms = challengeFor(fixture = fixture, timeLimit = Some(Duration.ofMinutes(10)))
+                )
+                participants <- participantsOf(started)
+                seat = participants.head.participantId
+                _ <- report(seat = seat, isPending = true, prevMoveAt = Some(prevMoveAt))
+                _ <- refresh(started)
+                _ <- report(seat = seat, isPending = false, prevMoveAt = None)
+                _ <- refresh(started)
+                _ <- report(seat = seat, isPending = true, prevMoveAt = None)
+                _ <- refresh(started)
+                after <- participantsOf(started)
+            } yield after.head.isPending && after.head.due.isEmpty
+            result.timeout(15.seconds).unsafeRunSync()
+        }
+    }
+
     // A match with no time limit has no deadline to compute, whatever the engine reports as the
     // start of the turn — there is nothing for the player to run out of.
     property("refresh leaves the due date unset when the match has no time limit") {

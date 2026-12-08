@@ -1236,9 +1236,11 @@ class GameEngineService[T](
         due: Option[Instant],
         completed: Boolean = false
     ): Participant = {
-        // `due` is written but never cleared: a seat whose turn has ended keeps the deadline it last had. What says
-        // whether it is due is `is_pending`, which every reader of `due` checks.
-        val kept = due.orElse(p.due)
+        // `due` is not cleared as a turn ends: a seat whose turn has ended keeps the deadline it last had. What says
+        // whether it is due is `is_pending`, which every reader of `due` checks. So a seat whose turn has begun takes
+        // the deadline it was given, none included: kept from its last turn, one that has passed would be read as this
+        // turn's, and the seat forfeited the moment an engine reported it pending with no time its turn began.
+        val kept = if (pending) due else due.orElse(p.due)
         p match {
             case cp: CharacterParticipant =>
                 cp.copy(isPending = pending, due = kept, isCompleted = completed || cp.isCompleted)
