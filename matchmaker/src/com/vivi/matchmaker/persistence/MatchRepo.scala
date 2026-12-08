@@ -767,19 +767,21 @@ class MatchRepo(session: Session[IO]) {
     private val characterIdOf = SkunkIdCodecs.characterId
 
     /* A page of the public matches a character has played or is playing, whoever owned it for each, by its seat's
-     * (completed_at, due) descending as a player's are: the list on its page, under the same rule as a player's, and written out for the same
-     * reason. `p` is the character's seat, so everything caller-relative is relative to it. The page is picked from its
-     * seats alone, from `character_participant` by its index on (game_id, character_id), and every seat of each match
-     * joined to it after, so the LIMIT counts matches, not seats. */
+     * (completed_at, due) descending as a player's are: the list on its page, under the same rule as a player's, and
+     * written out for the same reason. `p` is the character's seat, so everything caller-relative is relative to it.
+     * The page is picked from its seats alone, from `character_participant`, which carries a copy of its seat's
+     * (completed_at, due) for this (V43): a backward scan of `character_participant_character_completed_due`, led by
+     * the character, is this order and stops after the page. Every seat of each match is joined to it after, so the
+     * LIMIT counts matches, not seats. */
     private val selectPublicForCharacter: Query[(GameId, CharacterId, Int, Int), MatchSeatRow] =
         sql"""WITH shown AS (
-            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn, p.completed_at, p.due
+            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn, cp.completed_at, cp.due
             FROM character_participant cp
             JOIN participant p ON p.game_id = cp.game_id AND p.participant_id = cp.participant_id
             JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
             WHERE m.start IS NOT NULL AND cp.game_id = $gameId AND cp.character_id = $characterIdOf
               AND m.is_public AND NOT m.is_cancelled
-            ORDER BY p.completed_at DESC, p.due DESC, m.match_id
+            ORDER BY cp.completed_at DESC, cp.due DESC, m.match_id
             LIMIT $int4 OFFSET $int4
           )
           SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,

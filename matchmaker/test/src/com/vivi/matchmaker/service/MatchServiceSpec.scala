@@ -698,6 +698,61 @@ class MatchServiceSpec extends PropertySuite {
         assert(refused.left.exists(_.isInstanceOf[ValidationError]), refused)
     }
 
+    // The order is read from the copy of each seat's (completed_at, due) on `character_participant` (V43), which the
+    // database keeps: taken from the seat as the character's seat is written, and followed as the seat changes.
+    test("a character's page follows its seats' completion, as each is written and as it changes") {
+        val unique = genUniqueString.sample.get
+        val now = Instant.now()
+        val (character, game, running, earlier, later, copied) = run(TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = unique, externalId = unique)
+                (player, game, character) = prepared
+                made <- List.fill(3)(Generators.newMatchId()).traverse { mid =>
+                    addMatch(
+                      session = session,
+                      player = player,
+                      game = game,
+                      character = character,
+                      mid = mid,
+                      completedAt = None,
+                      pending = true,
+                      isPublic = true
+                    )
+                }
+                running = made(0)
+                earlier = made(1)
+                later = made(2)
+                _ <- finishedAt(session = session, gameId = game.gameId, matchId = earlier, at = now.minusSeconds(7200))
+                _ <- finishedAt(session = session, gameId = game.gameId, matchId = later, at = now.minusSeconds(3600))
+                copied <- session
+                    .execute(
+                      sql"""SELECT cp.due FROM character_participant cp
+                            JOIN participant p ON p.game_id = cp.game_id AND p.participant_id = cp.participant_id
+                            WHERE p.game_id = $int4 AND p.match_id = $int8""".query(SkunkCodecs.instant.opt)
+                    )((game.gameId.value, running.value))
+            } yield (character, game, running, earlier, later, copied)
+        })
+        def listed() =
+            run(
+              matchService.characterPublic(
+                callerExternalId = unique,
+                gameId = game.gameId,
+                characterId = character.characterId,
+                page = 0
+              )
+            ).matches.map(_.matchId)
+
+        // The seat's deadline, written with it, is on the character's seat from the start.
+        assertEquals(copied, List(Some(Instant.ofEpochSecond(2000))))
+        // Running first, then the most recently finished.
+        assertEquals(listed(), List(running, later, earlier))
+        // Finished again, later than the other: it moves up.
+        run(TestSession.resource.use { session =>
+            finishedAt(session = session, gameId = game.gameId, matchId = earlier, at = now)
+        })
+        assertEquals(listed(), List(running, earlier, later))
+    }
+
     test("a character's page lists its public matches, naming each opposing character and who owned it then") {
         val unique = genUniqueString.sample.get
         val rival = s"r-$unique"
