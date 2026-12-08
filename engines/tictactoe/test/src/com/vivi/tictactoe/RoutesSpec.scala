@@ -98,7 +98,9 @@ class RoutesSpec extends FunSuite {
         val (routes, _, _) = fixture()
         val page = get(routes = routes, path = "/matches/m-9/play", query = as("sub-alice")).body
         assert(page.contains("""<textarea id="move-message""""), page)
-        assert(page.contains("message: moveMessage()"))
+        assert(page.contains("const sent = moveMessage();"))
+        assert(page.contains("message: sent"))
+        assert(page.contains("clearMoveMessage(sent);"))
     }
 
     test("a refused move answers with the reason and leaves the board alone") {

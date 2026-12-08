@@ -8,7 +8,8 @@ package com.vivi.engine
   *   1. its move body gains `message: Option[String] = None`;
   *   1. its route passes that to [[GameEngine.applyMove]]'s `message`;
   *   1. its play page puts [[markup]] by the board, [[css]] among its styles and [[script]] in its script, sends
-  *      `message: moveMessage()` with each move, calls `clearMoveMessage()` once a move is accepted, and calls
+  *      `message: sent` with each move, `sent` being `moveMessage()` read once as the move goes out, calls
+  *      `clearMoveMessage(sent)` once a move is accepted, and calls
   *      `showMoveMessage(state, me)` from `render()`;
   *   1. its README's Security section says it collects this text and passes it on.
   *
@@ -67,7 +68,7 @@ object MoveMessage {
   .move-message textarea:focus-visible { outline: 3px solid seagreen; outline-offset: 1px; }
   .move-message-count { flex: 1 0 100%; margin: 0; font-size: .875rem; opacity: .75; min-height: 1.25rem; }"""
 
-    /** `moveMessage()`, `clearMoveMessage()` and `showMoveMessage(state, me)`. */
+    /** `moveMessage()`, `clearMoveMessage(sent)` and `showMoveMessage(state, me)`. */
     val script: String =
         s"""  /* The message with a move; see MoveMessage. */
   const moveMessageBox = document.getElementById("move-message-box");
@@ -87,8 +88,14 @@ object MoveMessage {
     const text = moveMessageField.value.trim();
     return text ? text : undefined;
   }
-  /* After a move is accepted, so that the next one starts empty. A refused move keeps what was written. */
-  function clearMoveMessage() { moveMessageField.value = ""; countMoveMessage(); }
+  /* After a move is accepted, so that the next one starts empty: only if the box still holds `sent`, what went with
+   * the move. The box stays on screen while the move is out, so the player may have started the next message, or
+   * changed this one, meanwhile; that is kept. A refused move keeps what was written. */
+  function clearMoveMessage(sent) {
+    if (moveMessage() !== sent) return;
+    moveMessageField.value = "";
+    countMoveMessage();
+  }
   /* Offered to a seated player of a match still being played that is not live: a live match sends matchmaker no
    * moves, so there would be nothing to carry the message. Not on the public board, where `me` is absent. Never hidden
    * while it has the focus, which would drop it to the page. */
