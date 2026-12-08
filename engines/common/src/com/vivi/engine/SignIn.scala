@@ -745,8 +745,12 @@ ${authScript(Some(login))}
         "<form><h2>" + ${jsString(escape(Headings.signIn.signIn))} + "</h2>" +
         field("si-email", "email", "username", "Email", signInEmail) +
         field("si-password", "password", "current-password", "Password", signInPassword) +
-        '<label class="keep"><input id="si-keep" type="checkbox"' + (signInKeep ? " checked" : "") +
-        "> Keep me signed in</label>" +
+        // What the box does, and when to leave it alone, as matchmaker's form says it in a tip. Here
+        // beside the box, since this page has no tips; the box is described by it.
+        '<label class="keep"><input id="si-keep" type="checkbox" aria-describedby="si-keep-hint"' +
+        (signInKeep ? " checked" : "") + "> Keep me signed in</label>" +
+        '<p id="si-keep-hint" class="hint">Stay signed in on this browser after you close it. ' +
+        "Leave it unticked on a computer other people use.</p>" +
         '<button type="submit" id="si-submit"' + off + ">" + ${jsString(escape(Buttons.signIn.signIn))} + "</button>" +
         '<div class="alternatives">' +
         // The passwordless route, kept but not put first — which is the whole reason this form
@@ -1006,6 +1010,8 @@ object SignIn {
                   font-size: 16px; cursor: pointer; }
   #signin label.keep input { width: 1.25rem; height: 1.25rem; min-height: 0; margin: 0; padding: 0; flex: none; }
   #signin label.keep input:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+  /* Its hint, drawn up under the box it is about. */
+  #signin .hint { margin: -.5rem 0 .75rem; }
   #signin button:disabled, #signin button[aria-disabled="true"] { opacity: .45; cursor: default; }
   #signin .problem { color: var(--error); font-size: .875rem; margin-bottom: .5rem; }
   /* "Sign in with Google": Google's branding guidelines, not the page's look -- light scheme, or

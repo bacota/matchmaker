@@ -94,10 +94,20 @@ console.log(JSON.stringify({ html: box.innerHTML }));
         assert(SignIn.googleButton.contains(s"<span>${HtmlText.escape(Buttons.signIn.google)}</span>"))
     }
 
+    test("Keep me signed in is described by a hint saying to leave it unticked on a shared computer") {
+        val form = drawn(setUp = "")
+        assert(form.contains("""aria-describedby="si-keep-hint""""), form)
+        assert(form.contains("""<p id="si-keep-hint" class="hint">"""), form)
+        assert(form.contains("Leave it unticked on a computer other people use."), form)
+    }
+
     test("Keep me signed in is drawn on the first step only, and a tick survives a re-render") {
         assert(drawn(setUp = "").contains("""id="si-keep""""))
-        assert(!drawn(setUp = "").contains("""id="si-keep" type="checkbox" checked"""))
-        assert(drawn(setUp = "signInKeep = true;").contains("""id="si-keep" type="checkbox" checked"""))
+        assert(!drawn(setUp = "").contains("""id="si-keep" type="checkbox" aria-describedby="si-keep-hint" checked"""))
+        assert(
+          drawn(setUp = "signInKeep = true;")
+              .contains("""id="si-keep" type="checkbox" aria-describedby="si-keep-hint" checked""")
+        )
         assert(!drawn(setUp = """stage = { kind: "code", deliveredTo: "a@x.io" };""").contains("si-keep"))
     }
 }
