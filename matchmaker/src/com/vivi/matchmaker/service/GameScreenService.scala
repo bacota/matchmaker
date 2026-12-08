@@ -15,7 +15,7 @@ import com.vivi.matchmaker.model._
   * `history` is the caller's completed list in the game, a window with its matches' result rows. `allTournamentModels`
   * is there only for a caller who administers the game, the one reader of the formats panel it feeds. `standing` is the
   * caller's own overall rating, `None` when they have none in the game, and `leaderboard` the overall board's first
-  * page.
+  * page. `ongoing` is the first page of the game's public matches still being played, anybody's.
   */
 case class GameScreenSections[T](
     due: List[MatchSummary],
@@ -30,7 +30,8 @@ case class GameScreenSections[T](
     admins: List[GameAdmin],
     barredGames: List[GameId],
     leaderboard: Leaderboard,
-    standing: Option[EloRating]
+    standing: Option[EloRating],
+    ongoing: OngoingMatches
 )
 
 /** The game screen's sections in one call: what the screen used to ask for in ten requests, each a gateway and Lambda
@@ -92,6 +93,7 @@ class GameScreenService[T](
                 .map(Option(_))
                 // No rating yet is something the screen says, not a failure; every other error still is one.
                 .recover { case NotFoundError(message) if message == ErrorText.rating.none => None }
+            watchable <- matches.ongoing(callerExternalId = callerExternalId, gameId = gameId, page = 0)
         } yield GameScreenSections(
           due = due,
           running = running,
@@ -105,7 +107,8 @@ class GameScreenService[T](
           admins = admins,
           barredGames = barred,
           leaderboard = board,
-          standing = standing
+          standing = standing,
+          ongoing = watchable
         )
     }
 }

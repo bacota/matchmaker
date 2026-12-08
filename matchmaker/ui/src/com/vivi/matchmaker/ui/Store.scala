@@ -127,6 +127,7 @@ object Store {
         tournamentModelsByGame.set(Map.empty)
         allTournamentModels.set(Seq.empty)
         rankingsByGame.set(Map.empty)
+        ongoingByGame.set(Map.empty)
         tournament.set(None)
         missingTournaments.set(Set.empty)
         // Whoever was about to be invited was being invited by the player who has just gone.
@@ -199,6 +200,8 @@ object Store {
         case AllTournamentModels
         // A game's overall leaderboard's first page and the caller's standing on it, from its screen's request.
         case Rankings(gameId: GameId)
+        // A game's public matches still being played, their first page, from its screen's request.
+        case Ongoing(gameId: GameId)
     }
 
     /* How each list's *latest* answer went: absent until one has come, `true` for an answer that
@@ -322,6 +325,12 @@ object Store {
       * that a section built again does not show the older page.
       */
     val rankingsByGame: Var[Map[GameId, Rankings]] = Var(Map.empty)
+
+    /** Each game's public matches still being played, their first page, as its screen's request brought them, for the
+      * section at the foot of the screen to start from. Its refresh and paging are the section's own, as the
+      * leaderboard's are; a refresh that lands on the first page writes it back here.
+      */
+    val ongoingByGame: Var[Map[GameId, OngoingMatches]] = Var(Map.empty)
 
     /** The tournament whose page is showing: emptied as another is opened, so one tournament's page never shows
       * another's entries while it loads.
@@ -2007,6 +2016,10 @@ object Store {
                 rankingsByGame.update(
                   _.updated(gameId, Rankings(board = screen.leaderboard, standing = screen.standing))
                 )
+          ),
+          Section(
+            fetch = Fetch.Ongoing(gameId),
+            commit = screen => ongoingByGame.update(_.updated(gameId, screen.ongoing))
           )
         )
     }

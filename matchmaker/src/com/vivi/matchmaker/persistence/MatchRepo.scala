@@ -852,6 +852,46 @@ class MatchRepo(session: Session[IO]) {
               AND p.completed_at < $instant AND NOT m.is_cancelled
           )""".query(bool)
 
+    /* A game's public matches still being played, `$int4` of them from the `$int4`th, most recently started first: the
+     * page picked from the match table alone -- in `match_game_listing`'s order, so the index reads only the rows it
+     * keeps -- and every seat of each joined to it after. Nobody's own seat: the list is about the game, not the
+     * caller, so the caller's columns are blank, and every seat is somebody else's. */
+    private val selectPublicActiveForGame: Query[(GameId, Int, Int), MatchSeatRow] =
+        sql"""WITH shown AS (
+            SELECT game_id, match_id FROM match
+            WHERE game_id = $gameId AND (completed_at IS NULL AND NOT is_cancelled) AND start IS NOT NULL AND is_public
+            ORDER BY (completed_at IS NULL AND NOT is_cancelled) DESC, start DESC, match_id
+            LIMIT $int4 OFFSET $int4
+          )
+          SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
+                 FALSE, m.start,
+                 EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
+                 0::int8, NULL::int8, FALSE, NULL::timestamptz,
+                 seat_player.nickname, seat.is_pending, seat.completed_at IS NOT NULL, seat.due,
+                 m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
+                 m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
+                 seat_cp.character_id, seat_char.name
+          FROM shown s
+          JOIN match m ON m.game_id = s.game_id AND m.match_id = s.match_id
+          JOIN game g ON g.game_id = m.game_id
+          JOIN participant seat ON seat.game_id = m.game_id AND seat.match_id = m.match_id
+          -- Outer: a seat whose character had no owner is nobody's, and is still a seat of the match.
+          LEFT JOIN player seat_player ON seat_player.player_id = seat.player_id
+          LEFT JOIN result r ON r.game_id = seat.game_id AND r.participant_id = seat.participant_id
+          LEFT JOIN character_participant seat_cp
+                 ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
+          LEFT JOIN character seat_char
+                 ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
+          ORDER BY m.start DESC, m.match_id, seat.participant_id"""
+            .query(seatRow)
+            .map(toSeatRow)
+
+    /** At most `limit` of the game's public matches still being played, skipping the first `offset`, most recently
+      * started first, one row per seat. Every seat is somebody else's: `callerParticipantId` names none of them.
+      */
+    def listPublicActiveForGame(game: GameId, offset: Int, limit: Int): IO[List[MatchSeatRow]] =
+        session.execute(selectPublicActiveForGame)((game, limit, offset))
+
     /** The public matches a character is in that are still running, one row per seat. */
     def listPublicActiveForCharacter(game: GameId, character: CharacterId): IO[List[MatchSeatRow]] =
         session.execute(selectPublicActiveForCharacter)((game, character)).map(_.map(toSeatRow))

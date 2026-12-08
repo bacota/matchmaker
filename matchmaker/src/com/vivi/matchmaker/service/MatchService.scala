@@ -20,6 +20,7 @@ import com.vivi.matchmaker.model.{
     MatchSummary,
     Opponent,
     OwedChecked,
+    OngoingMatches,
     OwedMatch,
     RunningMatches,
     ParticipantResult,
@@ -258,6 +259,31 @@ class MatchService(
         forRegistered(callerExternalId)(repo =>
             repo.listPublicActiveForCharacter(gameId, characterId).flatMap(summarised(repo, _))
         ).flatMap(viewed)
+
+    /** A page of the game's public matches still being played, from `page` 0, most recently started first: the list
+      * anybody registered may watch them from, under the same rule as [[publicActive]] -- only matches marked public.
+      * One more than a page is read, to say whether there is another.
+      */
+    def ongoing(callerExternalId: String, gameId: GameId, page: Int): IO[OngoingMatches] =
+        // Capped so that the offset and the one row past the page are still numbers.
+        IO.raiseWhen(page < 0 || page >= Int.MaxValue / OngoingMatches.pageSize - 1)(
+          ValidationError(ErrorText.matches.noSuchPage(page.toString))
+        ) >>
+            forRegistered(callerExternalId)(repo =>
+                repo
+                    .listPublicActiveForGame(
+                      game = gameId,
+                      offset = page * OngoingMatches.pageSize,
+                      limit = OngoingMatches.pageSize + 1
+                    )
+                    .flatMap(summarised(repo, _))
+            ).flatMap(viewed)
+                .map(found =>
+                    OngoingMatches(
+                      matches = found.take(OngoingMatches.pageSize),
+                      hasMore = found.sizeIs > OngoingMatches.pageSize
+                    )
+                )
 
     /** One window of the public matches a character has finished, as [[publicCompleted]] is of a player's. */
     def characterCompleted(

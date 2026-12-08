@@ -137,7 +137,9 @@ class MatchServiceSpec extends PropertySuite {
         /* The parameter choices, carried by the match from its tournament. */
         settings: String = "{}",
         /* Who owns the match's tournament, when it is not the player seated in it. */
-        tournamentOwner: Option[PlayerId] = None
+        tournamentOwner: Option[PlayerId] = None,
+        /* When it began, for a test about a list ordered by it. */
+        start: Instant = Instant.ofEpochSecond(1000)
     ): IO[MatchId] =
         for {
             matchId <- IO.pure(mid)
@@ -147,7 +149,7 @@ class MatchServiceSpec extends PropertySuite {
               tournamentId = TournamentId.unassigned,
               description = "description",
               completedAt = completedAt,
-              start = Some(Instant.ofEpochSecond(1000)),
+              start = Some(start),
               timeLimit = None,
               settings = settings,
               isPublic = isPublic,
@@ -519,6 +521,80 @@ class MatchServiceSpec extends PropertySuite {
 
         assertEquals(summary(unique), Some((Seq(rival), Some(MatchOutcome.Won), Some(16))))
         assertEquals(summary(rival), Some((Seq(unique), Some(MatchOutcome.Lost), Some(-16))))
+    }
+
+    /* The list at the foot of a game's screen: everybody's public matches still being played, newest first, a page at a
+     * time. A plain test rather than a property: one case writes more than a page of matches. */
+    test("a game's ongoing list pages its public running matches, newest first, and leaves out the rest") {
+        val externalId = genUniqueString.sample.get
+        val watcherId = genUniqueString.sample.get
+        val result = TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = genUniqueString.sample.get, externalId = externalId)
+                (player, game, character) = prepared
+                // One more than a page, each begun a minute after the last.
+                shownIds <- (1 to OngoingMatches.pageSize + 1).toList.traverse(i =>
+                    addMatch(
+                      session = session,
+                      player = player,
+                      game = game,
+                      character = character,
+                      mid = Generators.newMatchId(),
+                      completedAt = None,
+                      pending = i % 2 == 0,
+                      isPublic = true,
+                      publicUrl = Some(s"https://engine.example/watch/$i"),
+                      start = Instant.ofEpochSecond(100000L + 60L * i)
+                    )
+                )
+                // Newer than all of them, and never listed: private, and finished.
+                _ <- addMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  mid = Generators.newMatchId(),
+                  completedAt = None,
+                  pending = true,
+                  start = Instant.ofEpochSecond(900000L)
+                )
+                _ <- addMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  mid = Generators.newMatchId(),
+                  completedAt = Some(Instant.ofEpochSecond(950000L)),
+                  pending = false,
+                  isPublic = true,
+                  start = Instant.ofEpochSecond(900000L)
+                )
+                // Read by somebody who plays in none of them.
+                _ <- registrationService.register(nickname = watcherId, externalId = watcherId)
+                first <- matchService.ongoing(callerExternalId = watcherId, gameId = game.gameId, page = 0)
+                second <- matchService.ongoing(callerExternalId = watcherId, gameId = game.gameId, page = 1)
+            } yield (player, shownIds.reverse, first, second)
+        }
+        val (player, newestFirst, first, second) = result.timeout(60.seconds).unsafeRunSync()
+        assertEquals(first.matches.map(_.matchId), newestFirst.take(OngoingMatches.pageSize))
+        assert(first.hasMore)
+        assertEquals(second.matches.map(_.matchId), newestFirst.drop(OngoingMatches.pageSize))
+        assert(!second.hasMore)
+        // Each with the url to watch it at, and its player named as one of its seats rather than taken for the caller.
+        assert(first.matches.forall(_.publicUrl.isDefined))
+        assert(first.matches.forall(_.opponents.flatMap(_.player).map(_.playerId) == Seq(player.playerId)))
+        assert(first.matches.forall(s => !s.isOwner && !s.isPending && s.due.isEmpty))
+        // Whose turn it is, where it is somebody's.
+        assert(first.matches.exists(_.whoseTurn == Seq(player.nickname)))
+    }
+
+    test("a page of the ongoing list before the first is refused") {
+        val watcherId = genUniqueString.sample.get
+        val refused = (registrationService.register(nickname = watcherId, externalId = watcherId) >>
+            matchService.ongoing(callerExternalId = watcherId, gameId = GameId(1), page = -1)).attempt
+            .timeout(30.seconds)
+            .unsafeRunSync()
+        assert(refused.left.exists(_.isInstanceOf[ValidationError]), refused)
     }
 
     test("a character's page lists its public matches, naming each opposing character and who owned it then") {

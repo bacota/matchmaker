@@ -132,6 +132,7 @@ object Json {
     given ReadWriter[CompletedPage] = macroRW
     given ReadWriter[OwedMatch] = macroRW
     given ReadWriter[RunningMatches] = macroRW
+    given ReadWriter[OngoingMatches] = macroRW
     given ReadWriter[OwedChecked] = macroRW
     given ReadWriter[Match] = macroRW
 

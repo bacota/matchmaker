@@ -318,6 +318,12 @@ object ApiClient {
     def leaderboard(gameId: GameId, page: Int, role: Option[GameRoleId] = None): Future[Leaderboard] =
         get[Leaderboard](s"/games/${gameId.value}/ratings?page=$page${roleQuery(role, first = false)}")
 
+    /** A page of a game's public matches still being played, from page 0, most recently started first: anybody may see
+      * them.
+      */
+    def ongoingMatches(gameId: GameId, page: Int): Future[OngoingMatches] =
+        get[OngoingMatches](s"/games/${gameId.value}/ongoing-matches?page=$page")
+
     /** A game's rated players, overall or in a role, whose nickname begins with `prefix`, with their places: at most
       * the player search's limit, and `hasMore` when there were others.
       */

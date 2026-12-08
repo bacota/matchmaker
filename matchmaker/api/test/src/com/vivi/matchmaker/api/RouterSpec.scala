@@ -329,6 +329,7 @@ class RouterSpec extends FunSuite {
       ("GET", "/games/1/ratings", "{}"),
       ("GET", "/games/1/ratings/2", "{}"),
       ("PUT", "/games/1/ratings/2", """{"rating":1600}"""),
+      ("GET", "/games/1/ongoing-matches", "{}"),
       ("GET", "/games/1/characters", "{}"),
       ("GET", "/games/1/players/2/characters", "{}"),
       ("GET", "/games/1/characters/2/screen", "{}"),
@@ -446,7 +447,7 @@ class RouterSpec extends FunSuite {
     test("the routed list covers every route Router declares") {
         // A count, because the route table cannot be enumerated from Router itself. It fails loudly
         // when a route is added there without a corresponding entry above.
-        assertEquals(routed.size, 91)
+        assertEquals(routed.size, 92)
         assertEquals(routed.distinct.size, routed.size)
     }
 

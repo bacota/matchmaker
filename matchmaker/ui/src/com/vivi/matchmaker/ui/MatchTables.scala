@@ -114,12 +114,16 @@ object MatchTables {
         aboutCharacter: Boolean = false,
         // Whether a character game's matches get its columns at all; without them every row is laid out as a plain
         // game's, the opponent named as a player.
-        characterColumns: Boolean = true
+        characterColumns: Boolean = true,
+        // Whether the list is about somebody's seat in each match. A game's list of everybody's matches is not: every
+        // seat is named under `opponentHeading`, and there is no character of the list's own to name.
+        ownSeat: Boolean = true,
+        opponentHeading: String = "Opponent"
     ): HtmlElement = {
         val parameters =
             if (showParameters) matches.flatMap(_.parameters.map(_.displayName)).distinct else Seq.empty
         val showOwner = characterColumns && matches.exists(_.character.isDefined)
-        val showCharacter = showOwner && !aboutCharacter
+        val showCharacter = showOwner && !aboutCharacter && ownSeat
         val columns = Seq(showGame, showResult, showCharacter, showOwner).count(identity) + 4 + parameters.size
 
         def matchRow(summary: MatchSummary): Seq[HtmlElement] = {
@@ -228,7 +232,7 @@ object MatchTables {
               tr(
                 role := "row",
                 if (showCharacter) heading("Character") else emptyNode,
-                heading("Opponent"),
+                heading(opponentHeading),
                 if (showOwner) heading("Owner") else emptyNode,
                 if (showGame) heading("Game") else emptyNode,
                 if (showResult) heading(cls := "result", "Result") else emptyNode,

@@ -19,3 +19,16 @@ object RunningMatches {
   * one now has its results. Either means the lists showing them have changed.
   */
 case class OwedChecked(isEnded: Boolean, isRecovered: Boolean)
+
+/** One page of a game's public matches still being played, most recently started first, and whether any started before
+  * the last of them: the list at the foot of a game's screen, each match with a way to watch it.
+  */
+case class OngoingMatches(matches: List[MatchSummary], hasMore: Boolean)
+
+object OngoingMatches {
+
+    /** How many matches a page holds. */
+    val pageSize: Int = 20
+
+    val empty: OngoingMatches = OngoingMatches(matches = Nil, hasMore = false)
+}

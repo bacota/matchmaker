@@ -736,6 +736,22 @@ object Router {
                     )
                 )
 
+            /* A game's public matches still being played, anybody's, a page at a time from `page` 0 and most
+             * recently started first: for any registered player to watch them from. */
+            case ("GET", "games" :: gameId :: "ongoing-matches" :: Nil) =>
+                withGameId(gameId)(id =>
+                    request.query.get("page") match {
+                        case None => ok(services.matches.ongoing(callerExternalId = caller, gameId = id, page = 0))
+                        case Some(raw) =>
+                            raw.toIntOption.filter(_ >= 0) match {
+                                case Some(page) =>
+                                    ok(services.matches.ongoing(callerExternalId = caller, gameId = id, page = page))
+                                case None =>
+                                    IO.pure(Errors.badRequest(ErrorText.request.invalid(raw = raw, what = "page")))
+                            }
+                    }
+                )
+
             // A game's matches, for its admins to manage them from -- whether each is friendly, above all.
             // `?playerId=` narrows it to one player's, as an admin sees them on that player's page.
             case ("GET", "games" :: gameId :: "matches" :: Nil) =>
@@ -1417,7 +1433,8 @@ object Router {
           admins = screen.admins,
           barredGames = screen.barredGames,
           leaderboard = screen.leaderboard,
-          standing = screen.standing
+          standing = screen.standing,
+          ongoing = screen.ongoing
         )
 
     private def tournamentScreenView(screen: TournamentScreenSections[String]): TournamentJson.TournamentScreen =

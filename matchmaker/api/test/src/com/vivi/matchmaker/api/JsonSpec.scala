@@ -327,7 +327,8 @@ class JsonSpec extends FunSuite {
           admins = Seq(GameAdmin(player = ann, grantedBy = PublicPlayer(PlayerId(1), "root"))),
           barredGames = Seq(GameId(5)),
           leaderboard = Leaderboard(ratings = List(rating), hasMore = false),
-          standing = Some(rating)
+          standing = Some(rating),
+          ongoing = OngoingMatches(matches = Nil, hasMore = true)
         )
         assertEquals(read[TournamentJson.GameScreen](write(full)), full)
 

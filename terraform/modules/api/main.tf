@@ -382,6 +382,8 @@ locals {
     "POST /games/{gameId}/matches/{matchId}/refresh",
     # Calling a match off, which only its creator may do.
     "POST /games/{gameId}/matches/{matchId}/cancel",
+    # A game's public matches still being played, for anybody to watch.
+    "GET /games/{gameId}/ongoing-matches",
     # A game's matches, for its admins; and whether one is friendly, which they say.
     "GET /games/{gameId}/matches",
     "PUT /games/{gameId}/matches/{matchId}/friendly",
