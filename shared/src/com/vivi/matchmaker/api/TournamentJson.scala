@@ -38,8 +38,11 @@ object TournamentJson {
 
     /** A challenge as it is offered, and as its screens list it. */
 
-    /** Entering a tournament: with which character, in a character game. */
-    case class EnterRequest(characterId: Option[CharacterId] = None)
+    /** Entering a tournament: with which character, in a character game, and with the entry's preferences for the
+      * roles, in a game whose roles are bid for, when they are stated as it enters. `None` states none, leaving them to
+      * be stated later; `Some(Nil)` states no preference.
+      */
+    case class EnterRequest(characterId: Option[CharacterId] = None, preferences: Option[List[RolePreference]] = None)
     given ReadWriter[EnterRequest] = macroRW
 
     given ReadWriter[TournamentChoice] = macroRW

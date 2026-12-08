@@ -623,12 +623,17 @@ class TournamentService[T](
       * its limits; they may not hold more entries than it allows; and it must not be full. A late entry joins the
       * tournament's stratum 0 straight away, to play from its next stage run. The entry that fills a tournament that
       * starts itself starts it.
+      *
+      * With `preferences`, in a game whose roles are bid for, the entry states them as it enters, checked and saved as
+      * [[stateEntryPreferences]] does, and before the entry can start the tournament: so the player joining a
+      * challenge, which their entry fills and starts, is seated with them stated.
       */
     def enter(
         gameId: GameId,
         tournamentId: TournamentId,
         characterId: Option[CharacterId],
-        callerExternalId: String
+        callerExternalId: String,
+        preferences: Option[List[RolePreference]] = None
     ): IO[Entrant] =
         sessionPool.use { session =>
             val repos = Repos(session)
@@ -650,7 +655,8 @@ class TournamentService[T](
                           t = t,
                           game = game,
                           caller = caller,
-                          characterId = characterId
+                          characterId = characterId,
+                          preferences = preferences
                         )
                         (entrant, startedNow) = entered
                     } yield (t, caller, entrant, invited && t.owner != caller.playerId, startedNow)
@@ -664,14 +670,15 @@ class TournamentService[T](
                 }
         }
 
-    /* An entry, under the tournament's lock, which the caller holds: the entrant, and the tournament as this entry
-     * started it if it did. */
+    /* An entry, under the tournament's lock, which the caller holds, with its preferences for the roles if it states
+     * them: the entrant, and the tournament as this entry started it if it did. */
     private def enterIn(
         repos: Repos,
         t: Tournament,
         game: Game,
         caller: Player,
-        characterId: Option[CharacterId]
+        characterId: Option[CharacterId],
+        preferences: Option[List[RolePreference]] = None
     ): IO[(Entrant, Option[Tournament])] = {
         val tournamentId = t.tournamentId
         val gameId = t.gameId
@@ -785,6 +792,17 @@ class TournamentService[T](
                         })
                     } yield made.copy(nickname = caller.nickname)
             }
+            // Saved before the start below, which seats this entry's match from them.
+            _ <- preferences.traverse_(p =>
+                checkEntryPreferences(repos = repos, t = t, game = game, preferences = p) *>
+                    repos.entrants.replacePreferences(
+                      game = gameId,
+                      tournament = tournamentId,
+                      id = entrant.entrantId,
+                      preferences = p,
+                      at = now()
+                    )
+            )
             // Full now, and offered as starting itself: this entry is what starts it.
             full = t.settings.maxEntrants.contains(active + 1)
             startedNow <-
@@ -878,17 +896,7 @@ class TournamentService[T](
                       ConflictError(ErrorText.tournament.over)
                     )
                     game <- requireGame(repos, gameId)
-                    design <- requireDesign(repos, t)
-                    bids <- game.roleBids.filterNot(_ => design.isRotatingRolesThroughout) match {
-                        case Some(b) => IO.pure(b)
-                        case None    => IO.raiseError(ConflictError(ErrorText.tournament.noBids))
-                    }
-                    _ <- TournamentRounds.checkPreferences(
-                      game = game,
-                      bids = bids,
-                      allowed = TournamentGame.of(game).seatingRoles.map(r => GameRoleId(r.id)),
-                      preferences = preferences
-                    )
+                    _ <- checkEntryPreferences(repos = repos, t = t, game = game, preferences = preferences)
                     _ <- repos.entrants.replacePreferences(
                       game = gameId,
                       tournament = tournamentId,
@@ -899,6 +907,28 @@ class TournamentService[T](
                 } yield EntryPreferences(entrantId = entrantId, preferences = preferences)
             }
         }
+
+    /* An entry's preferences checked: in a game whose roles are bid for and a tournament some of whose matches do not
+     * rotate them, against every role the game seats, as a seat's are. */
+    private def checkEntryPreferences(
+        repos: Repos,
+        t: Tournament,
+        game: Game,
+        preferences: List[RolePreference]
+    ): IO[Unit] =
+        for {
+            design <- requireDesign(repos, t)
+            bids <- game.roleBids.filterNot(_ => design.isRotatingRolesThroughout) match {
+                case Some(b) => IO.pure(b)
+                case None    => IO.raiseError(ConflictError(ErrorText.tournament.noBids))
+            }
+            _ <- TournamentRounds.checkPreferences(
+              game = game,
+              bids = bids,
+              allowed = TournamentGame.of(game).seatingRoles.map(r => GameRoleId(r.id)),
+              preferences = preferences
+            )
+        } yield ()
 
     // ---- starting --------------------------------------------------------------------------
 

@@ -1036,7 +1036,8 @@ object Router {
                             gameId = gid,
                             tournamentId = t,
                             characterId = r.characterId,
-                            callerExternalId = caller
+                            callerExternalId = caller,
+                            preferences = r.preferences
                           )
                         )
                     )

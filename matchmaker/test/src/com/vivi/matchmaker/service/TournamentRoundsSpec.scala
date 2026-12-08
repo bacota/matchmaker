@@ -1430,6 +1430,83 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
     }
 
     test(
+      "a player who joins a challenge with their preferences fills and starts it, and its match's roles are settled as it is seated"
+    ) {
+        val (roles, joined, matches) = run(for {
+            game <- TestSession.resource.use(
+              new GameRepo[String](_)
+                  .create(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids)))
+            )
+            w = world(FirstDraw)
+            owner <- w.services.registration.register(nickname = unique("o"), externalId = unique("sub"), email = None)
+            joiner <- w.services.registration.register(nickname = unique("j"), externalId = unique("sub"), email = None)
+            _ <- Challenges.offeredIn(game)
+            t <- Challenges.create(
+              tournaments = w.services.tournaments,
+              game = game,
+              owner = owner,
+              poolSize = Some(2),
+              isAutoStarted = true
+            )
+            roles = game.roles.toList.map(_.gameRoleId).sortBy(_.value)
+            entries <- TestSession.resource.use(
+              new com.vivi.matchmaker.persistence.EntrantRepo(_).list(game.gameId, t.tournamentId)
+            )
+            _ <- w.services.tournaments.stateEntryPreferences(
+              gameId = game.gameId,
+              tournamentId = t.tournamentId,
+              entrantId = entries.head.entrantId,
+              preferences = List(RolePreference(gameRoleId = roles.head, bid = Some(2))),
+              callerExternalId = owner.externalId
+            )
+            joined <- w.services.tournaments.enter(
+              gameId = game.gameId,
+              tournamentId = t.tournamentId,
+              characterId = None,
+              callerExternalId = joiner.externalId,
+              preferences = Some(List(RolePreference(gameRoleId = roles.head, bid = Some(5))))
+            )
+            matches <- TestSession.resource.use(session =>
+                new TournamentMatchRepo(session).listUnfinished(game.gameId, t.tournamentId)
+            )
+        } yield (roles, joined, matches))
+        assertEquals(matches.map(_.status), List(TournamentMatchStatus.Started))
+        val seats = matches.head.seats
+        val joinerSeat = seats.find(_.entrantId == joined.entrantId).get
+        val ownerSeat = seats.find(_.entrantId != joined.entrantId).get
+        // The joiner's bid of 5 beat the owner's 2, at one better.
+        assertEquals((joinerSeat.gameRoleId, joinerSeat.bid), (Some(roles.head), Some(3)))
+        assertEquals((ownerSeat.gameRoleId, ownerSeat.bid), (Some(roles(1)), Some(0)))
+    }
+
+    test("preferences sent with an entry are refused in a game without bids, and the entry is not made".tag(Quiet)) {
+        val (refused, entries) = run(for {
+            game <- TestSession.resource.use(
+              new GameRepo[String](_).create(Generators.genGame(GameType.Plain).sample.get)
+            )
+            w = world(FirstDraw)
+            owner <- w.services.registration.register(nickname = unique("o"), externalId = unique("sub"), email = None)
+            joiner <- w.services.registration.register(nickname = unique("j"), externalId = unique("sub"), email = None)
+            _ <- Challenges.offeredIn(game)
+            t <- Challenges.create(tournaments = w.services.tournaments, game = game, owner = owner, poolSize = Some(2))
+            refused <- w.services.tournaments
+                .enter(
+                  gameId = game.gameId,
+                  tournamentId = t.tournamentId,
+                  characterId = None,
+                  callerExternalId = joiner.externalId,
+                  preferences = Some(Nil)
+                )
+                .attempt
+            entries <- TestSession.resource.use(
+              new com.vivi.matchmaker.persistence.EntrantRepo(_).list(game.gameId, t.tournamentId)
+            )
+        } yield (refused.left.toOption.map(_.getMessage), entries.size))
+        assertEquals(refused, Some(ErrorText.tournament.noBids))
+        assertEquals(entries, 1)
+    }
+
+    test(
       "two bids on one first choice: the best wins at one better, the other gets the other role at 0, and the engine is sent the prices"
     ) {
         val (before, after, request, view) = run(for {
