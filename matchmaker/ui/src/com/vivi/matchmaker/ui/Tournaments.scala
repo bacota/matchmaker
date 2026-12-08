@@ -563,7 +563,6 @@ object Tournaments {
     def page(gameId: GameId, tournamentId: TournamentId): HtmlElement = {
         val editing = Var(editOnArrival.contains(tournamentId))
         editOnArrival = None
-        closedSideDialogs.set(Set.empty)
         // Drawn once per answer, and shared by the two parts.
         val parts = Store.tournament.signal.map(
           _.filter(_.summary.tournament.tournamentId == tournamentId).map(detail(_, editing))
@@ -625,114 +624,9 @@ object Tournaments {
                       .flatMap(editForm(_, editing))
                       .getOrElse(emptyNode)
               ),
-          child <-- parts.map(_.fold(emptyNode)(_.rest)),
-          // Out here, not in the match's row: the row is drawn afresh with every answer, and a dialog inside it would
-          // be rebuilt with it, losing the focus and what had been picked.
-          child <-- sideToChoose(tournamentId).map(_.fold(emptyNode)(sideDialog))
+          child <-- parts.map(_.fold(emptyNode)(_.rest))
         )
     }
-
-    /** A match in which it is the caller's turn to choose a side, or state preferences for sides: what its dialog is
-      * drawn from, and drawn afresh only as one of these changes. `taken` is the roles already chosen, which the
-      * chooser offers none of.
-      */
-    private case class SideChoice(matchId: MatchId, taken: Set[GameRoleId], isBidding: Boolean)
-
-    /* The matches whose side dialog the caller has closed, by sign-in, on this visit to a competition's page: the
-     * match's row offers it again. Emptied as the page is opened, so that every visit asks again. */
-    private val closedSideDialogs = Var(Set.empty[(Int, MatchId)])
-
-    /** The match of this competition's current round in which it is the caller's turn to choose a side, and whose
-      * dialog they have not closed: the first, where there are several.
-      */
-    private def sideToChoose(tournamentId: TournamentId): Signal[Option[SideChoice]] =
-        Store.tournament.signal
-            .combineWith(closedSideDialogs.signal)
-            .map { (detail, closed) =>
-                detail
-                    .filter(_.summary.tournament.tournamentId == tournamentId)
-                    .flatMap { d =>
-                        val game = Store.games.now().find(_.gameId == d.summary.tournament.gameId)
-                        d.round
-                            .filter(m => isMyTurnIn(d, m) && !closed((Store.currentSignIn, m.matchId)))
-                            .headOption
-                            .map(m =>
-                                SideChoice(
-                                  matchId = m.matchId,
-                                  taken = m.seats.flatMap(_.role).toSet,
-                                  isBidding = game.exists(_.roleBids.isDefined)
-                                )
-                            )
-                    }
-            }
-            .distinct
-
-    /* Whether one of the caller's entries holds a seat in `m` that is to choose its side. */
-    private def isMyTurnIn(d: TournamentDetail, m: TournamentMatchView): Boolean = {
-        val me = Store.player.now() match {
-            case Store.PlayerState.Registered(p) => Some(p.playerId)
-            case _                               => None
-        }
-        val mine = d.entries.filter(e => me.exists(e.playerId.contains)).map(_.entrantId).toSet
-        m.seats.exists(s => s.isChoosing && mine(s.entrantId))
-    }
-
-    /** The side chooser, or the preferences form, as a dialog, so that a player who has joined is not left to find it
-      * on the page. Closing it leaves the match's row offering it again. It goes once the side is chosen; the focus
-      * then goes to the match's row, unless something else has taken it.
-      */
-    private def sideDialog(choice: SideChoice): Node =
-        Store.tournament.now().flatMap(d => d.round.find(_.matchId == choice.matchId).map(d -> _)) match {
-            case None => emptyNode
-            case Some((d, m)) =>
-                val t = d.summary.tournament
-                val game = Store.games.now().find(_.gameId == t.gameId)
-                val headingId = s"choose-side-${m.matchId.value}-heading"
-                val (content, busy) = (game, game.flatMap(_.roleBids)) match {
-                    case (Some(g), Some(b)) =>
-                        preferencesForm(
-                          t = t,
-                          target = Preferring.InMatch(m),
-                          game = g,
-                          bids = b,
-                          saved = d.myPreferences.find(_.matchId == m.matchId).map(_.preferences)
-                        ) -> heldBusy(s"state preferences in ${Preferring.InMatch(m).key}")
-                    case _ => chooser(t = t, m = m, game = game) -> heldBusy(s"choose role in ${m.matchId}")
-                }
-                val names = nameOf(d)
-                Modal.dialog(
-                  content = div(
-                    cls := "card",
-                    h3(idAttr := headingId, Headings.tournaments.chooseSide(competition = t.name)),
-                    p(
-                      cls := "detail",
-                      m.seats.map(s => names(s.entrantId.value)).mkString(" v ") +
-                          m.seats.find(_.isChoosing).flatMap(_.chooseBy).fold("")(by => s" · choose by ${when(by)}")
-                    ),
-                    content,
-                    onUnmountCallback { _ =>
-                        // Once the page has settled: to the row's button that opens it again, if it was closed, and to
-                        // the match's row if the side was chosen. Neither is there if the player has left the page.
-                        val isClosed = closedSideDialogs.now().contains((Store.currentSignIn, m.matchId))
-                        dom.window.setTimeout(
-                          () =>
-                              Option(
-                                dom.document.getElementById(
-                                  if (isClosed) sideButtonId(m.matchId) else matchRowId(m.matchId)
-                                )
-                              ).foreach {
-                                  case el: dom.HTMLElement => el.focus()
-                                  case _                   => ()
-                              },
-                          0
-                        )
-                    }
-                  ),
-                  labelledBy = headingId,
-                  close = () => if (!busy.now()) closedSideDialogs.update(_ + ((Store.currentSignIn, m.matchId))),
-                  saving = busy.signal
-                )
-        }
 
     /** Why a competition's page has no competition to draw. */
     private enum Absence(val said: String) {
@@ -1426,20 +1320,18 @@ object Tournaments {
                             else ErrorText.round.notCreated(error = f.error, tries = f.tries.toString, at = when(f.at))
                           )
                       ),
-                      // The choice itself is made in its dialog (`sideDialog`), which opens by itself; this opens it
-                      // again once it has been closed.
                       myTurn.fold(emptyNode)(_ =>
-                          button(
-                            tpe := "button",
-                            idAttr := sideButtonId(m.matchId),
-                            if (bids.isDefined) Buttons.tournaments.statePreferences
-                            else Buttons.tournaments.chooseRole,
-                            aria.label := (
-                              if (bids.isDefined) Buttons.tournaments.statePreferencesNamed(competition = t.name)
-                              else Buttons.tournaments.chooseRoleNamed(competition = t.name)
-                            ),
-                            onClick --> (_ => closedSideDialogs.update(_ - ((Store.currentSignIn, m.matchId))))
-                          )
+                          (game, bids) match {
+                              case (Some(g), Some(b)) =>
+                                  preferencesForm(
+                                    t = t,
+                                    target = Preferring.InMatch(m),
+                                    game = g,
+                                    bids = b,
+                                    saved = d.myPreferences.find(_.matchId == m.matchId).map(_.preferences)
+                                  )
+                              case _ => chooser(t = t, m = m, game = game)
+                          }
                       ),
                       if (d.summary.isOwner && m.status != TournamentMatchStatus.Done)
                           decider(t = t, m = m, names = names, d = d)
@@ -1506,9 +1398,6 @@ object Tournaments {
     }
 
     private def matchRowId(m: MatchId): String = s"round-match-${m.value}"
-
-    /* The match row's button that opens its side dialog again. */
-    private def sideButtonId(m: MatchId): String = s"choose-side-${m.value}"
 
     private val savedNote = "Saved. You can change these until the sides are settled."
 
