@@ -371,12 +371,18 @@ object Store {
     /* A first page a section asked for itself, stamped for its list as it is asked, as every fetch here is: so that the
      * screen's request asked before it, still out or held by the `Coalescer`, is dropped when it answers rather than
      * putting back the older page -- in the store and, through it, in the section -- and so that this answer is in its
-     * turn dropped under a screen's request asked after it. Committed only in the session that asked. A failure gives
-     * the list back the stamp it had, as `act`'s withdrawn ask does, so that the screen's answer still counts. The
-     * answer is handed back as it came, for the section to show whichever page it asked for. */
+     * turn dropped under a screen's request asked after it. Committed only in the session that asked.
+     *
+     * A failure gives the list back the stamp it had, as `act`'s withdrawn ask does, so that the screen's answer still
+     * counts -- while that answer is still to come. One that came while this was out was dropped for it, and nothing
+     * else will answer for the list: a failure of this one then marks the list failed, as a failed newest answer does,
+     * rather than leaving it loading with nothing on its way. The answer is handed back as it came, for the section to
+     * show whichever page it asked for. */
     private def refreshedFirstPage[A](fetch: Fetch, request: => Future[A])(commit: A => Unit): Future[A] = {
         val signIn = currentSignIn
         val previous = Map(fetch -> latestAsk.get(fetch))
+        // The screen's request for the list, if it is out as this is asked: its answer is dropped if it comes first.
+        val screenRequest = newestReload.get(fetch).filterNot(_.isCompleted)
         val stamp = ask(Seq(fetch))
         request.transform { outcome =>
             if (isStillSignedInAs(signIn)) outcome match {
@@ -386,10 +392,14 @@ object Store {
                         outcomes.update(_.updated(fetch, true))
                     }
                 case Failure(_) =>
-                    Stamps.withdrawn(stamp = stamp, previous = previous, latest = latestAsk.get).foreach {
-                        case (what, Some(earlier)) => latestAsk.update(what, earlier)
-                        case (what, None)          => latestAsk.remove(what)
-                    }
+                    if (screenRequest.exists(_.isCompleted)) {
+                        if (Stamps.stillNewest(stamp = stamp, fetches = Seq(fetch), latest = latestAsk.get).nonEmpty)
+                            outcomes.update(_.updated(fetch, false))
+                    } else
+                        Stamps.withdrawn(stamp = stamp, previous = previous, latest = latestAsk.get).foreach {
+                            case (what, Some(earlier)) => latestAsk.update(what, earlier)
+                            case (what, None)          => latestAsk.remove(what)
+                        }
             }
             outcome
         }
