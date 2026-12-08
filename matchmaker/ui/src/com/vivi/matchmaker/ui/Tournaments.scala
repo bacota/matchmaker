@@ -319,6 +319,8 @@ object Tournaments {
             beforeCommit = {
                 case Success(_) =>
                     joining.set(None)
+                    // The dialog goes with the focus in it: back to what opened it, or to the screen's heading.
+                    Views.refocusAfterDialog(joinTrigger)
                     joinTrigger = None
                     joinMessage.set("")
                     onJoined()

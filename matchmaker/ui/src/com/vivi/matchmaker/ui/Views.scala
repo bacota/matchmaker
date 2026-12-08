@@ -481,9 +481,7 @@ object Views {
         dom.window.setTimeout(
           () => {
               val active = dom.document.activeElement
-              val lost = active == null || active == dom.document.body || !dom.document.body.contains(active) ||
-                  active.closest(".menu") != null
-              if (lost) {
+              if (isFocusLost || active.closest(".menu") != null) {
                   def focusHeading(): Boolean = screen.querySelector("h2") match {
                       case heading: dom.html.Element =>
                           heading.setAttribute("tabindex", "-1")
@@ -503,6 +501,31 @@ object Views {
                   }
               }
           },
+          0
+        )
+
+    /* Whether the focus has fallen to the page: nowhere, on the body, or on an element taken out of it. */
+    private def isFocusLost: Boolean = {
+        val active = dom.document.activeElement
+        active == null || active == dom.document.body || !dom.document.body.contains(active)
+    }
+
+    /** Puts the focus back once a dialog its own answer closed has gone, if it fell to the page with it: on `trigger`,
+      * what opened the dialog, if it is still there, and otherwise on the screen's heading as a new screen's is. Focus
+      * the answer moved elsewhere -- a new screen's heading -- is left where it is. A turn later, so that the dialog
+      * has been taken out and any new screen drawn.
+      */
+    private[ui] def refocusAfterDialog(trigger: Option[dom.html.Element]): Unit =
+        dom.window.setTimeout(
+          () =>
+              if (isFocusLost) trigger.filter(_.isConnected) match {
+                  case Some(opener) => opener.focus()
+                  case None =>
+                      dom.document.querySelector("main.screen") match {
+                          case screen: dom.html.Element => focusNewScreen(screen)
+                          case _                        => ()
+                      }
+              },
           0
         )
 
