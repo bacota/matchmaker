@@ -879,6 +879,7 @@ object Store {
             invitee.set(None)
         }
 
+        if (!isAsked) emptiedFor(next)
         page.set(next)
         if (isAsked) {
             arrived(next)
@@ -903,32 +904,38 @@ object Store {
                 val loaded = loadGameScreen(gameId)
                 arrived(next)
                 loaded
-            /* Emptied before the request rather than left holding the last player's matches: the
-             * page is about to be headed with a different nickname, and rows from the player before
-             * them under it would be read as theirs. `None` is what the sections show as loading.
-             * What the last page's request came to is dropped with its lists: the fetches are shared by
-             * every player's and character's page, and the page before's failure would otherwise say this
-             * one could not be loaded while its own request is still out, as `arrived` does for a
-             * competition. */
-            case Page.OnePlayer(player) =>
-                expandedPublicGame.set(None)
-                publicActive.set(Seq.empty)
-                publicRecords.set(Seq.empty)
-                playerPublic.set(None)
-                forgetPublicPageOutcomes()
-                loadPlayerPage(player.playerId)
-            // Emptied for the same reasons, the description with the lists.
-            case Page.OneCharacter(character) =>
-                characterProfile.set(None)
-                characterPublic.set(None)
-                forgetPublicPageOutcomes()
-                loadCharacterPage(character)
-            case _ => Future.unit
+            // Emptied before the page changed, by `emptiedFor`.
+            case Page.OnePlayer(player)       => loadPlayerPage(player.playerId)
+            case Page.OneCharacter(character) => loadCharacterPage(character)
+            case _                            => Future.unit
         }
         history.zip(screen).map(_ => ())
     }
 
-    /* A player's or a character's page, emptied for the one about to be asked for: neither loaded nor failed. */
+    /* A player's or a character's page, emptied for the one about to be asked for, and before `page` moves to it:
+     * the new page's sections mount as `page` changes, and whatever they find then is what they show.
+     *
+     * Emptied rather than left holding the last player's matches: the page is about to be headed with a different
+     * nickname, and rows from the player before them under it would be read as theirs. `None` is what the sections
+     * show as loading. What the last page's request came to is dropped with its lists: the fetches are shared by every
+     * player's and character's page, and the page before's failure would otherwise say this one could not be loaded
+     * while its own request is still out, as `arrived` does for a competition. A character's page is emptied for the
+     * same reasons, its description with its lists. */
+    private def emptiedFor(next: Page): Unit = next match {
+        case Page.OnePlayer(_) =>
+            expandedPublicGame.set(None)
+            publicActive.set(Seq.empty)
+            publicRecords.set(Seq.empty)
+            playerPublic.set(None)
+            forgetPublicPageOutcomes()
+        case Page.OneCharacter(_) =>
+            characterProfile.set(None)
+            characterPublic.set(None)
+            forgetPublicPageOutcomes()
+        case _ => ()
+    }
+
+    /* A player's or a character's page, neither loaded nor failed. */
     private def forgetPublicPageOutcomes(): Unit =
         outcomes.update(_ -- Seq(Fetch.PublicPage, Fetch.PagePublic))
 
