@@ -451,7 +451,7 @@ class MatchRepo(session: Session[IO]) {
           -- The caller's seat still being played, as the public list below has it: a player who is
           -- out of a match that is still running has finished with it, and it is among their
           -- completed matches, not here as well. That is also what makes the read a lookup: the
-          -- index on participant(player_id, completed_at) serves it, where the match's own
+          -- index on participant(player_id, completed_at, due, game_id) serves it, where the match's own
           -- completed_at would mean reading every seat the player has ever had. The match's
           -- conditions stay, for a seat whose match ended without retiring it.
           WHERE m.start IS NOT NULL AND p.player_id = $playerId AND p.completed_at IS NULL
@@ -516,7 +516,7 @@ class MatchRepo(session: Session[IO]) {
     /* One window of the player's finished matches: the seats they finished with from `from`, up to
      * but not including `until` -- by the seat's own
      * `completed_at`, and in the games its scope allows. Served by the index on
-     * participant(player_id, completed_at).
+     * participant(player_id, completed_at, due, game_id).
      *
      * Not a cancelled match: one called off was never finished, and is not listed as though it had
      * been. Its seats are retired, so it is not among the running matches either.
@@ -599,7 +599,7 @@ class MatchRepo(session: Session[IO]) {
           -- retires its seats through the engine's status (`applyEngineStatus`) and a cancel retires
           -- them outright, which is what makes it the whole answer -- and keeps a is_cancelled match
           -- out of this list, as the next one leaves it out on purpose.
-          -- Supported by the index on participant(player_id, completed_at).
+          -- Supported by the index on participant(player_id, completed_at, due, game_id).
           WHERE m.start IS NOT NULL AND p.player_id = $playerId AND m.is_public AND p.completed_at IS NULL
             AND ${SkunkCodecs.inGameScope("p.game_id")}
           -- Not by the caller's deadline, which is nothing to a reader who is not in the match:

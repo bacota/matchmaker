@@ -28,6 +28,9 @@ copies of the trait: `com.vivi.engine.QuietTests` in `engines/common/testkit`, a
 for matchmaker. Before calling a run green, its output must have no lines starting `at ` and no `ERROR handling`
 outside a failure. `./test.sh` checks this and lists any it finds; after a plain mill run, grep for them.
 
+A test that fails and then passes with nothing changed goes in `flaky-tests.md`, with the date, the failure and the
+likely cause.
+
 To reproduce a UI or engine bug in a browser — the local stack, the mill lock, Playwright — see
 `.claude/local-browser-testing.md`.
 

@@ -1,0 +1,12 @@
+# Flaky tests
+
+Tests that have failed and then passed with no change to the code they cover. Add one when you see it, with the date,
+what failed and what you think the cause is; take it off when it is fixed.
+
+## ActionEffectsSpec: "the formats a game offers: one offered, withdrawn, and a sync that removes one no longer defined"
+
+- 2026-12-07: failed once in a full `./test.sh matchmaker.test matchmaker.ui.test` run (`ActionEffectsSpec.scala:211`),
+  then passed alone and in the next full run.
+- The case reported `AllTournamentModels` changed when its action did not declare it: between its before and after
+  reads, a `double-elimination` model appeared. Tournament models are shared rows, not scoped to the case's own game,
+  so another spec syncing or writing models while this one ran is the likely cause.

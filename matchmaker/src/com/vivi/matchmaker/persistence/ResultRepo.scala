@@ -53,7 +53,7 @@ class ResultRepo(session: Session[IO]) {
     // what scopes the list; `p` is everyone's, which is what fills the table.
     //
     // Windowed on `mine.completed_at` exactly as `MatchRepo.selectOverForPlayer` is, so the rows are
-    // the ones that list shows and `participant_player_completed_at` drives the read. Unwindowed, this
+    // the ones that list shows and `participant_player_completed_due` drives the read. Unwindowed, this
     // was the player's whole history on every load of the home page.
     //
     // A LEFT JOIN onto result, so a participant the engine reported no result for is still a row
