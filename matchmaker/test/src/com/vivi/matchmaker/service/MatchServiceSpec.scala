@@ -23,7 +23,8 @@ import com.vivi.matchmaker.persistence.{
     ResultRepo,
     SkunkCodecs,
     TestSession,
-    TournamentRepo
+    TournamentRepo,
+    TurnRepo
 }
 
 class MatchServiceSpec extends PropertySuite {
@@ -636,7 +637,7 @@ class MatchServiceSpec extends PropertySuite {
     }
 
     /* `last_turn` is kept by the database: the start, then each turn reported, never moved back by one reported late,
-     * then the completion. */
+     * then the latest of a history recorded at once, then the completion. */
     test("a match's last turn is its start, then its latest turn, then its completion") {
         val externalId = genUniqueString.sample.get
         val started = Instant.ofEpochSecond(100000L)
@@ -659,14 +660,32 @@ class MatchServiceSpec extends PropertySuite {
                 afterTurn <- lastTurnOf(session, game.gameId, id)
                 _ <- turnAt(session = session, gameId = game.gameId, matchId = id, at = started.plusSeconds(30))
                 afterLateTurn <- lastTurnOf(session, game.gameId, id)
+                seat <- new ParticipantRepo(session).listForMatch(game.gameId, id).map(_.head._1.participantId)
+                // A history, out of order, in one statement: its latest turn, not its last row.
+                _ <- new TurnRepo(session).createAll(
+                  gameId = game.gameId,
+                  matchId = id,
+                  turns = List(90L, 150L, 120L).map(s =>
+                      Turn(
+                        gameId = game.gameId,
+                        matchId = id,
+                        participantId = seat,
+                        takenAt = started.plusSeconds(s),
+                        startedAt = started.plusSeconds(s - 10)
+                      )
+                  )
+                )
+                afterHistory <- lastTurnOf(session, game.gameId, id)
                 completedAt <- new MatchRepo(session).complete(game.gameId, id)
                 afterEnd <- lastTurnOf(session, game.gameId, id)
-            } yield (atStart, afterTurn, afterLateTurn, completedAt, afterEnd)
+            } yield (atStart, afterTurn, afterLateTurn, afterHistory, completedAt, afterEnd)
         }
-        val (atStart, afterTurn, afterLateTurn, completedAt, afterEnd) = result.timeout(60.seconds).unsafeRunSync()
+        val (atStart, afterTurn, afterLateTurn, afterHistory, completedAt, afterEnd) =
+            result.timeout(60.seconds).unsafeRunSync()
         assertEquals(atStart, Some(started))
         assertEquals(afterTurn, Some(started.plusSeconds(60)))
         assertEquals(afterLateTurn, Some(started.plusSeconds(60)))
+        assertEquals(afterHistory, Some(started.plusSeconds(150)))
         assertEquals(afterEnd, Some(completedAt))
     }
 

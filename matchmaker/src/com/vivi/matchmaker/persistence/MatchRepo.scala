@@ -807,10 +807,10 @@ class MatchRepo(session: Session[IO]) {
             .map((row, lastTurn) => toSeatRow(row).copy(lastTurn = Some(lastTurn)))
 
     /* A game's public matches, running and finished, `$int4` of them from the `$int4`th, the one that last moved first:
-     * the page picked from the match table alone -- through the partial index `match_public_last_turn`, read backwards,
-     * so the scan stops after the page -- and every seat of each joined to it after. Never a match called off. Nobody's
-     * own seat: the list is about the game, not the caller, so the caller's columns are blank, and every seat is
-     * somebody else's. */
+     * the page picked from the match table alone -- through the partial index `match_game_public_last_turn`, led by the
+     * game and in this order, so the scan stops after the page -- and every seat of each joined to it after. Never a
+     * match called off. Nobody's own seat: the list is about the game, not the caller, so the caller's columns are blank,
+     * and every seat is somebody else's. */
     private val selectPublicForGame: Query[(GameId, Int, Int), MatchSeatRow] =
         sql"""WITH shown AS (
             SELECT game_id, match_id, last_turn FROM match
