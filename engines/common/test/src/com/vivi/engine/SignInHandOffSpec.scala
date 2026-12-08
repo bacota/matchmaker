@@ -4,8 +4,8 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
 import munit.FunSuite
 
-/** Taking over the session matchmaker's UI hands a play page by a one-time code in its url fragment — `takeHandOff`
-  * in [[SignIn.authScript]], redeemed through this engine's `POST api/handoff`.
+/** Taking over the session matchmaker's UI hands a play page by a one-time code in its url fragment — `takeHandOff` in
+  * [[SignIn.authScript]], redeemed through this engine's `POST api/handoff`.
   *
   * The script is the page's own JavaScript, so it is run as it is, in Node, with the address bar, its history and
   * `sessionStorage` stood in for. What is checked is what a mistake here would quietly do: leave the credential in the
@@ -108,9 +108,10 @@ const control = () => ({ addEventListener: () => {}, focus: () => {}, value: "" 
 globalThis.document = { activeElement: null, getElementById: id => elements[id] || ($hasForm ? control() : null) };
 ${signIn.authScript(login)}
 $form
-if ($isSignOutPressed) listeners.click();
+const signingOut = $isSignOutPressed ? listeners.click() : null;
 (async () => {
   while (handingOff) await handingOff;
+  if (signingOut) await signingOut;
   ${`then`}
   const line = elements["signed-in-as"].hidden ? null : elements["signed-in-who"].textContent;
   const problemShown = typeof problem === "undefined" ? null : problem;
@@ -380,12 +381,15 @@ if ($isSignOutPressed) listeners.click();
           stored = Map("stratego.refreshToken" -> "r-1"),
           login = Some(login),
           `then` = s"""
-            let answer;
-            globalThis.fetch = () => new Promise(resolve => { answer = resolve; });
+            // The refresh's answer, then Sign out's revoke's.
+            const answers = [];
+            globalThis.fetch = () => new Promise(resolve => { answers.push(resolve); });
             const refreshing = freshIdToken();
-            listeners.click();
-            answer({ ok: true, text: async () => JSON.stringify({ AuthenticationResult: { IdToken: "$fresh" } }) });
+            const leaving = listeners.click();
+            answers[0]({ ok: true, text: async () => JSON.stringify({ AuthenticationResult: { IdToken: "$fresh" } }) });
             await refreshing;
+            answers[1]({ ok: true, text: async () => "{}" });
+            await leaving;
           """
         )
         assertEquals(after.storage, Map.empty[String, String])

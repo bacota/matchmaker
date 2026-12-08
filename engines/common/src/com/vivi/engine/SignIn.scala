@@ -385,17 +385,35 @@ ${authScript(Some(login))}
   kept.resume();
 
   /* Signing out drops the session, forgets the one this browser keeps, tells the other tabs of the
-   * same sign-in, and loads the page again, which then offers the sign-in form as it does to anyone
-   * arriving signed out. */
+   * same sign-in, revokes the refresh token at Cognito, and loads the page again, which then offers
+   * the sign-in form as it does to anyone arriving signed out.
+   *
+   * Revoking is what makes it more than clearing storage, as in matchmaker's `Auth.signOut`: a copy
+   * of the refresh token taken before now, by another tab that has not heard of the sign-out or by
+   * anyone who read it from the browser, stops working at once rather than when it runs out. The
+   * session is cleared first, so a revoke that does not get through still leaves the tab signed
+   * out. It is waited for, briefly, because the reload would cancel it. Returns that wait, for the
+   * tests. */
   (function bindSignOut() {
     const button = typeof document === "undefined" ? null : document.getElementById("sign-out");
     if (button) button.addEventListener("click", () => {
       const origin = originJti();
+      const token = refreshToken();
       clearSession();
       kept.signedOut(origin);
-      location.reload();
+      return revoke(token).then(() => location.reload());
     });
   })();
+
+  /* Revokes `token` at Cognito, answering once it has or after two seconds, whichever is first, and
+   * never failing: the player asked to leave, and nothing here may keep them. */
+  function revoke(token) {
+    if (!token || !login) return Promise.resolve();
+    let timer;
+    const waited = new Promise(resolve => { timer = setTimeout(resolve, 2000); });
+    const revoked = idp("RevokeToken", { Token: token, ClientId: login.clientId }).catch(() => {});
+    return Promise.race([revoked, waited]).then(() => clearTimeout(timer));
+  }
 
   /* Another tab of this same sign-in signed out: do as its Sign out did. A browser does not fire
    * `storage` in the tab that wrote the key. A tab whose token carries no `origin_jti`, or that has

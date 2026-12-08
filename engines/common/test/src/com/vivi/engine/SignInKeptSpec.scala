@@ -38,15 +38,19 @@ class SignInKeptSpec extends FunSuite {
     }
 
     /** What the page left: both storages, every `localStorage` write (a broadcast is set and removed at once), whether
-      * it reloaded, and the form's drawn markup.
+      * it reloaded, the form's drawn markup, and its calls to Cognito.
       */
     private case class After(
         tab: Map[String, String],
         browser: Map[String, String],
         browserWrites: Seq[(String, String)],
         isReloaded: Boolean,
-        form: String
+        form: String,
+        calls: Seq[Call]
     )
+
+    /** One call the page made to the Cognito user pools API: the operation, and what it sent. */
+    private case class Call(operation: String, body: ujson.Value)
 
     /** Loads the page's scripts, sign-in form included, with `tab` and `browser` already stored, then runs `then`
       * (JavaScript, awaited). `isBrowserRefused` makes every touch of `localStorage` throw. `fire(key, value)` in
@@ -82,8 +86,13 @@ globalThis.addEventListener = (type, f) => { windowListeners[type] = f; };
 const fire = (key, newValue) => windowListeners.storage({ key, newValue });
 let reloaded = false;
 const handOff = ${handOff.getOrElse("null")};
-globalThis.fetch = () => handOff === null ? Promise.reject(new TypeError("no answer"))
-  : Promise.resolve({ ok: true, json: () => Promise.resolve(handOff) });
+const calls = [];
+globalThis.fetch = (url, init) => {
+  const target = init && init.headers && init.headers["x-amz-target"];
+  if (target) calls.push({ target: target.substring(target.lastIndexOf(".") + 1), body: JSON.parse(init.body) });
+  return handOff === null ? Promise.reject(new TypeError("no answer"))
+    : Promise.resolve({ ok: true, json: () => Promise.resolve(handOff) });
+};
 globalThis.confirm = () => true;
 globalThis.location = { hash: handOff === null ? "" : "#handoff=c0de", pathname: "/matches/m-1/play", search: "",
   href: "", reload: () => { reloaded = true; } };
@@ -101,12 +110,13 @@ ${HtmlText.escapeScript}
 ${signIn.authScript(Some(login))}
 ${signIn.signInScript}
 function signedIn() {}
-if ($isSignOutPressed) listeners.click();
+const signingOut = $isSignOutPressed ? listeners.click() : null;
 (async () => {
   while (handingOff) await handingOff;
+  if (signingOut) await signingOut;
   ${`then`}
   console.log(JSON.stringify({ tab: Object.fromEntries(tabStore), browser: Object.fromEntries(browserStore),
-    browserWrites, reloaded, form: elements.signin.innerHTML }));
+    browserWrites, reloaded, form: elements.signin.innerHTML, calls }));
 })();
 """
         val file = Files.createTempFile("signin-kept", ".js")
@@ -126,7 +136,8 @@ if ($isSignOutPressed) listeners.click();
               browser = json("browser").obj.view.mapValues(_.str).toMap,
               browserWrites = json("browserWrites").arr.toSeq.map(w => (w(0).str, w(1).str)),
               isReloaded = json("reloaded").bool,
-              form = json("form").str
+              form = json("form").str,
+              calls = json("calls").arr.toSeq.map(c => Call(operation = c("target").str, body = c("body")))
             )
         } finally Files.deleteIfExists(file)
     }
@@ -178,6 +189,25 @@ if ($isSignOutPressed) listeners.click();
         assertEquals(after.browser, Map.empty[String, String])
         assertEquals(after.browserWrites, Seq(SignedOutKey -> "o-1"))
         assertEquals(after.tab.get(TokenKey), None)
+        assert(after.isReloaded)
+    }
+
+    test("Sign out revokes the refresh token at Cognito, and reloads even when Cognito does not answer") {
+        val after = load(
+          tab = Map(TokenKey -> idToken(""""sub":"s","origin_jti":"o-1""""), RefreshKey -> "rt"),
+          isSignOutPressed = true
+        )
+        assertEquals(
+          after.calls,
+          Seq(Call(operation = "RevokeToken", body = ujson.Obj("Token" -> "rt", "ClientId" -> "client")))
+        )
+        assert(after.isReloaded)
+    }
+
+    test("Sign out of a tab resumed from the kept token, with no ID token yet, revokes that token") {
+        val after = load(browser = Map(KeptKey -> "kept"), isSignOutPressed = true)
+        assertEquals(after.calls.map(c => (c.operation, c.body("Token").str)), Seq("RevokeToken" -> "kept"))
+        assertEquals(after.browser.get(KeptKey), None)
         assert(after.isReloaded)
     }
 
