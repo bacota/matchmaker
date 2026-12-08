@@ -1192,6 +1192,16 @@ button.toggle {
   margin-top: 0;
 }
 
+/* "Keep me signed in": a checkbox, so not stacked like the text fields above. `.card
+   label:has(> input[type="checkbox"])` already wins over `.sign-in label` and lays the box and its
+   caption on one line beside the ⓘ; this only makes the whole caption the 44px target a finger
+   needs, as `.cascade` does for its boxes. */
+@media (pointer: coarse) {
+  .sign-in .with-tip > label:has(> input[type="checkbox"]) {
+    min-height: 44px;
+  }
+}
+
 /* Everything that is not the primary action: the OTP route, reset, sign-up. Set apart and
    below, so the password path stays the obvious one. */
 .sign-in .alternatives {

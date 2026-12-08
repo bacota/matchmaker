@@ -33,19 +33,30 @@ import com.vivi.matchmaker.model.{GameId, WebUrl}
   * What either route ends with is an ID token, which every API call carries and which API Gateway's JWT authorizer
   * verifies.
   *
-  * The tokens are kept in `sessionStorage`, not `localStorage`: they are cleared when the tab closes, and are not
-  * shared with other tabs. Neither is proof against XSS — script running on this origin can read either — so the
-  * protections that remain are that this page loads no third-party script and that the session dies with the tab.
+  * A tab's tokens — ID, access and refresh — are kept in `sessionStorage`: they are cleared when the tab closes, and
+  * are not shared with other tabs. The refresh token is stored alongside the ID token so a session outlives the ID
+  * token's hour (see `freshIdToken`), a deliberate trade: it lengthens what a successful XSS could do with what it
+  * steals, in exchange for not signing players out mid-game.
   *
-  * The refresh token is stored alongside the ID token so a session outlives the ID token's hour (see `freshIdToken`).
-  * That is a deliberate trade: it lengthens what a successful XSS could do with what it steals, in exchange for not
-  * signing players out mid-game.
+  * "Keep me signed in", ticked on the sign-in form, also keeps that sign-in's refresh token in `localStorage`, so a new
+  * tab, or the browser reopened, starts from it rather than from the sign-in form ([[KeptSession]],
+  * design/keep-signed-in-plan.md). Only the refresh token: a tab copies it into its own `sessionStorage` when it has no
+  * session and refreshes once, and from then on it is an ordinary tab session. A tab never swaps its session for what
+  * `localStorage` holds later. Unticked, which is the default, nothing is kept and the session dies with the tab as it
+  * always has. Signing out forgets the kept session and signs out the browser's other tabs of the same sign-in.
+  *
+  * Neither storage is proof against XSS — script running on this origin can read either — so the protections are that
+  * this page loads no third-party script, and, unticked, that the session dies with the tab. A ticked box gives up the
+  * second for that player: a refresh token stolen from `localStorage` is good until it expires or is revoked, at most
+  * `refresh_token_validity_days` from the sign-in, since redeeming it does not renew it. That is the same token, with
+  * the same lifetime, that `sessionStorage` exposes to a script running while the tab is open; what the box adds is the
+  * time between visits.
   */
 object Auth {
 
-    private val TokenKey = "matchmaker.idToken"
-    private val AccessKey = "matchmaker.accessToken"
-    private val RefreshKey = "matchmaker.refreshToken"
+    private val TokenKey = KeptSession.TokenKey
+    private val AccessKey = KeptSession.AccessKey
+    private val RefreshKey = KeptSession.RefreshKey
     private val VerifierKey = "matchmaker.pkceVerifier"
     private val StateKey = "matchmaker.authState"
 
@@ -208,9 +219,11 @@ object Auth {
       * obtained from the hosted sign-up flow *would* refresh at either, so using the IdP call for both is what keeps
       * one code path here.
       *
-      * `None`, with the stored session cleared, means the session is genuinely over (see `isSessionEnding`). A failed
-      * future means this attempt did not get through and the session is still intact. Cognito does not return a new
-      * refresh token here; one is stored if it does.
+      * `None`, with the tab's session cleared, means the session is genuinely over (see `isSessionEnding`). The
+      * browser's kept session is forgotten too, but only when it is this same refresh token: another one belongs to a
+      * sign-in that may still be good. A failed future means this attempt did not get through and the session is still
+      * intact. Cognito does not return a new refresh token here; one is stored if it does, and a kept copy of the old
+      * one follows it (`KeptSession.replaced`).
       *
       * Either answer is acted on only while `token` is still the session's refresh token. The player may have signed
       * out while it was in flight, and someone else may have signed in since: storing the tokens then would put the
@@ -223,13 +236,18 @@ object Auth {
             .refresh(token)
             .map { tokens =>
                 if (isStillTheSession) {
-                    storeTokens(tokens)
+                    // A refresh, not a sign-in: the kept session is left as it is, unless it is moving along.
+                    storeTabTokens(tokens)
+                    KeptSession.replaced(old = token, next = tokens.refreshToken, browser = KeptSession.browser)
                     Some(tokens.idToken)
                 } else None
             }
             .recoverWith {
                 case error if isSessionEnding(error) =>
-                    if (isStillTheSession) clearSession()
+                    if (isStillTheSession) {
+                        KeptSession.ended(token, KeptSession.browser)
+                        clearSession()
+                    }
                     Future.successful(None)
             }
     }
@@ -335,14 +353,15 @@ object Auth {
       * land in `completeSignIn` on the way back: a player who has just confirmed a sign-up, set a new password or
       * chosen a Google account arrives already signed in.
       */
-    def hostedSignUp(): Future[Unit] = hosted(path = "signup", extra = Nil)
+    def hostedSignUp(isKept: Boolean): Future[Unit] = hosted(path = "signup", extra = Nil, isKept = isKept)
 
-    def hostedForgotPassword(): Future[Unit] = hosted(path = "forgotPassword", extra = Nil)
+    def hostedForgotPassword(isKept: Boolean): Future[Unit] =
+        hosted(path = "forgotPassword", extra = Nil, isKept = isKept)
 
     /** Straight on to Google, through Cognito's authorize endpoint: `identity_provider` skips managed login's own page.
       */
-    def googleSignIn(): Future[Unit] =
-        hosted(path = "oauth2/authorize", extra = List("identity_provider" -> "Google"))
+    def googleSignIn(isKept: Boolean): Future[Unit] =
+        hosted(path = "oauth2/authorize", extra = List("identity_provider" -> "Google"), isKept = isKept)
 
     /** What every hosted round trip asks for.
       *
@@ -373,7 +392,10 @@ object Auth {
           "state" -> state
         ) ++ extra
 
-    private def hosted(path: String, extra: List[(String, String)]): Future[Unit] = {
+    /** `isKept` is the sign-in form's "Keep me signed in", carried through the round trip in `sessionStorage` beside
+      * the PKCE verifier and read back by `completeSignIn`.
+      */
+    private def hosted(path: String, extra: List[(String, String)], isKept: Boolean): Future[Unit] = {
         val verifier = Pkce.newVerifier()
         val state = Pkce.newState()
 
@@ -382,6 +404,8 @@ object Auth {
             // survives the redirect; a field on this object would not.
             dom.window.sessionStorage.setItem(VerifierKey, verifier)
             dom.window.sessionStorage.setItem(StateKey, state)
+            if (isKept) KeptSession.tab.set(KeptSession.KeepKey, "true")
+            else KeptSession.tab.remove(KeptSession.KeepKey)
 
             val query = new URLSearchParams()
             hostedQuery(
@@ -396,8 +420,16 @@ object Auth {
         }
     }
 
-    /** Records the tokens from a completed `InitiateAuth` run. */
-    def storeTokens(tokens: CognitoIdp.Tokens): Unit = {
+    /** Records the tokens from a completed `InitiateAuth` sign-in, and keeps the sign-in on this browser when the
+      * player ticked "Keep me signed in" (`isKept`) — or forgets whatever was kept when they did not.
+      */
+    def storeTokens(tokens: CognitoIdp.Tokens, isKept: Boolean): Unit = {
+        storeTabTokens(tokens)
+        KeptSession.signedIn(refreshToken = tokens.refreshToken, isKept = isKept, browser = KeptSession.browser)
+    }
+
+    /** The tab's half of `storeTokens`, which a refresh uses alone: a refresh is not a sign-in. */
+    private def storeTabTokens(tokens: CognitoIdp.Tokens): Unit = {
         dom.window.sessionStorage.setItem(TokenKey, tokens.idToken)
         tokens.accessToken.foreach(token => dom.window.sessionStorage.setItem(AccessKey, token))
         // Absent on a refresh, where the token already stored is still the right one.
@@ -416,13 +448,29 @@ object Auth {
       * sign-up page: that visit did leave a Cognito session cookie, and it is what `hostedSignUp` would silently reuse.
       * It expires on its own, and reaching it requires clicking sign-up again, so it is left alone rather than
       * redirecting every sign-out away from the page.
+      *
+      * The browser's kept session is forgotten too, whoever it belongs to — the player asked to leave — and the other
+      * tabs of this same sign-in are told to end theirs (`KeptSession.signedOut`, and the listener in `Main`).
       */
     def signOut(): Unit = {
         val token = refreshToken
+        val origin = originJti
         clearSession()
+        KeptSession.signedOut(origin, KeptSession.browser)
         token.foreach(t => CognitoIdp.revoke(t).failed.foreach(_ => ()))
     }
 
+    /** Starts this tab from the browser's kept session when it has none of its own. See `KeptSession.resume`. */
+    def resume(): Unit = KeptSession.resume(KeptSession.tab, KeptSession.browser)
+
+    /** The stored ID token's `origin_jti`, expired or not: the same for every token of one sign-in, refreshes included,
+      * so it names the sign-in for the sign-out broadcast without being a secret.
+      */
+    def originJti: Option[String] = storedIdToken.flatMap(claimOf(_, "origin_jti"))
+
+    /** Ends this tab's session. Not the browser's kept one: this is also where a 401 from the API leads, and a refused
+      * ID token does not mean the kept refresh token is dead — a reload should still be able to resume from it.
+      */
     def clearSession(): Unit = {
         // A refresh still out belongs to the session ending here; the next one must not share it.
         refreshing = None
@@ -431,6 +479,7 @@ object Auth {
         dom.window.sessionStorage.removeItem(RefreshKey)
         dom.window.sessionStorage.removeItem(VerifierKey)
         dom.window.sessionStorage.removeItem(StateKey)
+        KeptSession.tab.remove(KeptSession.KeepKey)
     }
 
     /** Completes a sign-in if this page load is Cognito's redirect back.
@@ -444,6 +493,10 @@ object Auth {
       */
     def completeSignIn(): Option[Future[Unit]] = {
         val params = new URLSearchParams(dom.window.location.search)
+        val isReturn = Option(params.get("error")).isDefined || Option(params.get("code")).isDefined
+        // "Keep me signed in", as the form had it when the player left. Single-use whatever happens on the way back.
+        val isKept = isReturn && KeptSession.tab.get(KeptSession.KeepKey).contains("true")
+        if (isReturn) KeptSession.tab.remove(KeptSession.KeepKey)
 
         Option(params.get("error")) match {
             case Some(error) if isCancelled(error) =>
@@ -475,7 +528,7 @@ object Auth {
                                 Future.failed(
                                   new IllegalStateException(ErrorText.signIn.noVerifier)
                                 )
-                            case Some(v) => exchange(code, v)
+                            case Some(v) => exchange(code = code, verifier = v, isKept = isKept)
                         }
                 }
         }
@@ -491,7 +544,7 @@ object Auth {
       * No client secret and so no `Authorization` header: this is a public client, which is exactly the case PKCE
       * exists for.
       */
-    private def exchange(code: String, verifier: String): Future[Unit] = {
+    private def exchange(code: String, verifier: String, isKept: Boolean): Future[Unit] = {
         val form = new URLSearchParams()
         form.set("grant_type", "authorization_code")
         form.set("client_id", Config.current.clientId)
@@ -503,7 +556,7 @@ object Auth {
             // Whether it worked or not, the verifier is single-use.
             dom.window.sessionStorage.removeItem(VerifierKey)
             dom.window.sessionStorage.removeItem(StateKey)
-            result.flatMap(body => idTokenOf(body).map(_ => store(body)))
+            result.flatMap(body => idTokenOf(body).map(_ => store(body = body, isKept = isKept)))
         }
     }
 
@@ -527,15 +580,15 @@ object Auth {
             }
     }
 
-    /** Stores whichever tokens a token response carried. A refresh grant returns no refresh token of its own, so the
-      * one already stored is left in place rather than cleared.
+    /** Stores the tokens a hosted round trip's code was redeemed for — a sign-in, so it is kept on this browser when
+      * the player ticked "Keep me signed in" before leaving (`isKept`), and forgets what was kept when they did not.
       */
-    private def store(body: String): Unit = {
+    private def store(body: String, isKept: Boolean): Unit = {
         idTokenOf(body).foreach(token => dom.window.sessionStorage.setItem(TokenKey, token))
         Try(ujson.read(body)("access_token").str).foreach(token => dom.window.sessionStorage.setItem(AccessKey, token))
-        Try(ujson.read(body)("refresh_token").str).foreach(token =>
-            dom.window.sessionStorage.setItem(RefreshKey, token)
-        )
+        val refresh = Try(ujson.read(body)("refresh_token").str).toOption
+        refresh.foreach(token => dom.window.sessionStorage.setItem(RefreshKey, token))
+        KeptSession.signedIn(refreshToken = refresh, isKept = isKept, browser = KeptSession.browser)
     }
 
     private def idTokenOf(body: String): Try[String] =

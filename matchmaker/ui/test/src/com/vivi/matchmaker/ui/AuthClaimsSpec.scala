@@ -115,4 +115,9 @@ class AuthClaimsSpec extends FunSuite {
         assert(Auth.isCancelled("access_denied"))
         assert(!Auth.isCancelled("invalid_request"))
     }
+
+    test("origin_jti, which names the sign-in for the sign-out broadcast, is read from a token") {
+        assertEquals(Auth.claimOf(token("""{"sub":"s-1","origin_jti":"o-1"}"""), "origin_jti"), Some("o-1"))
+        assertEquals(Auth.claimOf(token("""{"sub":"s-1"}"""), "origin_jti"), None)
+    }
 }

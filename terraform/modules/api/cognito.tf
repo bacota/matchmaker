@@ -261,6 +261,10 @@ resource "aws_cognito_user_pool_client" "app" {
   # minutes, not the default hour.
   auth_session_validity = 3
 
+  # refresh_token_validity is also how long "Keep me signed in" lasts, counted from the sign-in: Cognito
+  # issues no new refresh token when one is redeemed, so use does not extend it. Turning on refresh-token
+  # rotation would change that, and needs KeptSession.replaced in the UI (and its copy in the engines'
+  # SignIn), which is written for it but exercised against Cognito by nothing until then.
   access_token_validity  = 60
   id_token_validity      = 60
   refresh_token_validity = var.refresh_token_validity_days

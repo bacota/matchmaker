@@ -92,6 +92,12 @@ object SignIn {
     private val code: Var[String] = Var("")
     private val newPassword: Var[String] = Var("")
 
+    /** "Keep me signed in", chosen on the first step and still in force on the code and new-password steps, and on the
+      * hosted pages' round trip. Unticked once a sign-in succeeds, so the next player to see the form after a sign-out
+      * finds it as everyone does: unticked. "Start again" leaves it as the player set it.
+      */
+    private val keep: Var[Boolean] = Var(false)
+
     // -------------------------------------------------------------------------
     // The conversation
     // -------------------------------------------------------------------------
@@ -224,7 +230,8 @@ object SignIn {
     }
 
     private def succeed(tokens: CognitoIdp.Tokens): Unit = {
-        Auth.storeTokens(tokens)
+        Auth.storeTokens(tokens, isKept = keep.now())
+        keep.set(false)
         reset()
         Store.signedIn.set(true)
         // A sign-in, so the address matchmaker has is reconciled with the token's claim — this is the
@@ -336,6 +343,8 @@ object SignIn {
           }
         )
 
+    private val KeepTipId = "sign-in-keep-tip"
+
     private def credentials: HtmlElement =
         form(
           // The browser's own submit is what makes Enter work in either field, and what gets password
@@ -363,6 +372,17 @@ object SignIn {
               onInput.mapToValue --> password
             )
           ),
+          // On this browser after it is closed: opt-in, per sign-in, never remembered (Auth's header has the trade).
+          Views.withTip(id = KeepTipId, subject = Labels.signIn.keepSignedIn, text = Tips.signIn.keepSignedIn)(
+            label(
+              input(
+                tpe := "checkbox",
+                aria.describedBy := KeepTipId,
+                controlled(checked <-- keep.signal, onClick.mapToChecked --> keep)
+              ),
+              Labels.signIn.keepSignedIn
+            )
+          ),
           submit(Buttons.signIn.signIn),
           // The passwordless route, kept but not put first — which is the whole reason this form
           // exists instead of a redirect to managed login.
@@ -379,13 +399,13 @@ object SignIn {
               tpe := "button",
               cls := "link",
               Buttons.signIn.forgotPassword,
-              onClick --> (_ => Auth.hostedForgotPassword().failed.foreach(Store.report))
+              onClick --> (_ => Auth.hostedForgotPassword(isKept = keep.now()).failed.foreach(Store.report))
             ),
             button(
               tpe := "button",
               cls := "link",
               Buttons.signIn.signUp,
-              onClick --> (_ => Auth.hostedSignUp().failed.foreach(Store.report))
+              onClick --> (_ => Auth.hostedSignUp(isKept = keep.now()).failed.foreach(Store.report))
             )
           ),
           if (Config.current.isGoogleSignInEnabled) googleSignIn else emptyNode
@@ -406,7 +426,7 @@ object SignIn {
             cls := "google",
             GoogleMark.mark,
             span(Buttons.signIn.google),
-            onClick --> (_ => Auth.googleSignIn().failed.foreach(Store.report))
+            onClick --> (_ => Auth.googleSignIn(isKept = keep.now()).failed.foreach(Store.report))
           )
         )
 

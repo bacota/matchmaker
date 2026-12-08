@@ -41,10 +41,31 @@ object Main {
                 // An ordinary load, resuming a session that may be an hour old. Deliberately not treated
                 // as a sign-in: the claims in a token that old can be out of date, and a reload is exactly
                 // when reconciling from them would undo a change made since.
+                //
+                // A tab with no session of its own first starts from the one this browser keeps ("Keep me
+                // signed in"): it gets only the refresh token, which `isSignedIn` counts, and the first
+                // request refreshes it. Still an ordinary load: a resumed session is not a sign-in.
                 case None =>
+                    Auth.resume()
                     Store.signedIn.set(Auth.isSignedIn)
                     if (Auth.isSignedIn) Store.loadAll()
             }
+
+        // Another tab of this same sign-in signed out (Auth.signOut): end this one too, as an expired session
+        // ends, without revoking again. A browser does not fire `storage` in the tab that wrote the key, so
+        // the tab signing out is not affected. It listens; it sends nothing.
+        if (!Config.current.isHeaderAuth)
+            dom.window.addEventListener(
+              "storage",
+              (event: dom.StorageEvent) =>
+                  if (
+                    KeptSession.isSignedOutElsewhere(
+                      key = Option(event.key),
+                      newValue = Option(event.newValue),
+                      ownOriginJti = Auth.originJti
+                    )
+                  ) Store.sessionExpired()
+            )
 
         renderOnDomContentLoaded(dom.document.getElementById("app"), Views.app)
         // Once there is a body to watch.
