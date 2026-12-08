@@ -231,13 +231,6 @@ class MatchRepo(session: Session[IO]) {
     def setResultSummary(gameId: GameId, matchId: MatchId, summary: String): IO[Unit] =
         session.execute(updateResultSummary)((summary, gameId, matchId)).void
 
-    private val selectResultSummary: Query[(GameId, MatchId), Option[String]] =
-        sql"SELECT result_summary FROM match WHERE game_id = $gameId AND match_id = $matchId".query(text.opt)
-
-    /** How the match came out, as its engine said it: the cleaned HTML `setResultSummary` stored, when it sent any. */
-    def resultSummary(gameId: GameId, matchId: MatchId): IO[Option[String]] =
-        session.option(selectResultSummary)((gameId, matchId)).map(_.flatten)
-
     /** Marks a match completed, as of the database's clock, and returns when that was.
       *
       * Overwrites an existing completion time, so callers that mean "complete it if it is not already" must check first

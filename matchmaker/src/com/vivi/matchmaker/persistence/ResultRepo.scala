@@ -194,26 +194,34 @@ class ResultRepo(session: Session[IO]) {
     def forMatch(gameId: GameId, matchId: MatchId): IO[List[ResultRepo.RatedResultRow]] =
         session.execute(selectForMatch)((gameId, matchId))
 
-    private val selectOutcomesForMatch: Query[(GameId, MatchId), ResultRepo.OutcomeRow] =
-        sql"""SELECT r.participant_id, COALESCE(pl.nickname, ch.name), r.is_winner,
+    /* Driven from the match, so that its summary comes back even before any result is in: a Refresh can learn of an
+     * ending before the results callback. The seats with a result are an outer join, all-NULL when there are none. */
+    private val selectEndingForMatch: Query[
+      (GameId, MatchId),
+      (Option[String], Option[ResultRepo.OutcomeRow])
+    ] =
+        sql"""SELECT m.result_summary, r.participant_id, COALESCE(pl.nickname, ch.name), r.is_winner,
                  CASE WHEN jsonb_typeof(r.scores -> 'score') = 'number' THEN (r.scores ->> 'score')::float8 END
-          FROM result r
-          JOIN participant p ON p.game_id = r.game_id AND p.participant_id = r.participant_id
+          FROM match m
+          LEFT JOIN (participant p JOIN result r ON r.game_id = p.game_id AND r.participant_id = p.participant_id)
+                 ON p.game_id = m.game_id AND p.match_id = m.match_id
           -- Outer: a seat whose character had no owner is nobody's, and goes by its character's name instead.
           LEFT JOIN player pl ON pl.player_id = p.player_id
           LEFT JOIN character_participant cp ON cp.game_id = p.game_id AND cp.participant_id = p.participant_id
           LEFT JOIN character ch ON ch.game_id = cp.game_id AND ch.character_id = cp.character_id
-          WHERE p.game_id = $gameId AND p.match_id = ${SkunkIdCodecs.matchId}
+          WHERE m.game_id = $gameId AND m.match_id = ${SkunkIdCodecs.matchId}
           ORDER BY r.rank, r.participant_id"""
-            .query(participantId *: text.opt *: bool *: float8.opt)
-            .to[ResultRepo.OutcomeRow]
+            .query(text.opt *: (participantId *: text.opt *: bool *: float8.opt).to[ResultRepo.OutcomeRow].opt)
 
-    /** Every reported result of the match as its ending mail tells it: who, whether they won, and their `score` -- the
-      * one key of a game's open scores every engine that keeps a score uses, and the one a tournament's tiebreak reads.
-      * Best first.
+    /** How the match ended as its ending mail tells it, in one read: the engine's summary, the cleaned HTML
+      * `MatchRepo.setResultSummary` stored, when it sent any; and every reported result -- who, whether they won, and
+      * their `score`, the one key of a game's open scores every engine that keeps a score uses, and the one a
+      * tournament's tiebreak reads -- best first.
       */
-    def outcomesForMatch(gameId: GameId, matchId: MatchId): IO[List[ResultRepo.OutcomeRow]] =
-        session.execute(selectOutcomesForMatch)((gameId, matchId))
+    def endingForMatch(gameId: GameId, matchId: MatchId): IO[ResultRepo.MatchEndingRows] =
+        session.execute(selectEndingForMatch)((gameId, matchId)).map { rows =>
+            ResultRepo.MatchEndingRows(summary = rows.headOption.flatMap(_._1), outcomes = rows.flatMap(_._2))
+        }
 
     private val updateEloDelta: Command[(Option[Int], Option[Int], GameId, ParticipantId)] =
         sql"""UPDATE result SET elo_delta = ${int4.opt}, elo_role_delta = ${int4.opt}
@@ -374,6 +382,9 @@ object ResultRepo {
       * character's name for a seat nobody owns; `score` is the game's `score`, when it keeps a number there.
       */
     case class OutcomeRow(participantId: ParticipantId, name: Option[String], isWinner: Boolean, score: Option[Double])
+
+    /** What the mail saying a match is over tells of how it ended: the engine's summary, and each seat's result. */
+    case class MatchEndingRows(summary: Option[String], outcomes: List[OutcomeRow])
 
     /** A rank given a seat by hand, and whether it makes the seat the winner. */
     case class ManualRank(participantId: ParticipantId, rank: Int, isWinner: Boolean)

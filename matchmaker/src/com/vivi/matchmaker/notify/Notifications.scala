@@ -346,15 +346,12 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
           // which every path that ends a match by play or on a clock records before it gets here -- except a
           // Refresh that learns of an ending before the results callback, whose mail says only that it is over.
           also =
-              if (ending == MatchEnding.Cancelled) IO.pure((List.empty[ResultRepo.OutcomeRow], None))
-              else
-                  (
-                    repos.results.outcomesForMatch(played.gameId, played.matchId),
-                    repos.matches.resultSummary(played.gameId, played.matchId)
-                  ).tupled
+              if (ending == MatchEnding.Cancelled)
+                  IO.pure(ResultRepo.MatchEndingRows(summary = None, outcomes = Nil))
+              else repos.results.endingForMatch(played.gameId, played.matchId)
         ) { (from, site, notice, seats, _, told) =>
-            val (rows, summary) = told
-            val outcomes = rows.map(row =>
+            val summary = told.summary
+            val outcomes = told.outcomes.map(row =>
                 SeatOutcome(
                   participantId = row.participantId,
                   name = row.name.getOrElse(MailTemplates.render("mail.match.ended.unnamed")),
