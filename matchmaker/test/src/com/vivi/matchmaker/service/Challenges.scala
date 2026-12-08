@@ -96,7 +96,14 @@ object Challenges {
 
     /** A player in a challenge: who, the role they will choose, and the character they enter with in a character game.
       */
-    case class Seat(player: Player, role: GameRoleId, character: Option[CharacterId] = None)
+    /* `message` is what the seat's player writes as they enter; the first seat's, whose entry is made with the
+     * challenge, writes none. */
+    case class Seat(
+        player: Player,
+        role: GameRoleId,
+        character: Option[CharacterId] = None,
+        message: Option[String] = None
+    )
 
     /** A challenge of `game` offered by the first of `seats`, entered by the rest, started, and its roles chosen as
       * each seat wants them, in the order its seats are to choose -- by rating, the strongest first. Its tournament,
@@ -156,7 +163,8 @@ object Challenges {
                           gameId = game.gameId,
                           tournamentId = t.tournamentId,
                           characterId = s.character,
-                          callerExternalId = s.player.externalId
+                          callerExternalId = s.player.externalId,
+                          message = s.message
                         )
                     )
                     started <- choose(
@@ -202,7 +210,8 @@ object Challenges {
                   gameId = game.gameId,
                   tournamentId = t.tournamentId,
                   characterId = s.character,
-                  callerExternalId = s.player.externalId
+                  callerExternalId = s.player.externalId,
+                  message = s.message
                 )
             )
         } yield t.tournamentId

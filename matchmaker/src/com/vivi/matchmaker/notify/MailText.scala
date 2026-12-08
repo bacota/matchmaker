@@ -59,6 +59,32 @@ object MailText {
             .filter(_.nonEmpty)
             .fold("")(text => MailTemplates.render("mail.quoted", "description" -> text))
 
+    /** Who wrote a quoted message, as a mail names them: in a game played with characters the character and then the
+      * player who plays it, "Iron Mike (alice)", as the UI names a character's entry; otherwise the nickname. A
+      * character whose name is blank or missing is left out rather than leaving empty brackets.
+      */
+    def author(nickname: String, characterName: Option[String]): String =
+        characterName
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .fold(nickname)(character =>
+                MailTemplates.render("mail.message.author.character", "character" -> character, "nickname" -> nickname)
+            )
+
+    /** The messages a mail quotes, one block each in the order given and separated by a blank line, every line of a
+      * message marked "> " so that one of several lines stays inside its quote. Empty for none.
+      */
+    def said(messages: Seq[SaidMessage]): String =
+        messages
+            .map(m =>
+                MailTemplates.render(
+                  "mail.message.said",
+                  "author" -> m.author,
+                  "lines" -> m.text.split("\n", -1).map(line => if (line.isEmpty) ">" else s"> $line").mkString("\n")
+                )
+            )
+            .mkString("\n\n")
+
     /** A list of names as a sentence: "Ada", "Ada and Grace", "Ada, Alan and Grace". */
     def and(names: Seq[String]): String = names.toList match {
         case Nil                    => ""
@@ -68,3 +94,8 @@ object MailText {
             MailTemplates.render("mail.list.many", "others" -> many.init.mkString(", "), "last" -> many.last)
     }
 }
+
+/** A message a player wrote, as a mail quotes it: `author` already as [[MailText.author]] names them, and `text` as
+  * `EntryMessage.clean` left it (design/entry-and-turn-messages-plan.md).
+  */
+case class SaidMessage(author: String, text: String)

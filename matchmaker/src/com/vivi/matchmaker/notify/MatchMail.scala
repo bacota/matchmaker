@@ -51,6 +51,9 @@ case class SeatOutcome(participantId: ParticipantId, name: String, isWinner: Boo
   * @param summary
   *   the engine's one line on how the match came out ("Iron Mike knocked out Glass Joe in round 4."), as plain text,
   *   when it sent one
+  * @param said
+  *   what players wrote, under their names: the mover's message with a move, or the other seats' entry messages as a
+  *   challenge's match begins
   */
 case class MatchNews(
     gameName: String,
@@ -64,7 +67,8 @@ case class MatchNews(
     ending: Option[MatchEnding] = None,
     outcomes: Seq[SeatOutcome] = Seq.empty,
     seat: Option[ParticipantId] = None,
-    summary: Option[String] = None
+    summary: Option[String] = None,
+    said: Seq[SaidMessage] = Seq.empty
 )
 
 /** What a player is told about a match: that it has begun, that somebody has moved, that it is their turn, that it is
@@ -83,6 +87,13 @@ object MatchMail extends NotificationMail[MatchNews] {
      * carries none for an ending, which is how a mail about a finished match comes to have no "Play"
      * line -- see `MatchNotifications.ended`. */
     override protected def playUrl(news: MatchNews): Option[String] = news.playUrl
+
+    /* What players wrote, in the mails that start a match or report a move: an ending quotes nothing. */
+    override protected def said(kind: NotificationType, news: MatchNews): Seq[SaidMessage] =
+        kind match {
+            case NotificationType.MatchStarted | NotificationType.TurnTaken | NotificationType.YourTurn => news.said
+            case _                                                                                      => Seq.empty
+        }
 
     /* `news.due` is the recipient's own deadline, which is why a mail is composed one recipient at a
      * time rather than for a roster: the same move produces a different sentence for the player who

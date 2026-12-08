@@ -57,15 +57,32 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
       *   whether this entry answers an invitation. It changes what the *owner* can be told — their invitation was taken
       *   up, which is more than that somebody entered. One mail either way, with
       *   [[com.vivi.matchmaker.model.NotificationPolicy.choose]] picking the best kind the owner has not refused.
+      * @param message
+      *   what the player wrote as they entered, already cleaned, quoted in the mail under their name
+      * @param characterName
+      *   the character they entered with, in a game played with characters, which that name includes
       */
-    def entered(repos: Repos, tournament: Tournament, actor: Player, wasInvited: Boolean = false): IO[Unit] =
+    def entered(
+        repos: Repos,
+        tournament: Tournament,
+        actor: Player,
+        wasInvited: Boolean = false,
+        message: Option[String] = None,
+        characterName: Option[String] = None
+    ): IO[Unit] =
         entriesChanged(
           repos = repos,
           tournament = tournament,
           actor = actor,
           joined = true,
           except = None,
-          wasInvited = wasInvited
+          wasInvited = wasInvited,
+          message = message.map(text =>
+              SaidMessage(
+                author = MailText.author(nickname = actor.nickname, characterName = characterName),
+                text = text
+              )
+          )
         )
 
     /** Somebody's entry has been withdrawn. Told to its owner, unless they are the one who withdrew it.
@@ -205,11 +222,17 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
       * The mail introduces the match — who else is in it, whether this player moves first and by when — so it is the
       * one event whose news differs per recipient in more than its deadline. Nobody pressed anything to start it: a
       * match begins when its round has settled its roles, so everyone in it is owed this mail.
+      *
+      * A challenge's match quotes what each of the other seats' players wrote as they entered, under their names: the
+      * entry that filled it usually started it. A tournament's does not, since an entry's message would otherwise be
+      * repeated in every match it plays.
       */
     def matchStarted(repos: Repos, started: Match): IO[Unit] =
         aboutMatch(repos = repos, played = started, about = s"start of match ${started.matchId.value}") {
             (from, site, notice, seats, participants) =>
                 val byId = participants.map(participant => participant.participantId -> participant).toMap
+                val isChallenge =
+                    notice.tournamentModelId.contains(com.vivi.matchmaker.model.tournament.standard.SingleMatch.modelId)
 
                 seats.flatMap { seat =>
                     val participant = byId.get(seat.participantId)
@@ -233,7 +256,13 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                                 // asked and written the answer down. Read back rather than worked out
                                 // again, which is how the mail comes to disagree with the screen.
                                 isYourTurn = participant.exists(_.isPending),
-                                playUrl = started.playUrl
+                                playUrl = started.playUrl,
+                                said =
+                                    if (!isChallenge) Seq.empty
+                                    else
+                                        seats
+                                            .filter(_.participantId != seat.participantId)
+                                            .flatMap(other => other.entryMessage.map(saidBy(other, _)))
                               )
                             )
                         }
@@ -248,11 +277,16 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
       *
       * Whose turn it is now is read from the rows rather than taken from the engine's `next` list, because the rows are
       * what the rest of matchmaker answers with — and a game in which the mover moves again is then not a special case.
+      *
+      * `message` is what the mover wrote with the move, already cleaned, quoted under their name. Left out when the
+      * mover's seat cannot be found, as a message is never quoted without saying who wrote it.
       */
-    def turnTaken(repos: Repos, played: Match, moved: ParticipantId): IO[Unit] =
+    def turnTaken(repos: Repos, played: Match, moved: ParticipantId, message: Option[String] = None): IO[Unit] =
         aboutMatch(repos = repos, played = played, about = s"move in match ${played.matchId.value}") {
             (from, site, notice, seats, participants) =>
-                val mover = seats.find(_.participantId == moved).map(_.player.nickname)
+                val moverSeat = seats.find(_.participantId == moved)
+                val mover = moverSeat.map(_.player.nickname)
+                val said = moverSeat.zip(message).map((seat, text) => saidBy(seat, text)).toSeq
                 val pending = participants.filter(_.isPending).map(_.participantId).toSet
                 val nextUp = seats.filter(seat => pending.contains(seat.participantId)).map(_.player.nickname)
 
@@ -281,7 +315,8 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                                 due =
                                     if (yours) participants.find(_.participantId == seat.participantId).flatMap(_.due)
                                     else None,
-                                playUrl = played.playUrl
+                                playUrl = played.playUrl,
+                                said = said
                               )
                             )
                         }
@@ -451,7 +486,8 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
         actor: Player,
         joined: Boolean,
         except: Option[PlayerId],
-        wasInvited: Boolean = false
+        wasInvited: Boolean = false,
+        message: Option[SaidMessage] = None
     ): IO[Unit] =
         dispatch(repos, s"tournament ${tournament.tournamentId} of game ${tournament.gameId}") { (from, mailSites) =>
             repos.notifications.gameNotice(gameId = tournament.gameId, tournamentId = tournament.tournamentId).flatMap {
@@ -476,7 +512,7 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                           room = room,
                           // Full now, and waiting on its owner: one that starts itself is starting, not waiting.
                           isReady = joined && room.contains(0) && !tournament.settings.isAutoStarted
-                        )
+                        ).copy(message = message)
                         val kinds =
                             if (wasInvited)
                                 Seq(NotificationType.InvitationAccepted, NotificationType.CompetitionEntered)
@@ -532,6 +568,13 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                     } yield compose(from, site, notice, seats, participants, extra)
             }
         }
+
+    /* A message quoted under the name of the seat whose player wrote it. */
+    private def saidBy(seat: Seat, text: String): SaidMessage =
+        SaidMessage(
+          author = MailText.author(nickname = seat.player.nickname, characterName = seat.characterName),
+          text = text
+        )
 
     /* The one site everybody told about an event in this tournament is sent to: see `MailSites.choose`.
      * The tournament's origin comes with the game's notice, in the query that reads it, so choosing

@@ -148,6 +148,47 @@ class ProtocolSpec extends FunSuite {
         assertEquals(asMatchmaker.takenAt, notification.takenAt)
     }
 
+    test("a move callback's message reads as matchmaker's, and one without a message as saying nothing") {
+        val at = java.time.Instant.parse("2026-01-01T00:00:00Z")
+        val said = Protocol.MoveNotification(
+          participantId = 11L,
+          takenAt = at,
+          startedAt = at.minusSeconds(60),
+          message = Some("good game")
+        )
+        val read1 = read[Json.MoveNotification](write(said))(using Json.given_ReadWriter_MoveNotification)
+        assertEquals(read1.message, Some("good game"))
+
+        val silent = said.copy(message = None)
+        // Absent from the wire, as from every engine that predates it.
+        assert(!write(silent).contains("message"), write(silent))
+        val read2 = read[Json.MoveNotification](write(silent))(using Json.given_ReadWriter_MoveNotification)
+        assertEquals(read2.message, None)
+    }
+
+    // What lets an engine that sends a message call a matchmaker that predates it: the field it does not know is
+    // ignored rather than refusing the move.
+    test("matchmaker reads a move callback with a field it does not know") {
+        val body =
+            """{"participantId":11,"takenAt":"2026-01-01T00:00:00Z","startedAt":"2026-01-01T00:00:00Z","later":"x"}"""
+        val asMatchmaker = read[Json.MoveNotification](body)(using Json.given_ReadWriter_MoveNotification)
+        assertEquals(asMatchmaker.participantId, ParticipantId(11L))
+    }
+
+    test("the engines cap a move's message where matchmaker caps it") {
+        assertEquals(MoveMessage.maxLength, com.vivi.matchmaker.model.EntryMessage.maxLength)
+    }
+
+    test("an engine cleans a move's message as matchmaker cleans one, and cuts it to the most allowed") {
+        Seq(None, Some("   "), Some("  hi\r\nthere\n\n\n\nfriend \u0007"), Some("x" * 600)).foreach { raw =>
+            assertEquals(
+              MoveMessage.clean(raw),
+              com.vivi.matchmaker.model.EntryMessage.clean(raw).map(com.vivi.matchmaker.model.EntryMessage.cut),
+              raw.toString
+            )
+        }
+    }
+
     test("a move callback naming the next seat reads as matchmaker's MoveNotification") {
         val at = java.time.Instant.parse("2026-01-01T00:00:00Z")
         val notification = Protocol.MoveNotification(

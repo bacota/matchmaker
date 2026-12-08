@@ -40,9 +40,14 @@ object TournamentJson {
 
     /** Entering a tournament: with which character, in a character game, and with the entry's preferences for the
       * roles, in a game whose roles are bid for, when they are stated as it enters. `None` states none, leaving them to
-      * be stated later; `Some(Nil)` states no preference.
+      * be stated later; `Some(Nil)` states no preference. `message` is what the player wrote as they entered, quoted in
+      * the mail that tells the owner (design/entry-and-turn-messages-plan.md); absent, or blank, says nothing.
       */
-    case class EnterRequest(characterId: Option[CharacterId] = None, preferences: Option[List[RolePreference]] = None)
+    case class EnterRequest(
+        characterId: Option[CharacterId] = None,
+        preferences: Option[List[RolePreference]] = None,
+        message: Option[String] = None
+    )
     given ReadWriter[EnterRequest] = macroRW
 
     given ReadWriter[TournamentChoice] = macroRW

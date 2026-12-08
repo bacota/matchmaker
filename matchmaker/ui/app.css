@@ -733,7 +733,8 @@ label.field {
 }
 
 label.field > input,
-label.field > select {
+label.field > select,
+label.field > textarea {
   display: block;
   width: 100%;
   margin-top: 0.2rem;
@@ -1552,6 +1553,7 @@ h3[tabindex="-1"]:focus-visible {
 
   label.field > input,
   label.field > select,
+  label.field > textarea,
   label.field > .time-limit,
   label.field > .stored-key {
     margin-top: 0;
@@ -1899,4 +1901,29 @@ h3[tabindex="-1"]:focus-visible {
   user-select: all;
   -webkit-user-select: all;
   overflow-wrap: anywhere;
+}
+
+/* The message a player sends with their entry: a box as wide as the others, and as tall as a couple
+   of sentences, which the player can make taller. Its caption sits at the top of it, not the middle. */
+label.field > textarea {
+  box-sizing: border-box;
+  min-height: 4.5rem;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  resize: vertical;
+}
+
+@media (min-width: 48rem) {
+  label.field:has(> textarea) {
+    align-items: start;
+  }
+}
+
+/* What is left of a message's characters, under its box, once there is little. */
+.message-count {
+  margin: -0.5rem 0 0.75rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  min-height: 1.2rem;
 }

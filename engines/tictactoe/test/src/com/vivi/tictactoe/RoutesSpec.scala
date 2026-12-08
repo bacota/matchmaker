@@ -85,6 +85,22 @@ class RoutesSpec extends FunSuite {
         assertEquals(store.get("m-9").get.board.encoded, "....X....")
     }
 
+    test("a move's message is taken from its body, and a body without one is a move as before") {
+        val (routes, _, _) = fixture()
+        def post(player: String, body: String) =
+            routes(EngineRequest(method = "POST", path = "/matches/m-9/moves", query = as(player), body = body))
+
+        assertEquals(post("sub-alice", """{"cell":4,"message":"hello"}""").status, 200)
+        assertEquals(post("sub-bob", """{"cell":0}""").status, 200)
+    }
+
+    test("the play page offers a message box with a move") {
+        val (routes, _, _) = fixture()
+        val page = get(routes = routes, path = "/matches/m-9/play", query = as("sub-alice")).body
+        assert(page.contains("""<textarea id="move-message""""), page)
+        assert(page.contains("message: moveMessage()"))
+    }
+
     test("a refused move answers with the reason and leaves the board alone") {
         val (routes, store, _) = fixture()
 

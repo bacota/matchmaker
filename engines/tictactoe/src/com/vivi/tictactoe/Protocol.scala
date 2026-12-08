@@ -15,10 +15,11 @@ object Protocol {
 
     // ---- this engine's play API --------------------------------------------------------
 
-    /** A move as the board page submits it: which cell to mark. Whose move it is comes from the seat token in the url,
-      * not from the body — a player may not name someone else's seat.
+    /** A move as the board page submits it: which cell to mark, and what the player wrote with it, if anything, for
+      * matchmaker to quote in its mail about the move ([[com.vivi.engine.MoveMessage]]). Whose move it is comes from
+      * the seat token in the url, not from the body — a player may not name someone else's seat.
       */
-    case class MoveRequest(cell: Int)
+    case class MoveRequest(cell: Int, message: Option[String] = None)
 
     /** The state the board page renders, and what a scripted client polls.
       *

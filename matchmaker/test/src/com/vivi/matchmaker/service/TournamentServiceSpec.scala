@@ -330,6 +330,75 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assert(again.left.exists(e => e.isInstanceOf[ConflictError] && e.getMessage.contains("already entered")))
     }
 
+    /* What an entry said as it was made, as it is kept: `entry_message`, which nothing reads back but the mail. */
+    private def entryMessageOf(game: GameId, tournament: TournamentId, entrant: EntrantId): IO[Option[String]] =
+        TestSession.resource.use { session =>
+            import skunk.implicits._
+            import skunk.codec.all._
+            session.unique(
+              sql"""SELECT entry_message FROM entrant
+                    WHERE game_id = $int4 AND tournament_id = $int8 AND entrant_id = $int8""".query(text.opt)
+            )((game.value, tournament.value, entrant.value))
+        }
+
+    test("an entry keeps what its player wrote, cleaned, and a blank message as nothing") {
+        val (said, blank) = run(for {
+            f <- fixture(2)
+            t <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            entries <- f.players
+                .zip(List(Some("  good luck\r\n\n\n\nhave fun "), Some("   ")))
+                .traverse((p, message) =>
+                    tournaments.enter(
+                      gameId = f.game.gameId,
+                      tournamentId = t.tournamentId,
+                      characterId = None,
+                      callerExternalId = p.externalId,
+                      message = message
+                    )
+                )
+            said <- entryMessageOf(f.game.gameId, t.tournamentId, entries.head.entrantId)
+            blank <- entryMessageOf(f.game.gameId, t.tournamentId, entries(1).entrantId)
+        } yield (said, blank))
+        assertEquals(said, Some("good luck\n\nhave fun"))
+        assertEquals(blank, None)
+    }
+
+    test("an entry whose message is too long is refused, and not made") {
+        val (refused, entries) = run(for {
+            f <- fixture(1)
+            t <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            refused <- tournaments
+                .enter(
+                  gameId = f.game.gameId,
+                  tournamentId = t.tournamentId,
+                  characterId = None,
+                  callerExternalId = f.players.head.externalId,
+                  message = Some("x" * (EntryMessage.maxLength + 1))
+                )
+                .attempt
+            detail <- tournaments.detail(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+        } yield (refused, detail.entries.filter(_.playerId.contains(f.players.head.playerId))))
+        assert(
+          refused.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("too long")),
+          refused.toString
+        )
+        assertEquals(entries, Nil)
+    }
+
     test("a tournament's creator can enter it as it is made") {
         val (made, detail) = run(for {
             f <- fixture(1)

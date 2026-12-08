@@ -2,7 +2,7 @@ package com.vivi.tictactoe
 
 import com.vivi.engine.HtmlText.jsString
 import upickle.default.write
-import com.vivi.engine.{ButtonSpacing, Finale, LoginConfig, PlayLive, SignIn, TurnTimer}
+import com.vivi.engine.{ButtonSpacing, Finale, LoginConfig, MoveMessage, PlayLive, SignIn, TurnTimer}
 import com.vivi.engine.HtmlText.{escape, escapeScript, scriptSafe}
 import Protocol.given
 
@@ -66,6 +66,7 @@ ${ButtonSpacing.css}
 ${SignIn.css}
 ${PlayLive.css}
 ${TurnTimer.css}
+${MoveMessage.css}
 ${Finale.css}
   #seats { margin-top: 1.25rem; font-size: .875rem; opacity: .7; }
   #seats div { margin: .125rem 0; }
@@ -81,6 +82,7 @@ ${Finale.css}
   ${TurnTimer.markup}
   ${Finale.markup}
   <div id="grid" role="group" aria-label="board"></div>
+  ${MoveMessage.markup}
   <!-- The sign-in form, rendered by renderSignIn() and shown whenever there is a login to
        offer and no seat to show for it. -->
   <div id="signin" hidden></div>
@@ -94,6 +96,7 @@ ${signIn.authScript(login)}
 ${signIn.signInScript}
 ${playLive.script(liveUrl, matchId)}
 ${TurnTimer.script}
+${MoveMessage.script}
 ${Finale.script(Finale.trophy, Finale.brighterDays)}
 
   const publicView = $publicView;
@@ -169,6 +172,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
 
     const me = state && state.you ? state.players.find(p => p.mark === state.you) : null;
     showClock(state && state.clock, me ? me.participantId : null);
+    showMoveMessage(publicView ? null : state, me ? me.participantId : null);
     showFinale(result());
 
     // Offered whenever there is a login to start and no seat to show for it — including after a
@@ -215,12 +219,14 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
   async function sendPlay(cell) {
     show("");
     const ticket = ask();
-    const response = await send(movesUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cell }) }, ticket);
+    const response = await send(movesUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cell, message: moveMessage() }) }, ticket);
     if (!response) return;
     const answer = await response.json();
     // A refusal is dropped under a newer state, which says more; see PlayLive for the two orders.
     if (!response.ok) { if (!overtaken(ticket)) tell(ticket, answer.error || response.statusText); return; }
     if (latest(ticket)) state = answer;
+    // Sent with the move, so the next one starts with an empty box.
+    clearMoveMessage();
     // Clears an earlier move's refusal, but not a later one's: that is still the news.
     tell(ticket, "");
     render();

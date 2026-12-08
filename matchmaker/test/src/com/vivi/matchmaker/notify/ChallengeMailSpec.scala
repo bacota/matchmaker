@@ -188,4 +188,44 @@ class ChallengeMailSpec extends FunSuite {
           NotificationType.TournamentRoundDone
         ).foreach(kind => assertEquals(compose(kind = kind, news = news()), None, s"$kind"))
     }
+
+    // -------------------------------------------------------------------------
+    // What the player who entered wrote (design/entry-and-turn-messages-plan.md)
+    // -------------------------------------------------------------------------
+
+    private val said = SaidMessage(author = "Iron Mike (bob)", text = "good luck\n\nhave fun")
+
+    test("an entry's message is quoted after the news, under its writer's name, every line marked") {
+        val mail = compose(kind = NotificationType.CompetitionEntered, news = news().copy(message = Some(said))).get
+
+        assert(
+          mail.body.contains("It has room for 1 more.\n\nIron Mike (bob) wrote:\n> good luck\n>\n> have fun\n"),
+          mail.body
+        )
+        assertEquals(mail.subject, "bob has entered your Tic-Tac-Toe challenge")
+    }
+
+    test("the message is quoted in the mail asking the owner to start it, and in an invitation taken up") {
+        Seq(
+          NotificationType.CompetitionEntered -> news(room = Some(0), isReady = true),
+          NotificationType.InvitationAccepted -> news()
+        ).foreach { (kind, n) =>
+            val mail = compose(kind = kind, news = n.copy(message = Some(said))).get
+            assert(mail.body.contains("Iron Mike (bob) wrote:"), s"$kind")
+        }
+    }
+
+    test("a withdrawal quotes nothing, whatever it is given") {
+        val mail = compose(
+          kind = NotificationType.CompetitionEntered,
+          news = news(joined = false).copy(message = Some(said))
+        ).get
+        assert(!mail.body.contains("wrote:"))
+    }
+
+    test("an entry without a message reads as it always has") {
+        val mail = compose(kind = NotificationType.CompetitionEntered, news = news()).get
+        assert(!mail.body.contains("wrote:"))
+        assert(mail.body.contains("It has room for 1 more.\n\nOpen matchmaker"), mail.body)
+    }
 }

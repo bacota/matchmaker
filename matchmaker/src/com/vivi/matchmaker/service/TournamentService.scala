@@ -627,17 +627,25 @@ class TournamentService[T](
       * With `preferences`, in a game whose roles are bid for, the entry states them as it enters, checked and saved as
       * [[stateEntryPreferences]] does, and before the entry can start the tournament: so the player joining a
       * challenge, which their entry fills and starts, is seated with them stated.
+      *
+      * With `message`, the entry keeps what its player wrote as they entered, cleaned (`EntryMessage.clean`), and the
+      * mail telling the owner quotes it -- as, for a challenge, does the mail that starts its match. One too long is
+      * refused before anything is read, so the player can shorten it and join again.
       */
     def enter(
         gameId: GameId,
         tournamentId: TournamentId,
         characterId: Option[CharacterId],
         callerExternalId: String,
-        preferences: Option[List[RolePreference]] = None
+        preferences: Option[List[RolePreference]] = None,
+        message: Option[String] = None
     ): IO[Entrant] =
         sessionPool.use { session =>
             val repos = Repos(session)
-            session.transaction
+            val said = EntryMessage.clean(message)
+            IO.raiseWhen(said.exists(EntryMessage.isTooLong))(
+              ValidationError(ErrorText.tournament.entryMessageTooLong(EntryMessage.maxLength.toString))
+            ) *> session.transaction
                 .use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
@@ -656,13 +664,21 @@ class TournamentService[T](
                           game = game,
                           caller = caller,
                           characterId = characterId,
-                          preferences = preferences
+                          preferences = preferences,
+                          message = said
                         )
-                        (entrant, startedNow) = entered
-                    } yield (t, caller, entrant, invited && t.owner != caller.playerId, startedNow)
+                        (entrant, startedNow, characterName) = entered
+                    } yield (t, caller, entrant, invited && t.owner != caller.playerId, startedNow, characterName)
                 }
-                .flatMap { (t, caller, entrant, wasInvited, startedNow) =>
-                    notifications.entered(repos = repos, tournament = t, actor = caller, wasInvited = wasInvited) *>
+                .flatMap { (t, caller, entrant, wasInvited, startedNow, characterName) =>
+                    notifications.entered(
+                      repos = repos,
+                      tournament = t,
+                      actor = caller,
+                      wasInvited = wasInvited,
+                      message = said,
+                      characterName = characterName
+                    ) *>
                         startedNow.traverse_(running =>
                             IO.whenA(running.settings.isAutoStarted)(started(running.gameId, running.tournamentId))
                         ) *>
@@ -671,15 +687,17 @@ class TournamentService[T](
         }
 
     /* An entry, under the tournament's lock, which the caller holds, with its preferences for the roles if it states
-     * them: the entrant, and the tournament as this entry started it if it did. */
+     * them and what its player wrote, cleaned, if anything: the entrant, the tournament as this entry started it if it
+     * did, and the name of the character it entered with, in a character game. */
     private def enterIn(
         repos: Repos,
         t: Tournament,
         game: Game,
         caller: Player,
         characterId: Option[CharacterId],
-        preferences: Option[List[RolePreference]] = None
-    ): IO[(Entrant, Option[Tournament])] = {
+        preferences: Option[List[RolePreference]] = None,
+        message: Option[String] = None
+    ): IO[(Entrant, Option[Tournament], Option[String])] = {
         val tournamentId = t.tournamentId
         val gameId = t.gameId
         val late = t.status == TournamentStatus.Running
@@ -701,7 +719,7 @@ class TournamentService[T](
               player = caller,
               refusal = ErrorText.engineAccess.notAllowed(game.displayName)
             )
-            _ <- checkCharacter(repos = repos, game = game, characterId = characterId, caller = caller)
+            characterName <- checkCharacter(repos = repos, game = game, characterId = characterId, caller = caller)
             invited <- isInvitedAs(
               repos = repos,
               game = game,
@@ -792,6 +810,16 @@ class TournamentService[T](
                         })
                     } yield made.copy(nickname = caller.nickname)
             }
+            // Saved before the start below, whose match-started mail quotes it, and replacing whatever a withdrawn entry
+            // coming back said before. A new entry that says nothing has nothing to write.
+            _ <- IO.whenA(message.isDefined || returning.isDefined)(
+              repos.entrants.setEntryMessage(
+                game = gameId,
+                tournament = tournamentId,
+                id = entrant.entrantId,
+                message = message
+              )
+            )
             // Saved before the start below, which seats this entry's match from them.
             _ <- preferences.traverse_(p =>
                 checkEntryPreferences(repos = repos, t = t, game = game, preferences = p) *>
@@ -809,7 +837,7 @@ class TournamentService[T](
                 if (t.status == TournamentStatus.Open && t.settings.isAutoStarted && full)
                     startIn(repos = repos, t = t, game = game).map(Some(_))
                 else IO.pure(None)
-        } yield (entrant, startedNow)
+        } yield (entrant, startedNow, characterName)
     }
 
     /** Withdraws an entry: its player's to do -- in a character game, its character's owner's -- or the owner's. Before
@@ -1182,22 +1210,25 @@ class TournamentService[T](
             )
         } yield ()
 
-    /** A character game's entry names a character of the caller's; a plain game's names none. */
+    /** A character game's entry names a character of the caller's, whose name this answers with; a plain game's names
+      * none.
+      */
     private def checkCharacter(
         repos: Repos,
         game: Game,
         characterId: Option[CharacterId],
         caller: Player
-    ): IO[Unit] =
+    ): IO[Option[String]] =
         (game.gameType, characterId) match {
-            case (GameType.Plain, None) => IO.unit
+            case (GameType.Plain, None) => IO.none
             case (GameType.Plain, Some(_)) =>
                 IO.raiseError(ValidationError(ErrorText.tournament.noCharacters))
             case (GameType.Character, None) =>
                 IO.raiseError(ValidationError(ErrorText.tournament.enterWithCharacter))
             case (GameType.Character, Some(c)) =>
                 repos.characters[T].readForShare(c).flatMap {
-                    case Some(ch) if ch.gameId == game.gameId && ch.playerId.contains(caller.playerId) => IO.unit
+                    case Some(ch) if ch.gameId == game.gameId && ch.playerId.contains(caller.playerId) =>
+                        IO.pure(Some(ch.name))
                     case _ => IO.raiseError(ValidationError(ErrorText.tournament.notYourCharacter))
                 }
         }

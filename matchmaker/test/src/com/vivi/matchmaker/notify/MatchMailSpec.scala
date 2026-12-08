@@ -312,4 +312,41 @@ class MatchMailSpec extends FunSuite {
         )
             .foreach(kind => assertEquals(compose(kind = kind, news = news()), None, s"$kind"))
     }
+
+    // -------------------------------------------------------------------------
+    // What players wrote (design/entry-and-turn-messages-plan.md)
+    // -------------------------------------------------------------------------
+
+    private val fromBob = SaidMessage(author = "bob", text = "nice try")
+
+    test("both turn mails quote the mover's message, and never in the subject") {
+        Seq(NotificationType.TurnTaken, NotificationType.YourTurn).foreach { kind =>
+            val mail = compose(kind = kind, news = news().copy(said = Seq(fromBob))).get
+            assert(mail.body.contains("\n\nbob wrote:\n> nice try\n"), s"$kind: ${mail.body}")
+            assert(!mail.subject.contains("nice try"), s"$kind")
+        }
+    }
+
+    test("a start quotes each other seat's message in the order given, one block each") {
+        val mail = compose(
+          kind = NotificationType.MatchStarted,
+          news = news().copy(said = Seq(fromBob, SaidMessage(author = "Glass Joe (carol)", text = "hi")))
+        ).get
+        assert(mail.body.contains("bob wrote:\n> nice try\n\nGlass Joe (carol) wrote:\n> hi\n"), mail.body)
+    }
+
+    test("an ending quotes nothing, whatever it is given") {
+        val mail = compose(
+          kind = NotificationType.MatchEnded,
+          news = news(ending = Some(MatchEnding.Finished)).copy(said = Seq(fromBob))
+        ).get
+        assert(!mail.body.contains("wrote:"))
+    }
+
+    test("a writer is named by their character and nickname in a game played with characters, else by nickname") {
+        assertEquals(MailText.author(nickname = "alice", characterName = Some("Iron Mike")), "Iron Mike (alice)")
+        assertEquals(MailText.author(nickname = "alice", characterName = None), "alice")
+        // Never empty brackets.
+        assertEquals(MailText.author(nickname = "alice", characterName = Some("  ")), "alice")
+    }
 }

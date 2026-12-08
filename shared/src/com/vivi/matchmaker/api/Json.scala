@@ -318,13 +318,18 @@ object Json {
       * make the pair optional *together* — a nested `timing` object — rather than two independent optional fields: a
       * move with a time but no start, or the reverse, is not a thing an engine should be able to say. Matchmaker's own
       * inference was removed with this change and is in the history if it is ever wanted back.
+      *
+      * `message` is what the mover wrote with the move, from an engine that collects one: player-written text, which
+      * matchmaker cleans, cuts to `EntryMessage.maxLength` and quotes in the turn mails, and does not keep. Absent from
+      * every engine that predates it, which is read as saying nothing (design/entry-and-turn-messages-plan.md).
       */
     case class MoveNotification(
         participantId: ParticipantId,
         next: List[ParticipantId] = Nil,
         takenAt: Instant,
         startedAt: Instant,
-        state: Option[MoveState] = None
+        state: Option[MoveState] = None,
+        message: Option[String] = None
     )
 
     /** Where the match stands after the move, from an engine that numbers its moves; `next` is ignored when this is

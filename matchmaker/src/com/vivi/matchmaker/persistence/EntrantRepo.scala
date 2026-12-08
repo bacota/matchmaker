@@ -207,6 +207,16 @@ class EntrantRepo(session: Session[IO]) {
     def setWithdrawnAt(game: GameId, tournament: TournamentId, id: EntrantId, at: Option[Instant]): IO[Unit] =
         session.execute(setWithdrawn)((at, game, tournament, id)).void
 
+    private val updateEntryMessage: Command[(Option[String], GameId, TournamentId, EntrantId)] =
+        sql"""UPDATE entrant SET entry_message = ${text.opt}, update_date = now()
+          WHERE game_id = $gameId AND tournament_id = $tournamentId AND entrant_id = $entrantId""".command
+
+    /** What the player wrote as this entry was made, already cleaned (`EntryMessage.clean`), or `None` for nothing. Not
+      * on [[Entrant]], which the API answers with: the message is for the mail, and nobody reads it back here.
+      */
+    def setEntryMessage(game: GameId, tournament: TournamentId, id: EntrantId, message: Option[String]): IO[Unit] =
+        session.execute(updateEntryMessage)((message, game, tournament, id)).void
+
     private val deleteOne: Command[
       (
           GameId,

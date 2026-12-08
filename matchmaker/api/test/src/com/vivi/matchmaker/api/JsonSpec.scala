@@ -639,4 +639,17 @@ class JsonSpec extends FunSuite {
         val running = RunningMatches(matches = Nil, mayHaveEnded = owed.toList)
         assertEquals(read[RunningMatches](write(running)), running)
     }
+
+    // ---- what players write (design/entry-and-turn-messages-plan.md) ----
+
+    test("an entry reads its message, and one from a page that predates it as saying nothing") {
+        assertEquals(read[TournamentJson.EnterRequest]("""{"message":"good luck"}""").message, Some("good luck"))
+        assertEquals(read[TournamentJson.EnterRequest]("""{}""").message, None)
+    }
+
+    test("a move callback reads its message, and one from an engine that predates it as saying nothing") {
+        val bare = """{"participantId":3,"takenAt":"2026-01-01T00:00:00Z","startedAt":"2026-01-01T00:00:00Z""""
+        assertEquals(read[Json.MoveNotification](bare + ""","message":"gg"}""").message, Some("gg"))
+        assertEquals(read[Json.MoveNotification](bare + "}").message, None)
+    }
 }

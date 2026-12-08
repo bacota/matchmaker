@@ -30,7 +30,7 @@ import com.vivi.matchmaker.model.tournament.{
   */
 object Tournaments {
 
-    import Views.{busyButton, field, freshTipId, heldBusy, listing, withTip}
+    import Views.{busyButton, field, freshTipId, heldBusy, listing, tipField, withTip}
 
     private val scopeAttr = htmlAttr("scope", com.raquo.laminar.codecs.StringAsIsCodec)
 
@@ -174,10 +174,10 @@ object Tournaments {
 
     private def isChallenge(s: TournamentSummary): Boolean = s.tournament.tournamentModelId == challengeModelId
 
-    // ---- joining a challenge whose sides are bid for --------------------------------------------
+    // ---- joining a challenge, from a dialog ----------------------------------------------------
 
-    /** A join the caller has asked for, waiting in its dialog on their preferences for the sides: made as `signIn`, in
-      * `t` of `game`, with `characterId` in a character game.
+    /** A join the caller has asked for, waiting in its dialog on their message and, in a game whose sides are bid for,
+      * their preferences for the sides: made as `signIn`, in `t` of `game`, with `characterId` in a character game.
       */
     private case class JoinAsked(signIn: Int, game: Game, t: Tournament, characterId: Option[CharacterId])
 
@@ -188,16 +188,20 @@ object Tournaments {
     /* The Join or Enter button the dialog was opened from, which closing it puts the focus back on. */
     private var joinTrigger: Option[dom.html.Element] = None
 
-    /** Whether entering `t` asks for the caller's preferences first, in a dialog that enters with them: a challenge, in
-      * a game whose sides are bid for. Its entry fills it as often as not, and starts its match then and there, so
-      * preferences stated on its page afterwards would come too late to be sent with the entry.
-      */
-    private def isJoinedWithPreferences(game: Game, t: Tournament): Boolean =
-        t.tournamentModelId == challengeModelId && game.roleBids.isDefined
+    /* What the caller is writing in the open join dialog's message box: emptied as the dialog opens, and held here so
+     * that the page's redraws beneath it, and the preferences form's, leave it alone. */
+    private val joinMessage: Var[String] = Var("")
 
-    /* `t`'s game, if entering `t` asks for the caller's preferences first. */
-    private def joinedWithPreferences(t: Tournament): Option[Game] =
-        Store.games.now().find(_.gameId == t.gameId).filter(isJoinedWithPreferences(_, t))
+    /** Whether entering `t` is done from a dialog that takes a message with the entry and, in a game whose sides are
+      * bid for, the caller's preferences: a challenge (design/entry-and-turn-messages-plan.md). Its entry fills it as
+      * often as not, and starts its match then and there, so preferences stated on its page afterwards would come too
+      * late to be sent with the entry, and a message would come after the mail it was for.
+      */
+    private def isJoinedInDialog(t: Tournament): Boolean = t.tournamentModelId == challengeModelId
+
+    /* `t`'s game, if entering `t` is done from the join dialog. */
+    private def joinedInDialog(t: Tournament): Option[Game] =
+        Option.when(isJoinedInDialog(t))(()).flatMap(_ => Store.games.now().find(_.gameId == t.gameId))
 
     /* Said of a Join or Enter that opens the join dialog. */
     private def opensDialog: Modifier[HtmlElement] =
@@ -206,6 +210,7 @@ object Tournaments {
     /* Opens the join dialog, from the button that has the focus. */
     private def openJoin(game: Game, t: Tournament, characterId: Option[CharacterId]): Unit = {
         joinTrigger = Option(dom.document.activeElement).collect { case e: dom.html.Element => e }
+        joinMessage.set("")
         joining.set(Some(JoinAsked(signIn = Store.currentSignIn, game = game, t = t, characterId = characterId)))
     }
 
@@ -217,8 +222,9 @@ object Tournaments {
             joinTrigger = None
         }
 
-    /** The join dialog, where it is open for a join that `isHere` accepts: the preferences form, whose button joins.
-      * Drawn once as it opens, so that the page's redraws beneath it leave what is being typed alone.
+    /** The join dialog, where it is open for a join that `isHere` accepts: the message box, and the preferences form in
+      * a game whose sides are bid for, whose button joins -- or a Join of its own in any other. Drawn once as it opens,
+      * so that the page's redraws beneath it leave what is being typed alone.
       */
     private def joinDialog(isHere: JoinAsked => Boolean): Modifier[HtmlElement] =
         child <-- joining.signal
@@ -227,12 +233,17 @@ object Tournaments {
             .map {
                 case None => emptyNode
                 case Some(j) =>
-                    j.game.roleBids.fold(emptyNode) { bids =>
-                        val headingId = s"join-${j.t.tournamentId.value}-heading"
-                        Modal.dialog(
-                          content = div(
-                            cls := "card",
-                            h3(idAttr := headingId, Headings.tournaments.joinChallenge(competition = j.t.name)),
+                    val headingId = s"join-${j.t.tournamentId.value}-heading"
+                    Modal.dialog(
+                      content = div(
+                        cls := "card",
+                        h3(idAttr := headingId, Headings.tournaments.joinChallenge(competition = j.t.name)),
+                        messageField(j.t),
+                        j.game.roleBids.fold[HtmlElement](
+                          busyButton(label = Buttons.tournaments.join, busy = answerBusy(j.t))(busy =>
+                              joinFromDialog(t = j.t, characterId = j.characterId, preferences = None, busy = busy)
+                          )
+                        )(bids =>
                             preferencesForm(
                               t = j.t,
                               target = Preferring.Joining(t = j.t, characterId = j.characterId),
@@ -240,13 +251,83 @@ object Tournaments {
                               bids = bids,
                               saved = None
                             )
-                          ),
-                          labelledBy = headingId,
-                          close = () => closeJoin(j.t),
-                          saving = answerBusy(j.t).signal
                         )
-                    }
+                      ),
+                      labelledBy = headingId,
+                      close = () => closeJoin(j.t),
+                      saving = answerBusy(j.t).signal
+                    )
             }
+
+    /* The join dialog's message box, with what is left of its characters once there are few: counted as the server
+     * counts them, by character rather than by UTF-16 unit. */
+    private def messageField(t: Tournament): HtmlElement = {
+        val tipId = s"join-${t.tournamentId.value}-message-tip"
+        val left = joinMessage.signal.map(m => EntryMessage.maxLength - EntryMessage.length(m.trim)).distinct
+        div(
+          tipField(id = tipId, caption = Labels.competition.joinMessage, text = Tips.competition.joinMessage)(
+            textArea(
+              rows := 3,
+              maxLength := EntryMessage.maxLength,
+              controlled(value <-- joinMessage.signal, onInput.mapToValue --> joinMessage.writer)
+            )
+          ),
+          // Mounted before it has anything to say, and saying it only near the end, so that it is not read out on
+          // every key. Not among what describes the box: `tipField` names its tip there, and this speaks for itself.
+          p(
+            cls := "message-count",
+            aria.live := "polite",
+            child.text <-- left.map(n => if (n <= 50) Labels.competition.messageLeft(left = n.toString) else "")
+          )
+        )
+    }
+
+    /* The entry made from the join dialog, with its message and, from the preferences form, its preferences, in one
+     * request, so that both are in before the entry can start the challenge. Its answer carries the competition's page,
+     * which it takes the player to as Join does, if they are still where they pressed it; the dialog closes as it comes,
+     * and `onJoined` clears what else the dialog held. A refusal leaves the dialog open, saying why in its own banner,
+     * the lists it carries redrawn beneath. */
+    private def joinFromDialog(
+        t: Tournament,
+        characterId: Option[CharacterId],
+        preferences: Option[List[RolePreference]],
+        busy: Var[Boolean],
+        onJoined: () => Unit = () => ()
+    ): Unit = {
+        val from = Store.page.now()
+        val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
+        val message = Some(joinMessage.now().trim).filter(_.nonEmpty)
+        Store.runSignedIn(
+          Store.act(
+            action = include =>
+                ApiClient.enterTournament(
+                  gameId = t.gameId,
+                  tournamentId = t.tournamentId,
+                  characterId = characterId,
+                  include = include,
+                  preferences = preferences,
+                  message = message
+                ),
+            kind = ActionKind.Enter,
+            gameId = Some(t.gameId),
+            tournamentId = Some(t.tournamentId),
+            extra = Seq(
+              Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId)),
+              Listed.BarredGames
+            ),
+            goTo = _ => Option.when(Store.page.now() == from)(page),
+            beforeCommit = {
+                case Success(_) =>
+                    joining.set(None)
+                    joinTrigger = None
+                    joinMessage.set("")
+                    onJoined()
+                case _ => ()
+            }
+          ),
+          busy
+        )(_ => Views.announce(s"Joined ${t.name}."))
+    }
 
     /** One seat waiting on the caller to choose a role, or to state their preferences for roles bid for, as a row of
       * "Your turn": the competition, by when, and the way to its page, where the choice is made -- for preferences, the
@@ -608,7 +689,7 @@ object Tournaments {
         val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
         busyButton(label = Buttons.tournaments.join, busy = answerBusy(t))(busy =>
             if (game.gameType == GameType.Character) Store.show(page)
-            else if (isJoinedWithPreferences(game, t)) openJoin(game = game, t = t, characterId = None)
+            else if (isJoinedInDialog(t)) openJoin(game = game, t = t, characterId = None)
             else
                 Store.runSignedIn(
                   Store.act(
@@ -629,7 +710,7 @@ object Tournaments {
                 )(_ => Views.announce(s"Joined ${t.name}."))
         ).amend(
           aria.label := Buttons.tournaments.joinNamed(competition = t.name),
-          Option.when(isJoinedWithPreferences(game, t))(opensDialog)
+          Option.when(isJoinedInDialog(t))(opensDialog)
         )
     }
 
@@ -1133,11 +1214,11 @@ object Tournaments {
             label = if (mine.exists(_.isWithdrawn)) Buttons.tournaments.enterAgain else Buttons.tournaments.enter,
             busy = answerBusy(t)
           )(busy =>
-              joinedWithPreferences(t) match {
+              joinedInDialog(t) match {
                   case Some(game) => openJoin(game = game, t = t, characterId = chosen.now())
                   case None       => enter(t = t, chosen = chosen, busy = busy, onBarred = onBarred)
               }
-          ).amend(Option.when(joinedWithPreferences(t).isDefined)(opensDialog)),
+          ).amend(Option.when(isJoinedInDialog(t))(opensDialog)),
           declineButton(d, me)
         )
 
@@ -1821,42 +1902,15 @@ object Tournaments {
                     }
             }
 
-        /* The entry made with `preferences`, in one request, so that they are in before the entry can start the
-         * challenge. Its answer carries the competition's page, which it takes the player to as Join does, if they are
-         * still where they pressed it; the dialog closes as it comes. A refusal leaves the dialog open, saying why in
-         * its own banner, the lists it carries redrawn beneath. */
-        def join(preferences: List[RolePreference], characterId: Option[CharacterId]): Unit = {
-            val from = Store.page.now()
-            val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
-            Store.runSignedIn(
-              Store.act(
-                action = include =>
-                    ApiClient.enterTournament(
-                      gameId = t.gameId,
-                      tournamentId = t.tournamentId,
-                      characterId = characterId,
-                      include = include,
-                      preferences = Some(preferences)
-                    ),
-                kind = ActionKind.Enter,
-                gameId = Some(t.gameId),
-                tournamentId = Some(t.tournamentId),
-                extra = Seq(
-                  Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId)),
-                  Listed.BarredGames
-                ),
-                goTo = _ => Option.when(Store.page.now() == from)(page),
-                beforeCommit = {
-                    case Success(_) =>
-                        joining.set(None)
-                        joinTrigger = None
-                        preferenceDrafts -= ((Store.currentSignIn, key))
-                    case _ => ()
-                }
-              ),
-              busy
-            )(_ => Views.announce(s"Joined ${t.name}."))
-        }
+        /* The entry made from the join dialog with `preferences` and the dialog's message; see `joinFromDialog`. */
+        def join(preferences: List[RolePreference], characterId: Option[CharacterId]): Unit =
+            joinFromDialog(
+              t = t,
+              characterId = characterId,
+              preferences = Some(preferences),
+              busy = busy,
+              onJoined = () => preferenceDrafts -= ((Store.currentSignIn, key))
+            )
 
         /* The choice at `index`: a role from those `available`, and a bid on it. */
         def choiceRow(index: Int, available: List[GameRoleId]): HtmlElement = {

@@ -46,7 +46,9 @@ class Routes(
             case Left(why) => error(400, why)
             case Right(move) =>
                 asPlayer(request)(caller =>
-                    engine.move(matchId = matchId, cognitoId = caller, cell = move.cell).map(moved)
+                    engine
+                        .move(matchId = matchId, cognitoId = caller, cell = move.cell, message = move.message)
+                        .map(moved)
                 )
         }
 }

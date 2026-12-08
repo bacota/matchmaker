@@ -9,7 +9,15 @@ import Protocol._
   * `turn` is the record the move just wrote — when it was made and when the mover's clock started for it. `next` is who
   * the move callback names, and `isFinished` means this move ended the match.
   */
-case class MoveApplied[M, S, T](state: M, moved: S, turn: T, next: List[S], isFinished: Boolean)
+/* `message` is what the mover wrote with the move, cleaned: sent on to matchmaker with the move, and never stored. */
+case class MoveApplied[M, S, T](
+    state: M,
+    moved: S,
+    turn: T,
+    next: List[S],
+    isFinished: Boolean,
+    message: Option[String] = None
+)
 
 /** A match as it stands once a read has recorded what it found — a turn that had run out ([[GameEngine.current]]), or a
   * player opening the board ([[GameEngine.opened]]). `isChanged` is whether this read is what recorded it, which is
@@ -45,6 +53,9 @@ private case class ForfeitDecided[M](settled: Settled[M], isOverridingPlay: Bool
   * A match that is not live has matchmaker's time limit instead, and when that runs out matchmaker ends the match and
   * tells the engine ([[forfeit]]). The engine stores it beside where a clock would be, and every game reads the two
   * alike, through [[Forfeit.of]].
+  *
+  * A move may carry what its player wrote with it, which goes to matchmaker in the move callback for the mail about the
+  * move. [[MoveMessage]] says how an engine offers it.
   */
 class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
     game: Game[M, S, T],
@@ -352,8 +363,12 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
       * In a live match, a move made once the turn has run out is refused with [[Refusal.TimedOut]], and the forfeit it
       * found is recorded in its place — in the same write, so that a move and the clock cannot both win. A move on a
       * match matchmaker has ended by forfeit ([[forfeit]]) is refused with [[ErrorText.matches.forfeited]].
+      *
+      * `message` is what the player wrote with the move, from a page that offers it ([[MoveMessage]]). It is not part
+      * of the match: `decide` never sees it and the store never keeps it. It goes to matchmaker in the move callback,
+      * cleaned and capped, and so not in a live match, which sends none.
       */
-    def applyMove(matchId: String, cognitoId: String)(
+    def applyMove(matchId: String, cognitoId: String, message: Option[String] = None)(
         decide: (M, S, Instant) => Either[Refusal, (M, T)]
     ): Either[Refusal, MoveApplied[M, S, T]] = {
         val at = now()
@@ -376,7 +391,8 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
                       moved = seat,
                       turn = turn,
                       next = next(before = current, after = settled, mover = seat),
-                      isFinished = finished
+                      isFinished = finished,
+                      message = MoveMessage.clean(message)
                     )
                 }
 
@@ -464,7 +480,8 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
                   // The whole of who is to move now, numbered: what lets matchmaker ignore this callback
                   // if it lands after a later one. See `Protocol.MoveState`.
                   state =
-                      Some(MoveState(game.sequence(m), game.pending(m).map(s => PendingSeat(s.participantId, clock))))
+                      Some(MoveState(game.sequence(m), game.pending(m).map(s => PendingSeat(s.participantId, clock)))),
+                  message = applied.message
                 )
               )
             )

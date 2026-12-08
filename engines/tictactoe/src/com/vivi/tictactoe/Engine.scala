@@ -24,13 +24,16 @@ class Engine(
 
     export core.{createGame, playUrl, read, resultsOf, seatOf, status}
 
-    /** A player's move: a mark placed in `cell`, by whoever's turn it is. */
+    /** A player's move: a mark placed in `cell`, by whoever's turn it is, with what they wrote with it, which goes to
+      * matchmaker and is not kept here.
+      */
     def move(
         matchId: String,
         cognitoId: String,
-        cell: Int
+        cell: Int,
+        message: Option[String] = None
     ): Either[Refusal, MoveApplied[TicTacToeMatch, Seat, TurnRecord]] =
-        core.applyMove(matchId, cognitoId) { (current, seat, at) =>
+        core.applyMove(matchId = matchId, cognitoId = cognitoId, message = message) { (current, seat, at) =>
             for {
                 _ <- Either.cond(!current.isOver, (), Refusal.Invalid(ErrorText.matches.over))
                 _ <- Either.cond(

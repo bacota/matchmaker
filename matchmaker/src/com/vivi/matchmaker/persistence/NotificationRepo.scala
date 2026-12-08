@@ -18,7 +18,17 @@ import com.vivi.matchmaker.model._
   * Named for the row rather than for the preferences on it, since the model's `SeatNotifications` is now what those
   * preferences are: this is the seat, and `preferences` is its answer.
   */
-case class Seat(participantId: ParticipantId, player: Player, preferences: SeatNotifications)
+/** `characterName` is the character the seat is played by, in a game played with characters, and `entryMessage` what
+  * the seat's entrant wrote as they entered (design/entry-and-turn-messages-plan.md): both for quoting a message under
+  * the name of whoever wrote it.
+  */
+case class Seat(
+    participantId: ParticipantId,
+    player: Player,
+    preferences: SeatNotifications,
+    characterName: Option[String] = None,
+    entryMessage: Option[String] = None
+)
 
 /** A game as the notification path needs it: what to call it.
   *
@@ -30,7 +40,16 @@ case class Seat(participantId: ParticipantId, player: Player, preferences: SeatN
   * tournament written about was made on (`tournament.site_origin`), read in the same query so that choosing where mail
   * sends people costs no read of its own.
   */
-case class GameNotice(gameId: GameId, name: String, handle: String, siteOrigin: Option[String])
+/** `tournamentModelId` is the model of the tournament written about, read in the same query: what tells a challenge's
+  * mail from a tournament's.
+  */
+case class GameNotice(
+    gameId: GameId,
+    name: String,
+    handle: String,
+    siteOrigin: Option[String],
+    tournamentModelId: Option[TournamentModelId] = None
+)
 
 /** The `notify_*` columns of `player`, `participant` and `player_game`.
   *
@@ -146,15 +165,33 @@ class NotificationRepo(session: Session[IO]) {
      * listForMatch: one player may hold two seats, and each seat is asked about separately. */
     private val selectSeatPreferences: Query[
       (GameId, MatchId),
-      (ParticipantId, PlayerId, String, Boolean, String, Option[String], SeatNotifications)
+      (
+          ParticipantId,
+          PlayerId,
+          String,
+          Boolean,
+          String,
+          Option[String],
+          SeatNotifications,
+          Option[String],
+          Option[String]
+      )
     ] =
+        // The character and the entry by their keys, each one row per seat at most: a seat has one entrant, and one
+        // character in a game played with them.
         sql"""SELECT p.participant_id, p.player_id, pl.nickname, pl.is_admin, pl.external_id, pl.email,
-                 p.is_notified_of_match_started, p.is_notified_of_turn_taken, p.is_notified_of_your_turn, p.is_notified_of_match_ended
+                 p.is_notified_of_match_started, p.is_notified_of_turn_taken, p.is_notified_of_your_turn, p.is_notified_of_match_ended,
+                 c.name, e.entry_message
           FROM participant p
           JOIN player pl ON pl.player_id = p.player_id
+          JOIN entrant e ON e.game_id = p.game_id AND e.tournament_id = p.tournament_id AND e.entrant_id = p.entrant_id
+          LEFT JOIN character_participant cp ON cp.game_id = p.game_id AND cp.participant_id = p.participant_id
+          LEFT JOIN "character" c ON c.game_id = cp.game_id AND c.character_id = cp.character_id
           WHERE p.game_id = $gameId AND p.match_id = $matchId
           ORDER BY p.participant_id"""
-            .query(participantId *: playerId *: text *: bool *: text *: text.opt *: seatAnswers)
+            .query(
+              participantId *: playerId *: text *: bool *: text *: text.opt *: seatAnswers *: text.opt *: text.opt
+            )
 
     /* The caller's own seats in one match. Plural: a player may hold two, and they are not two
      * settings -- so the read takes the first and the write covers all of them. */
@@ -312,14 +349,20 @@ class NotificationRepo(session: Session[IO]) {
      * the site its tournament was made on, joined rather than read apart: a match's mail is sent on
      * every move. LEFT, so that a game is found even if the tournament is not. */
     private val selectGameNotice: Query[(GameId, TournamentId), GameNotice] =
-        sql"""SELECT g.game_id, g.display_name, g.name, t.site_origin
+        sql"""SELECT g.game_id, g.display_name, g.name, t.site_origin, t.tournament_model_id
           FROM game g
           LEFT JOIN tournament t ON t.game_id = g.game_id AND t.tournament_id = $tournamentId
           WHERE g.game_id = $gameId"""
-            .query(gameId *: text *: text *: text.opt)
+            .query(gameId *: text *: text *: text.opt *: text.opt)
             .contramap[(GameId, TournamentId)]((game, tournament) => (tournament, game))
-            .map { case (id, name, handle, origin) =>
-                GameNotice(gameId = id, name = name, handle = handle, siteOrigin = origin)
+            .map { case (id, name, handle, origin, model) =>
+                GameNotice(
+                  gameId = id,
+                  name = name,
+                  handle = handle,
+                  siteOrigin = origin,
+                  tournamentModelId = model.map(TournamentModelId(_))
+                )
             }
 
     /** What writing to a game's players about one of its tournaments needs to know about the game and the tournament.
@@ -481,7 +524,7 @@ class NotificationRepo(session: Session[IO]) {
     def preferencesForMatch(gameId: GameId, matchId: MatchId): IO[List[Seat]] =
         session
             .execute(selectSeatPreferences)((gameId, matchId))
-            .map(_.map { case (participant, id, nickname, isAdmin, externalId, email, seat) =>
+            .map(_.map { case (participant, id, nickname, isAdmin, externalId, email, seat, character, message) =>
                 Seat(
                   participantId = participant,
                   player = Player(
@@ -491,7 +534,9 @@ class NotificationRepo(session: Session[IO]) {
                     externalId = externalId,
                     email = email
                   ),
-                  preferences = seat
+                  preferences = seat,
+                  characterName = character,
+                  entryMessage = message
                 )
             })
 }

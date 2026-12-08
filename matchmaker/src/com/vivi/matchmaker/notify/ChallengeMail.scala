@@ -26,6 +26,8 @@ import com.vivi.matchmaker.model.NotificationType
   *   not. `Some(0)` is full.
   * @param isReady
   *   whether this entry has just filled it and it waits on its owner to start it
+  * @param message
+  *   what the player who entered wrote as they did, under their name, quoted in the mails about the entry
   */
 case class ChallengeNews(
     gameName: String,
@@ -35,7 +37,8 @@ case class ChallengeNews(
     isJoined: Boolean,
     challenger: String,
     room: Option[Int],
-    isReady: Boolean = false
+    isReady: Boolean = false,
+    message: Option[SaidMessage] = None
 )
 
 /** What a player is told about the entries in, or invitations to, a challenge or tournament.
@@ -50,6 +53,15 @@ case class ChallengeNews(
   * can be tested without a tournament or a database. The deciding half is `Notifications`.
   */
 object ChallengeMail extends NotificationMail[ChallengeNews] {
+
+    /* The entry's message, in the mails about an entry: not in a withdrawal's, nor in an invitation's, which are not
+     * about one. */
+    override protected def said(kind: NotificationType, news: ChallengeNews): Seq[SaidMessage] =
+        kind match {
+            case NotificationType.CompetitionEntered if news.isJoined => news.message.toSeq
+            case NotificationType.InvitationAccepted                  => news.message.toSeq
+            case _                                                    => Seq.empty
+        }
 
     /* No play link on any of these: nothing is a match yet, so there is nothing to play at.
      * `NotificationMail.playUrl` defaults to none, which is why it is not overridden here. */

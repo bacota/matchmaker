@@ -535,12 +535,15 @@ object ApiClient {
         tournamentId: TournamentId,
         characterId: Option[CharacterId],
         include: Seq[Listed],
-        preferences: Option[List[RolePreference]] = None
+        preferences: Option[List[RolePreference]] = None,
+        message: Option[String] = None
     ): Future[Acted[Entrant]] =
         acting[Entrant](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/entries",
-          body = Some(write(TournamentJson.EnterRequest(characterId = characterId, preferences = preferences))),
+          body = Some(
+            write(TournamentJson.EnterRequest(characterId = characterId, preferences = preferences, message = message))
+          ),
           include = include
         )
 

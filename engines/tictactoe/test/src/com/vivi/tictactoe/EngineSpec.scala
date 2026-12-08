@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicReference
 import munit.FunSuite
 import com.vivi.engine.QuietTests
 import upickle.default.{read, write}
-import com.vivi.engine.{InMemoryMatchStore, RecordingMatchmaker, Refusal}
+import com.vivi.engine.{InMemoryMatchStore, MoveMessage, RecordingMatchmaker, Refusal}
 import Protocol.given
 
 /** Plays whole matches through the engine, checking both what a player is told and what matchmaker is told — the
@@ -147,6 +147,36 @@ class EngineSpec extends FunSuite with QuietTests {
           engine.createGame(solo),
           Left(Refusal.Invalid("tic-tac-toe is a two-player game; 1 player(s) were sent"))
         )
+    }
+
+    test("what a player writes with a move goes to matchmaker with it, cleaned, and is not kept") {
+        val (engine, recorder, store, _, m) = fixture()
+
+        assert(
+          engine
+              .move(matchId = "m-1", cognitoId = playerOf(m, Mark.X), cell = 4, message = Some("  good luck\r\n "))
+              .isRight
+        )
+        assert(engine.move(matchId = "m-1", cognitoId = playerOf(m, Mark.O), cell = 0, message = Some("   ")).isRight)
+        assert(engine.move(matchId = "m-1", cognitoId = playerOf(m, Mark.X), cell = 8).isRight)
+        assertEquals(recorder.moves.map(_._2.message), List(Some("good luck"), None, None))
+        assert(!upickle.default.write(store.get("m-1").get).contains("good luck"))
+    }
+
+    test("a message longer than matchmaker takes is cut to the most it takes") {
+        val (engine, recorder, _, _, m) = fixture()
+
+        assert(
+          engine
+              .move(
+                matchId = "m-1",
+                cognitoId = playerOf(m, Mark.X),
+                cell = 4,
+                message = Some("x" * (MoveMessage.maxLength + 10))
+              )
+              .isRight
+        )
+        assertEquals(recorder.moves.head._2.message, Some("x" * MoveMessage.maxLength))
     }
 
     test("every move is reported to matchmaker, naming who moved and who is next") {

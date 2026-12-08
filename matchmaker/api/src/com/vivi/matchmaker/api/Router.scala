@@ -811,7 +811,8 @@ object Router {
                             callerExternalId = caller,
                             state = r.state.map(st =>
                                 MoveState(st.sequence, st.pending.map(p => SeatClock(p.participantId, p.since)))
-                            )
+                            ),
+                            message = r.message
                           )
                         )
                     }
@@ -1037,7 +1038,8 @@ object Router {
                             tournamentId = t,
                             characterId = r.characterId,
                             callerExternalId = caller,
-                            preferences = r.preferences
+                            preferences = r.preferences,
+                            message = r.message
                           )
                         )
                     )

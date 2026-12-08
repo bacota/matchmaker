@@ -92,7 +92,9 @@ class MatchNotificationSpec extends PropertySuite {
         played: Match,
         challenger: Player,
         accepter: Player,
-        seats: List[Participant]
+        seats: List[Participant],
+        // What the entry and the start sent, before the record was cleared.
+        setUp: List[com.vivi.matchmaker.notify.MailMessage] = Nil
     ) {
         def address(player: Player): String = player.email.get
         def seatOf(player: Player): ParticipantId = seats.find(_.playerId == player.playerId).get.participantId
@@ -104,7 +106,9 @@ class MatchNotificationSpec extends PropertySuite {
         timeLimit: Option[java.time.Duration] = None,
         // Supplied by the one property that cares how the sends are scheduled rather than what they
         // say; everything else wants the plain recorder.
-        notifier: RecordingNotifier = new RecordingNotifier
+        notifier: RecordingNotifier = new RecordingNotifier,
+        // What the accepter writes as they enter.
+        accepterMessage: Option[String] = None
     ): IO[Fixture] = {
         val services = TestServices.servicesInline(
           engine = engine,
@@ -132,7 +136,7 @@ class MatchNotificationSpec extends PropertySuite {
               game = game,
               seats = List(
                 Challenges.Seat(player = challenger, role = game.roles(0).gameRoleId),
-                Challenges.Seat(player = accepter, role = game.roles(1).gameRoleId)
+                Challenges.Seat(player = accepter, role = game.roles(1).gameRoleId, message = accepterMessage)
               ),
               roundDuration = timeLimit,
               isPublic = true
@@ -144,7 +148,8 @@ class MatchNotificationSpec extends PropertySuite {
                 new ParticipantRepo(session).listForMatch(game.gameId, played.matchId).map(_.map((p, _, _) => p))
             }
             // The entry and the start have both sent mail of their own. Every property below is about
-            // what happens next.
+            // what happens next, but for those about the entry's message, which keep what they sent.
+            setUp <- IO(notifier.messages)
             _ <- IO(notifier.clear())
         } yield Fixture(
           services = services,
@@ -153,11 +158,17 @@ class MatchNotificationSpec extends PropertySuite {
           played = played,
           challenger = challenger,
           accepter = accepter,
-          seats = seats
+          seats = seats,
+          setUp = setUp
         )
     }
 
-    private def move(f: Fixture, moved: ParticipantId, next: List[ParticipantId]): IO[Unit] =
+    private def move(
+        f: Fixture,
+        moved: ParticipantId,
+        next: List[ParticipantId],
+        message: Option[String] = None
+    ): IO[Unit] =
         f.services.engine.recordMove(
           gameId = f.game.gameId,
           matchId = f.played.matchId,
@@ -165,8 +176,77 @@ class MatchNotificationSpec extends PropertySuite {
           next = next,
           takenAt = Instant.now(),
           startedAt = Instant.now().minusSeconds(30),
-          callerExternalId = f.game.externalId
+          callerExternalId = f.game.externalId,
+          message = message
         )
+
+    // -------------------------------------------------------------------------
+    // What players write: with an entry, and with a move (design/entry-and-turn-messages-plan.md)
+    // -------------------------------------------------------------------------
+
+    property("a move's message is quoted under the mover's name in the mail about it") {
+        forAll(genUniqueString) { seed =>
+            val result = fixture(seed = seed).flatMap { f =>
+                move(
+                  f = f,
+                  moved = f.seatOf(f.challenger),
+                  next = List(f.seatOf(f.accepter)),
+                  message = Some("  your move!\r\nno rush  ")
+                ).map { _ =>
+                    val mail = f.notifier.messages.find(_.recipient == f.address(f.accepter))
+                    mail.exists(_.body.contains(s"challenger-$seed wrote:\n> your move!\n> no rush")) &&
+                    mail.exists(!_.subject.contains("your move!"))
+                }
+            }
+            result.timeout(caseTimeout).unsafeRunSync()
+        }
+    }
+
+    property("a move without a message quotes nothing") {
+        forAll(genUniqueString) { seed =>
+            val result = fixture(seed = seed).flatMap { f =>
+                move(f = f, moved = f.seatOf(f.challenger), next = List(f.seatOf(f.accepter)), message = Some("   "))
+                    .map(_ => f.notifier.messages.nonEmpty && f.notifier.messages.forall(!_.body.contains("wrote:")))
+            }
+            result.timeout(caseTimeout).unsafeRunSync()
+        }
+    }
+
+    // Refusing the callback would lose a move that already stands, so a message the engine failed to cap is cut, and
+    // the move recorded and mailed.
+    property("an overlong message with a move is cut, and the move still recorded".tag(Quiet)) {
+        forAll(genUniqueString) { seed =>
+            val result = fixture(seed = seed).flatMap { f =>
+                move(
+                  f = f,
+                  moved = f.seatOf(f.challenger),
+                  next = List(f.seatOf(f.accepter)),
+                  message = Some("x" * (EntryMessage.maxLength + 20))
+                ).map { _ =>
+                    val body = f.notifier.messages.find(_.recipient == f.address(f.accepter)).map(_.body)
+                    body.exists(_.contains("> " + "x" * EntryMessage.maxLength + "\n")) &&
+                    body.exists(!_.contains("x" * (EntryMessage.maxLength + 1)))
+                }
+            }
+            result.timeout(caseTimeout).unsafeRunSync()
+        }
+    }
+
+    property("an entry's message is quoted to the owner, and to the other seat as the challenge's match starts") {
+        forAll(genUniqueString) { seed =>
+            val result = fixture(seed = seed, accepterMessage = Some("good luck\n\n\n\nhave fun")).map { f =>
+                val quoted = s"accepter-$seed wrote:\n> good luck\n>\n> have fun"
+                val toOwner = f.setUp.filter(_.recipient == f.address(f.challenger))
+                val toAccepter = f.setUp.filter(_.recipient == f.address(f.accepter))
+                // The entry's own mail, and the start's.
+                toOwner.count(_.body.contains(quoted)) == 2 &&
+                toOwner.forall(m => !m.subject.contains("good luck")) &&
+                // Nobody is quoted their own message.
+                toAccepter.nonEmpty && toAccepter.forall(!_.body.contains("wrote:"))
+            }
+            result.timeout(caseTimeout).unsafeRunSync()
+        }
+    }
 
     property("a move tells the player whose turn it now is, and not the player who made it") {
         forAll(genUniqueString) { seed =>

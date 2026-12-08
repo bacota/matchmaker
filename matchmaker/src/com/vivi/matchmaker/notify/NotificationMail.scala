@@ -35,13 +35,15 @@ trait NotificationMail[News] {
     ): Option[MailMessage] =
         recipient.email.flatMap { address =>
             lines(kind, news, site).map { case (subject, body) =>
+                // What players wrote goes after the news, and never into the subject.
+                val quoting = MailText.said(said(kind, news))
                 MailMessage(
                   sender = sender,
                   recipient = address,
                   subject = subject,
                   body = MailText.letter(
                     recipient = recipient,
-                    body = body,
+                    body = if (quoting.isEmpty) body else s"$body\n\n$quoting",
                     site = site,
                     playUrl = playUrl(news)
                   )
@@ -61,4 +63,9 @@ trait NotificationMail[News] {
       * notifications are about entries that are not a match yet, or a match that is over.
       */
     protected def playUrl(news: News): Option[String] = None
+
+    /** What players wrote that this mail quotes after its news, each under the name of who wrote it
+      * (design/entry-and-turn-messages-plan.md). Nothing by default.
+      */
+    protected def said(kind: NotificationType, news: News): Seq[SaidMessage] = Seq.empty
 }

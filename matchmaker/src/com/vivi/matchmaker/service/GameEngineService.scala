@@ -492,6 +492,11 @@ class GameEngineService[T](
       * `move_sequence` is older than what the seats already say: its turn is recorded, since the time was really spent,
       * and nothing else is touched or mailed. Without `state`, the callback is applied as it arrives, which is all
       * matchmaker could do before and is still right for an engine whose callbacks cannot overtake each other.
+      *
+      * `message` is what the mover wrote with the move, from an engine that collects one. It is cleaned and quoted in
+      * the turn mails, and not kept: a move whose callback is late mails nothing, so its message goes nowhere. One too
+      * long is cut rather than refused, since refusing the callback would lose a move that already stands; the engine
+      * caps its own, so a cut is logged as the engine's fault, without the text.
       */
     def recordMove(
         gameId: GameId,
@@ -501,11 +506,20 @@ class GameEngineService[T](
         takenAt: Instant,
         startedAt: Instant,
         callerExternalId: String,
-        state: Option[MoveState] = None
+        state: Option[MoveState] = None,
+        message: Option[String] = None
     ): IO[Unit] =
         sessionPool.use { session =>
             val repos = Repos(session)
-            session.transaction
+            val said = EntryMessage.clean(message)
+            val cut = said.map(EntryMessage.cut)
+            IO.whenA(said != cut)(
+              IO(
+                System.err.println(
+                  s"cut an overlong message with the move in match ${matchId.value} of game ${gameId.value}"
+                )
+              )
+            ) *> session.transaction
                 .use { _ =>
                     for {
                         // Reads the game unlocked; see `requireGame` for why a catalogue row is
@@ -607,7 +621,9 @@ class GameEngineService[T](
                      *
                      * Not for a move that arrived after a later one: the later one's mail has already said
                      * whose turn it is, and this one would say it again, wrongly. */
-                    if (current) notifications.turnTaken(repos = repos, played = played, moved = moved) else IO.unit
+                    if (current)
+                        notifications.turnTaken(repos = repos, played = played, moved = moved, message = cut)
+                    else IO.unit
                 }
         }
 

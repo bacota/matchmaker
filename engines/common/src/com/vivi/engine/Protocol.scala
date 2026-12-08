@@ -153,7 +153,12 @@ object Protocol {
         next: List[Long] = Nil,
         takenAt: Instant,
         startedAt: Instant,
-        state: Option[MoveState] = None
+        state: Option[MoveState] = None,
+        /** What the mover wrote with the move, cleaned and capped by [[MoveMessage.clean]], for matchmaker to quote in
+          * the mail it sends the other players about the move. Absent when they wrote nothing, and from an engine that
+          * does not collect one; a matchmaker that predates it ignores it.
+          */
+        message: Option[String] = None
     )
 
     /** Where the match stands after the move: `sequence` is the move's number, one more than the move before it, and
