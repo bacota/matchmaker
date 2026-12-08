@@ -310,9 +310,7 @@ object Router {
 
             /* Finding somebody, and then looking at them. Three routes and no body between them:
              * the prefix is a query parameter because this is a GET that reads; the player's page
-             * opens in one request, and its finished list pages through a route of its own. Its two
-             * lists are the caller's own two -- the same split, so the same rows mean the same
-             * thing on either screen.
+             * opens in one request, and its public list pages through a route of its own.
              *
              * What comes back is `PublicPlayer` and public matches only. There is no route here
              * that answers with a `Player`: an address and a Cognito id are not things a stranger
@@ -320,39 +318,34 @@ object Router {
             case ("GET", "players" :: Nil) =>
                 ok(services.players.search(caller, request.query.getOrElse("prefix", "")))
 
-            // A player's page in one request: their public running matches, a window of their finished ones, and their
-            // record in each game.
+            // A player's page in one request: their public running matches, the first page of their public matches
+            // running and finished, and their record in each game.
             case ("GET", "players" :: playerId :: "screen" :: Nil) =>
                 withPlayerId(playerId)(id =>
-                    withCompletedQuery(request)(query =>
-                        gameScope(services, request, sites).flatMap(games =>
-                            ok(
-                              services.publicScreens
-                                  .player(callerExternalId = caller, playerId = id, games = games, query = query)
-                                  .map(screen =>
-                                      Json.PlayerScreen(
-                                        running = screen.running,
-                                        completed = screen.completed,
-                                        records = screen.records
-                                      )
+                    gameScope(services, request, sites).flatMap(games =>
+                        ok(
+                          services.publicScreens
+                              .player(callerExternalId = caller, playerId = id, games = games)
+                              .map(screen =>
+                                  Json.PlayerScreen(
+                                    running = screen.running,
+                                    publicMatches = screen.publicMatches,
+                                    records = screen.records
                                   )
-                            )
+                              )
                         )
                     )
                 )
 
-            case ("GET", "players" :: playerId :: "matches" :: "completed" :: Nil) =>
+            /* A player's public matches, running and finished, a page at a time from `page` 0 and the one that last
+             * moved first. */
+            case ("GET", "players" :: playerId :: "public-matches" :: Nil) =>
                 withPlayerId(playerId)(id =>
-                    withCompletedQuery(request)(query =>
+                    withPage(request)(page =>
                         gameScope(services, request, sites).flatMap(games =>
                             ok(
                               services.matches
-                                  .publicCompleted(
-                                    callerExternalId = caller,
-                                    playerId = id,
-                                    games = games,
-                                    query = query
-                                  )
+                                  .playerPublic(callerExternalId = caller, playerId = id, games = games, page = page)
                             )
                         )
                     )
@@ -736,20 +729,13 @@ object Router {
                     )
                 )
 
-            /* A game's public matches still being played, anybody's, a page at a time from `page` 0 and most
-             * recently started first: for any registered player to watch them from. */
-            case ("GET", "games" :: gameId :: "ongoing-matches" :: Nil) =>
+            /* A game's public matches, running and finished, anybody's, a page at a time from `page` 0 and the one
+             * that last moved first: for any registered player to watch them from. */
+            case ("GET", "games" :: gameId :: "public-matches" :: Nil) =>
                 withGameId(gameId)(id =>
-                    request.query.get("page") match {
-                        case None => ok(services.matches.ongoing(callerExternalId = caller, gameId = id, page = 0))
-                        case Some(raw) =>
-                            raw.toIntOption.filter(_ >= 0) match {
-                                case Some(page) =>
-                                    ok(services.matches.ongoing(callerExternalId = caller, gameId = id, page = page))
-                                case None =>
-                                    IO.pure(Errors.badRequest(ErrorText.request.invalid(raw = raw, what = "page")))
-                            }
-                    }
+                    withPage(request)(page =>
+                        ok(services.matches.gamePublic(callerExternalId = caller, gameId = id, page = page))
+                    )
                 )
 
             // A game's matches, for its admins to manage them from -- whether each is friendly, above all.
@@ -1434,7 +1420,7 @@ object Router {
           barredGames = screen.barredGames,
           leaderboard = screen.leaderboard,
           standing = screen.standing,
-          ongoing = screen.ongoing
+          publicMatches = screen.publicMatches
         )
 
     private def tournamentScreenView(screen: TournamentScreenSections[String]): TournamentJson.TournamentScreen =
@@ -1497,6 +1483,17 @@ object Router {
                 raw.toLongOption.fold(
                   IO.pure(Errors.badRequest(ErrorText.request.notAnId(raw = raw, what = "access code")))
                 )(id => f(Some(EngineAccessCodeId(id))))
+        }
+
+    /* The page a paged list is asked for: `page`, 0 when it is not given, refused when it is not a number from 0. */
+    private def withPage(request: Request)(f: Int => IO[Response]): IO[Response] =
+        request.query.get("page") match {
+            case None => f(0)
+            case Some(raw) =>
+                raw.toIntOption.filter(_ >= 0) match {
+                    case Some(page) => f(page)
+                    case None       => IO.pure(Errors.badRequest(ErrorText.request.invalid(raw = raw, what = "page")))
+                }
         }
 
     /* The window a completed list is asked for: every parameter optional, each one that is given

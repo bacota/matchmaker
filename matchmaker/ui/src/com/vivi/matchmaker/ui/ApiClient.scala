@@ -88,18 +88,20 @@ object ApiClient {
     def searchPlayers(prefix: String): Future[PlayerSearchResult] =
         get[PlayerSearchResult](s"/players?prefix=${js.URIUtils.encodeURIComponent(prefix)}")
 
-    /** Another player's page in one request: their public running matches and a window of those they have finished. */
-    def playerScreen(playerId: PlayerId, query: CompletedQuery): Future[Json.PlayerScreen] =
-        get[Json.PlayerScreen](s"/players/${playerId.value}/screen" + completedQueryString(query))
+    /** Another player's page in one request: their public running matches, the first page of their public matches
+      * running and finished, and their records.
+      */
+    def playerScreen(playerId: PlayerId): Future[Json.PlayerScreen] =
+        get[Json.PlayerScreen](s"/players/${playerId.value}/screen")
 
     /** A character's page in one request: the character, its public running matches and a window of its finished ones.
       */
     def characterScreen(character: CharacterName, query: CompletedQuery): Future[Json.CharacterScreen] =
         get[Json.CharacterScreen](characterPath(character) + "/screen" + completedQueryString(query))
 
-    /** One window of the public matches another player has finished. */
-    def publicCompletedMatches(playerId: PlayerId, query: CompletedQuery): Future[CompletedPage] =
-        get[CompletedPage](s"/players/${playerId.value}/matches/completed" + completedQueryString(query))
+    /** A page of another player's public matches, running and finished, the one that last moved first. */
+    def playerPublicMatches(playerId: PlayerId, page: Int): Future[PublicMatches] =
+        get[PublicMatches](s"/players/${playerId.value}/public-matches?page=$page")
 
     /** One window of the public matches a character has finished. */
     def characterCompletedMatches(character: CharacterName, query: CompletedQuery): Future[CompletedPage] =
@@ -318,11 +320,11 @@ object ApiClient {
     def leaderboard(gameId: GameId, page: Int, role: Option[GameRoleId] = None): Future[Leaderboard] =
         get[Leaderboard](s"/games/${gameId.value}/ratings?page=$page${roleQuery(role, first = false)}")
 
-    /** A page of a game's public matches still being played, from page 0, most recently started first: anybody may see
-      * them.
+    /** A page of a game's public matches, running and finished, from page 0, the one that last moved first: anybody may
+      * see them.
       */
-    def ongoingMatches(gameId: GameId, page: Int): Future[OngoingMatches] =
-        get[OngoingMatches](s"/games/${gameId.value}/ongoing-matches?page=$page")
+    def gamePublicMatches(gameId: GameId, page: Int): Future[PublicMatches] =
+        get[PublicMatches](s"/games/${gameId.value}/public-matches?page=$page")
 
     /** A game's rated players, overall or in a role, whose nickname begins with `prefix`, with their places: at most
       * the player search's limit, and `hasMore` when there were others.

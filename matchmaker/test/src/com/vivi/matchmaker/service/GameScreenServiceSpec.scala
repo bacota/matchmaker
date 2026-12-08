@@ -165,7 +165,7 @@ class GameScreenServiceSpec extends FunSuite {
               board <- services.ratings.leaderboard(gameId = f.game.gameId, page = 0, callerExternalId = caller)
               standing <- services.ratings
                   .standing(gameId = f.game.gameId, playerId = f.player.playerId, callerExternalId = caller)
-              ongoing <- services.matches.ongoing(callerExternalId = caller, gameId = f.game.gameId, page = 0)
+              publicMatches <- services.matches.gamePublic(callerExternalId = caller, gameId = f.game.gameId, page = 0)
           } yield GameScreenSections(
             due = due,
             running = running,
@@ -180,7 +180,7 @@ class GameScreenServiceSpec extends FunSuite {
             barredGames = barred,
             leaderboard = board,
             standing = Some(standing),
-            ongoing = ongoing
+            publicMatches = publicMatches
           )
         )
         assertEquals(screen, expected)
@@ -192,8 +192,13 @@ class GameScreenServiceSpec extends FunSuite {
         assert(screen.tournamentModels.nonEmpty)
         assert(screen.characters.nonEmpty)
         assertEquals(screen.standing.map(_.rating), Some(1600))
-        // The running match is public, and the game's only one.
-        assertEquals(screen.ongoing.matches.size, 1)
+        // Every match is public: the running one and the two finished, the one that last moved first.
+        assertEquals(screen.publicMatches.matches.size, 3)
+        assertEquals(screen.publicMatches.matches.count(!_.isCompleted), 1)
+        assertEquals(
+          screen.publicMatches.matches.flatMap(_.lastTurn),
+          screen.publicMatches.matches.flatMap(_.lastTurn).sorted.reverse
+        )
     }
 
     test("a player with no rating in the game has no standing, and that is not an error") {

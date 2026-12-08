@@ -151,9 +151,15 @@ class RouterSpec extends FunSuite {
         assertEquals(dispatch(request(method = "GET", path = "/me/matches/completed?page=many")).statusCode, 400)
         assertEquals(dispatch(request(method = "GET", path = "/me/matches/completed?asOf=yesterday")).statusCode, 400)
         assertEquals(
-          dispatch(request(method = "GET", path = "/players/2/matches/completed?gameId=abc")).statusCode,
+          dispatch(request(method = "GET", path = "/games/1/characters/2/matches/completed?gameId=abc")).statusCode,
           400
         )
+    }
+
+    // A public list's page is a number from 0, and anything else is the request's mistake.
+    test("a public list's page that is not a number from 0 is a bad request") {
+        assertEquals(dispatch(request(method = "GET", path = "/players/2/public-matches?page=-1")).statusCode, 400)
+        assertEquals(dispatch(request(method = "GET", path = "/games/1/public-matches?page=many")).statusCode, 400)
     }
 
     // The main page reads its completed window as `/me/matches/completed` does and its ended competitions' frame as
@@ -165,9 +171,12 @@ class RouterSpec extends FunSuite {
         assertEquals(dispatch(request(method = "GET", path = "/me/home?games=all")).statusCode, 400)
     }
 
-    // A player's and a character's page read their finished list's window as its own route does, and refuse it alike.
-    test("a player's or a character's page with a window not well formed is a bad request") {
-        assertEquals(dispatch(request(method = "GET", path = "/players/2/screen?frame=fortnight")).statusCode, 400)
+    // A character's page reads its finished list's window as its own route does, and refuses it alike.
+    test("a character's page with a window not well formed is a bad request") {
+        assertEquals(
+          dispatch(request(method = "GET", path = "/games/1/characters/2/screen?frame=fortnight")).statusCode,
+          400
+        )
         assertEquals(dispatch(request(method = "GET", path = "/games/1/characters/2/screen?page=-1")).statusCode, 400)
     }
 
@@ -310,7 +319,7 @@ class RouterSpec extends FunSuite {
       // route reaching it at all. `request` splits the query string off the path.
       ("GET", "/players?prefix=a", "{}"),
       ("GET", "/players/2/screen", "{}"),
-      ("GET", "/players/2/matches/completed", "{}"),
+      ("GET", "/players/2/public-matches", "{}"),
       ("GET", "/games", "{}"),
       ("POST", "/games", gameBody),
       ("GET", "/games/1/screen?frame=week", "{}"),
@@ -329,7 +338,7 @@ class RouterSpec extends FunSuite {
       ("GET", "/games/1/ratings", "{}"),
       ("GET", "/games/1/ratings/2", "{}"),
       ("PUT", "/games/1/ratings/2", """{"rating":1600}"""),
-      ("GET", "/games/1/ongoing-matches", "{}"),
+      ("GET", "/games/1/public-matches", "{}"),
       ("GET", "/games/1/characters", "{}"),
       ("GET", "/games/1/players/2/characters", "{}"),
       ("GET", "/games/1/characters/2/screen", "{}"),

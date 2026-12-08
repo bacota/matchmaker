@@ -86,8 +86,8 @@ object TournamentJson {
       * `completed` is the caller's completed list in the game, its window with the result rows of its matches, as
       * `/me/matches/completed` answers it. `allTournamentModels` is absent but for a caller who administers the game,
       * and `standing` -- the caller's overall rating -- when they have none in it. `leaderboard` is the overall board's
-      * first page; a role's is asked for when the role is chosen. `ongoing` is the first page of the game's public
-      * matches still being played, anybody's, for watching.
+      * first page; a role's is asked for when the role is chosen. `publicMatches` is the first page of the game's
+      * public matches, running and finished, anybody's, for watching.
       *
       * `due`, `running`, `myTournaments` and `tournamentChoices` are the caller's lists as [[HomeScreen]] has them,
       * every game's rather than this one's: the screen shows this game's slice of the one copy the UI holds.
@@ -106,7 +106,7 @@ object TournamentJson {
         barredGames: Seq[GameId],
         leaderboard: Leaderboard,
         standing: Option[EloRating] = None,
-        ongoing: OngoingMatches = OngoingMatches.empty
+        publicMatches: PublicMatches = PublicMatches.empty
     )
     given ReadWriter[GameScreen] = macroRW
 

@@ -99,7 +99,10 @@ case class MatchSummary(
     // moves nobody.
     eloDelta: Option[Int] = None,
     // The character in the seat the list is about, by name, in a character game; `None` in a plain one.
-    character: Option[CharacterName] = None
+    character: Option[CharacterName] = None,
+    // When the match last moved -- its start, its latest turn, or its completion -- on the public lists, which are
+    // ordered by it; `None` on every other list.
+    lastTurn: Option[Instant] = None
 ) {
 
     /** Whether the match was played to an end. */

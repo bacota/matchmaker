@@ -340,7 +340,7 @@ locals {
     # prefix is a query parameter, so it needs no route of its own beyond "GET /players".
     "GET /players",
     "GET /players/{playerId}/screen",
-    "GET /players/{playerId}/matches/completed",
+    "GET /players/{playerId}/public-matches",
 
     "GET /games",
     "POST /games",
@@ -383,7 +383,7 @@ locals {
     # Calling a match off, which only its creator may do.
     "POST /games/{gameId}/matches/{matchId}/cancel",
     # A game's public matches still being played, for anybody to watch.
-    "GET /games/{gameId}/ongoing-matches",
+    "GET /games/{gameId}/public-matches",
     # A game's matches, for its admins; and whether one is friendly, which they say.
     "GET /games/{gameId}/matches",
     "PUT /games/{gameId}/matches/{matchId}/friendly",

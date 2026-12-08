@@ -20,15 +20,15 @@ object RunningMatches {
   */
 case class OwedChecked(isEnded: Boolean, isRecovered: Boolean)
 
-/** One page of a game's public matches still being played, most recently started first, and whether any started before
-  * the last of them: the list at the foot of a game's screen, each match with a way to watch it.
+/** One page of public matches, running and finished, the one that last moved first, and whether there are more after
+  * it: a game's, everybody's, at the foot of its screen, and a player's on their page. Each with a way to watch it.
   */
-case class OngoingMatches(matches: List[MatchSummary], hasMore: Boolean)
+case class PublicMatches(matches: List[MatchSummary], hasMore: Boolean)
 
-object OngoingMatches {
+object PublicMatches {
 
     /** How many matches a page holds. */
     val pageSize: Int = 20
 
-    val empty: OngoingMatches = OngoingMatches(matches = Nil, hasMore = false)
+    val empty: PublicMatches = PublicMatches(matches = Nil, hasMore = false)
 }

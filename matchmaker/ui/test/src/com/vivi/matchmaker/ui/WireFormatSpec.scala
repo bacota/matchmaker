@@ -334,7 +334,7 @@ class FormatSpec extends FunSuite {
           barredGames = Seq(GameId(5)),
           leaderboard = Leaderboard(ratings = List(rating), hasMore = false),
           standing = Some(rating),
-          ongoing = OngoingMatches(matches = Nil, hasMore = true)
+          publicMatches = PublicMatches(matches = Nil, hasMore = true)
         )
         assertEquals(read[TournamentJson.GameScreen](write(full)), full)
 
@@ -500,7 +500,10 @@ class FormatSpec extends FunSuite {
         )
         val player = Json.PlayerScreen(
           running = Seq(summary),
-          completed = window,
+          publicMatches = PublicMatches(
+            matches = List(summary.copy(lastTurn = Some(Instant.ofEpochSecond(2000)))),
+            hasMore = true
+          ),
           records = Seq(
             GameRecord(
               gameId = GameId(1),

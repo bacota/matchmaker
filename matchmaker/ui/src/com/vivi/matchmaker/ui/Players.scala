@@ -112,7 +112,7 @@ object Players {
           onClick --> (_ => Store.show(Store.Page.OneCharacter(character)))
         )
 
-    /* One flag for the whole of a player's page, because one button reloads all of it: both lists
+    /* One flag for the whole of a character's page, because either section's button reloads all of it: both lists
      * come of the one action, and dimming half a screen that is being replaced whole would be a lie
      * to anything reading it. */
     private val refreshingPublicMatches: Var[Boolean] = Var(false)
@@ -139,45 +139,18 @@ object Players {
             onClick --> (_ => Store.show(Store.Page.FindPlayers))
           ),
           inviteControl(player),
-          // Their matches in every game, as the main page lists the reader's own -- but only the ones
-          // they made public. One reload fills both, so both are marked as reloading by it.
-          refreshableSection(
-            heading = Headings.matches.current,
-            refreshing = refreshingPublicMatches,
-            reload = () => Store.reloadPublicMatches(player.playerId),
-            subsection = false
-          )(
-            listing(Store.publicActive.signal, Store.publicMatchesLoading.signal)(
-              p(cls := "empty", "None being played in public.")
-            )(
-              MatchTables.matchTable(
-                _,
-                showGame = true,
-                showParameters = false,
-                outcome = MatchTables.waitingFor,
-                view = MatchTables.watchControl,
-                dateHeading = "Started",
-                dated = summary => Some(summary.start),
-                showResult = false
-              )
-            )
-          ),
-          refreshableSection(
-            heading = Headings.matches.recentlyCompleted,
-            refreshing = refreshingPublicMatches,
-            reload = () => Store.reloadPublicMatches(player.playerId),
-            subsection = false
-          )(
-            MatchSections
-                .completedWindow(Store.CompletedList.Public(player.playerId, None), "None finished in public.")(
-                  MatchTables.matchTable(
-                    _,
-                    showGame = true,
-                    showParameters = false,
-                    outcome = MatchTables.publicOutcome,
-                    view = MatchTables.watchControl
-                  )
-                )
+          // Their public matches in every game, running and finished, the one that last moved first.
+          PublicMatchesSection.section(
+            held = Store.playerPublic.signal.map(_.collect { case (id, first) if id == player.playerId => first }),
+            failed = Store.failed(Store.Fetch.PlayerPublic),
+            fetchPage = at => {
+                def asking = ApiClient.playerPublicMatches(playerId = player.playerId, page = at)
+                if (at == 0) Store.refreshedPlayerPublic(player.playerId, asking) else asking
+            },
+            tip = freshTipId("public-matches-tip") -> Tips.players.publicMatches(nickname = player.nickname),
+            isAboutPlayer = true,
+            showGame = true,
+            none = "None played in public."
           ),
           // A game at a time, for what is about one game: the challenges the reader has offered them in
           // it, and an admin's view of their matches there.
@@ -316,8 +289,8 @@ object Players {
     /** One game on a player's page: its name, how many of its matches they are playing, and — when opened — the
       * matches.
       *
-      * The count is drawn whether or not the row is open. Finished matches are not counted: they are a list a window of
-      * time at a time, fetched for the game that is opened, and the row does not fetch them all to count them.
+      * The count is drawn whether or not the row is open. Finished matches are not counted: the public list holds them
+      * a page at a time, and the row does not fetch them all to count them.
       */
     private def publicGameRow(player: PublicPlayer, game: Game): HtmlElement = {
         val expanded = Store.expandedPublicGame.signal.map(_.contains(game.gameId)).distinct

@@ -398,20 +398,30 @@ class MatchServiceSpec extends PropertySuite {
         assert(otherGame.hasOlder)
     }
 
-    test("another player's completed list holds their public matches only, and never a cancelled one") {
+    test("another player's public list holds their public matches only, running and finished, never a cancelled one") {
         val now = Instant.now()
         val unique = genUniqueString.sample.get
         val watcher = s"w-$unique"
-        val (player, game, shown) = run(TestSession.resource.use { session =>
+        val (player, shown) = run(TestSession.resource.use { session =>
             for {
                 prepared <- setup(session = session, nickname = unique, externalId = unique)
                 (player, game, character) = prepared
-                shown <- finished(
+                over <- finished(
                   session = session,
                   player = player,
                   game = game,
                   character = character,
                   at = now.minus(Duration.ofHours(2)),
+                  isPublic = true
+                )
+                playing <- addMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  mid = Generators.newMatchId(),
+                  completedAt = None,
+                  pending = true,
                   isPublic = true
                 )
                 _ <- finished(
@@ -430,20 +440,21 @@ class MatchServiceSpec extends PropertySuite {
                   isPublic = true
                 )
                 _ <- registrationService.register(nickname = watcher, externalId = watcher)
-            } yield (player, game, shown)
+            } yield (player, Set(over, playing))
         })
 
         val page =
             run(
-              matchService.publicCompleted(
+              matchService.playerPublic(
                 callerExternalId = watcher,
                 playerId = player.playerId,
                 games = GameScope.All,
-                query = CompletedQuery(gameId = Some(game.gameId))
+                page = 0
               )
             )
-        assertEquals(page.matches.map(_.matchId), List(shown))
-        assert(!page.hasOlder)
+        assertEquals(page.matches.map(_.matchId).toSet, shown)
+        assertEquals(page.matches.size, 2)
+        assert(!page.hasMore)
     }
 
     test("a finished match names whom each player played, says which of them won, and what it did to each rating") {
@@ -523,17 +534,34 @@ class MatchServiceSpec extends PropertySuite {
         assertEquals(summary(rival), Some((Seq(unique), Some(MatchOutcome.Lost), Some(-16))))
     }
 
-    /* The list at the foot of a game's screen: everybody's public matches still being played, newest first, a page at a
-     * time. A plain test rather than a property: one case writes more than a page of matches. */
-    test("a game's ongoing list pages its public running matches, newest first, and leaves out the rest") {
+    /** A turn by the match's one seat, taken at `at`, as the move callback records one. */
+    private def turnAt(session: skunk.Session[IO], gameId: GameId, matchId: MatchId, at: Instant): IO[Unit] =
+        session
+            .execute(
+              sql"""INSERT INTO turn (game_id, match_id, participant_id, taken_at, started_at)
+                SELECT game_id, match_id, participant_id, ${SkunkCodecs.instant}, ${SkunkCodecs.instant}
+                FROM participant WHERE game_id = $int4 AND match_id = $int8""".command
+            )((at, at, gameId.value, matchId.value))
+            .void
+
+    /** When the match last moved, as the database keeps it. */
+    private def lastTurnOf(session: skunk.Session[IO], gameId: GameId, matchId: MatchId): IO[Option[Instant]] =
+        session.unique(
+          sql"SELECT last_turn FROM match WHERE game_id = $int4 AND match_id = $int8".query(SkunkCodecs.instant.opt)
+        )((gameId.value, matchId.value))
+
+    /* The list at the foot of a game's screen: everybody's public matches, running and finished, the one that last
+     * moved first, a page at a time. A plain test rather than a property: one case writes more than a page of
+     * matches. */
+    test("a game's public list pages its public matches by their last turn, and leaves out the rest") {
         val externalId = genUniqueString.sample.get
         val watcherId = genUniqueString.sample.get
         val result = TestSession.resource.use { session =>
             for {
                 prepared <- setup(session = session, nickname = genUniqueString.sample.get, externalId = externalId)
                 (player, game, character) = prepared
-                // One more than a page, each begun a minute after the last.
-                shownIds <- (1 to OngoingMatches.pageSize + 1).toList.traverse(i =>
+                // A page of running matches, each begun a minute after the last.
+                running <- (1 to PublicMatches.pageSize).toList.traverse(i =>
                     addMatch(
                       session = session,
                       player = player,
@@ -547,7 +575,26 @@ class MatchServiceSpec extends PropertySuite {
                       start = Instant.ofEpochSecond(100000L + 60L * i)
                     )
                 )
-                // Newer than all of them, and never listed: private, and finished.
+                // Finished after all of them began, so it last moved after them.
+                over <- addMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  mid = Generators.newMatchId(),
+                  completedAt = Some(Instant.ofEpochSecond(500000L)),
+                  pending = false,
+                  isPublic = true,
+                  start = Instant.ofEpochSecond(90000L)
+                )
+                // The oldest running one moves after that, which brings it to the top.
+                _ <- turnAt(
+                  session = session,
+                  gameId = game.gameId,
+                  matchId = running.head,
+                  at = Instant.ofEpochSecond(600000L)
+                )
+                // Newer than all of them, and never listed: private, and called off.
                 _ <- addMatch(
                   session = session,
                   player = player,
@@ -558,40 +605,75 @@ class MatchServiceSpec extends PropertySuite {
                   pending = true,
                   start = Instant.ofEpochSecond(900000L)
                 )
-                _ <- addMatch(
+                _ <- calledOff(
                   session = session,
                   player = player,
                   game = game,
                   character = character,
-                  mid = Generators.newMatchId(),
-                  completedAt = Some(Instant.ofEpochSecond(950000L)),
-                  pending = false,
-                  isPublic = true,
-                  start = Instant.ofEpochSecond(900000L)
+                  at = Instant.ofEpochSecond(950000L),
+                  isPublic = true
                 )
                 // Read by somebody who plays in none of them.
                 _ <- registrationService.register(nickname = watcherId, externalId = watcherId)
-                first <- matchService.ongoing(callerExternalId = watcherId, gameId = game.gameId, page = 0)
-                second <- matchService.ongoing(callerExternalId = watcherId, gameId = game.gameId, page = 1)
-            } yield (player, shownIds.reverse, first, second)
+                first <- matchService.gamePublic(callerExternalId = watcherId, gameId = game.gameId, page = 0)
+                second <- matchService.gamePublic(callerExternalId = watcherId, gameId = game.gameId, page = 1)
+            } yield (player, running.head :: over :: running.tail.reverse, first, second)
         }
-        val (player, newestFirst, first, second) = result.timeout(60.seconds).unsafeRunSync()
-        assertEquals(first.matches.map(_.matchId), newestFirst.take(OngoingMatches.pageSize))
+        val (player, order, first, second) = result.timeout(60.seconds).unsafeRunSync()
+        assertEquals(first.matches.map(_.matchId), order.take(PublicMatches.pageSize))
         assert(first.hasMore)
-        assertEquals(second.matches.map(_.matchId), newestFirst.drop(OngoingMatches.pageSize))
+        assertEquals(second.matches.map(_.matchId), order.drop(PublicMatches.pageSize))
         assert(!second.hasMore)
-        // Each with the url to watch it at, and its player named as one of its seats rather than taken for the caller.
-        assert(first.matches.forall(_.publicUrl.isDefined))
+        assertEquals(first.matches.head.lastTurn, Some(Instant.ofEpochSecond(600000L)))
+        assertEquals(first.matches(1).lastTurn, Some(Instant.ofEpochSecond(500000L)))
+        // Each running one with the url to watch it at, and its player named as one of its seats rather than taken for
+        // the caller.
+        assert(first.matches.filterNot(_.isCompleted).forall(_.publicUrl.isDefined))
         assert(first.matches.forall(_.opponents.flatMap(_.player).map(_.playerId) == Seq(player.playerId)))
         assert(first.matches.forall(s => !s.isOwner && !s.isPending && s.due.isEmpty))
         // Whose turn it is, where it is somebody's.
         assert(first.matches.exists(_.whoseTurn == Seq(player.nickname)))
     }
 
-    test("a page of the ongoing list before the first is refused") {
+    /* `last_turn` is kept by the database: the start, then each turn reported, never moved back by one reported late,
+     * then the completion. */
+    test("a match's last turn is its start, then its latest turn, then its completion") {
+        val externalId = genUniqueString.sample.get
+        val started = Instant.ofEpochSecond(100000L)
+        val result = TestSession.resource.use { session =>
+            for {
+                prepared <- setup(session = session, nickname = genUniqueString.sample.get, externalId = externalId)
+                (player, game, character) = prepared
+                id <- addMatch(
+                  session = session,
+                  player = player,
+                  game = game,
+                  character = character,
+                  mid = Generators.newMatchId(),
+                  completedAt = None,
+                  pending = true,
+                  start = started
+                )
+                atStart <- lastTurnOf(session, game.gameId, id)
+                _ <- turnAt(session = session, gameId = game.gameId, matchId = id, at = started.plusSeconds(60))
+                afterTurn <- lastTurnOf(session, game.gameId, id)
+                _ <- turnAt(session = session, gameId = game.gameId, matchId = id, at = started.plusSeconds(30))
+                afterLateTurn <- lastTurnOf(session, game.gameId, id)
+                completedAt <- new MatchRepo(session).complete(game.gameId, id)
+                afterEnd <- lastTurnOf(session, game.gameId, id)
+            } yield (atStart, afterTurn, afterLateTurn, completedAt, afterEnd)
+        }
+        val (atStart, afterTurn, afterLateTurn, completedAt, afterEnd) = result.timeout(60.seconds).unsafeRunSync()
+        assertEquals(atStart, Some(started))
+        assertEquals(afterTurn, Some(started.plusSeconds(60)))
+        assertEquals(afterLateTurn, Some(started.plusSeconds(60)))
+        assertEquals(afterEnd, Some(completedAt))
+    }
+
+    test("a page of a game's public list before the first is refused") {
         val watcherId = genUniqueString.sample.get
         val refused = (registrationService.register(nickname = watcherId, externalId = watcherId) >>
-            matchService.ongoing(callerExternalId = watcherId, gameId = GameId(1), page = -1)).attempt
+            matchService.gamePublic(callerExternalId = watcherId, gameId = GameId(1), page = -1)).attempt
             .timeout(30.seconds)
             .unsafeRunSync()
         assert(refused.left.exists(_.isInstanceOf[ValidationError]), refused)
@@ -853,9 +935,7 @@ class MatchServiceSpec extends PropertySuite {
         }
     }
 
-    property(
-      "the public lists split a player's matches into running and finished, as the caller's own lists are split"
-    ) {
+    property("a player's public list holds their running and finished matches, the one that last moved first") {
         forAll(genUniqueString, genUniqueString, genUniqueString, Generators.genMatchId, Generators.genMatchId) {
             (nickname, externalId, watcherId, runningId, finishedId) =>
                 val result = TestSession.resource.use { session =>
@@ -884,19 +964,22 @@ class MatchServiceSpec extends PropertySuite {
                         )
                         _ <- registrationService.register(nickname = watcherId, externalId = watcherId)
                         running <- matchService.publicActive(watcherId, player.playerId, GameScope.All)
-                        over <- matchService
-                            .publicCompleted(
+                        listed <- matchService
+                            .playerPublic(
                               callerExternalId = watcherId,
                               playerId = player.playerId,
                               games = GameScope.All,
-                              query = CompletedQuery()
+                              page = 0
                             )
-                            .map(_.matches.toList)
+                            .map(_.matches)
                     } yield running.map(_.matchId) == List(runningId) &&
-                        over.map(_.matchId) == List(finishedId) &&
+                        // Both started at 1000; the finished one last moved at its completion, 5000.
+                        listed.map(_.matchId) == List(finishedId, runningId) &&
+                        listed.map(_.lastTurn) ==
+                        List(Some(Instant.ofEpochSecond(5000)), Some(Instant.ofEpochSecond(1000))) &&
                         // The rows describe the player asked about, not the caller: it is their turn in
                         // the running one, and they created both.
-                        running.forall(s => s.isPending && s.isOwner)
+                        listed.forall(_.isOwner) && listed.find(_.matchId == runningId).exists(_.isPending)
                 }
                 result.timeout(15.seconds).unsafeRunSync()
         }
@@ -1051,9 +1134,9 @@ class MatchServiceSpec extends PropertySuite {
         }
     }
 
-    /* The split is the seat's, not the match's: a player who is out of a match that is still being
-     * played has finished with it, and their page should say so. */
-    property("the public lists put a retired seat among the finished matches, though the match runs on") {
+    /* The running list is the seat's, not the match's: a player who is out of a match that is still being played has
+     * finished with it. Their public list holds it all the same, as the match it still is. */
+    property("a retired seat leaves the running list, and stays on the public list as a match still running") {
         forAll(genUniqueString, genUniqueString, genUniqueString, Generators.genMatchId) {
             (nickname, externalId, watcherId, mid) =>
                 val result = TestSession.resource.use { session =>
@@ -1074,17 +1157,17 @@ class MatchServiceSpec extends PropertySuite {
                         )
                         _ <- registrationService.register(nickname = watcherId, externalId = watcherId)
                         running <- matchService.publicActive(watcherId, player.playerId, GameScope.All)
-                        over <- matchService
-                            .publicCompleted(
+                        listed <- matchService
+                            .playerPublic(
                               callerExternalId = watcherId,
                               playerId = player.playerId,
                               games = GameScope.All,
-                              query = CompletedQuery()
+                              page = 0
                             )
-                            .map(_.matches.toList)
-                    } yield running.isEmpty && over.map(_.matchId) == List(mid) &&
+                            .map(_.matches)
+                    } yield running.isEmpty && listed.map(_.matchId) == List(mid) &&
                         // Still an unfinished match, which is why the row cannot say it completed.
-                        over.forall(s => !s.isCompleted && !s.isCancelled)
+                        listed.forall(s => !s.isCompleted && !s.isCancelled)
                 }
                 result.timeout(15.seconds).unsafeRunSync()
         }

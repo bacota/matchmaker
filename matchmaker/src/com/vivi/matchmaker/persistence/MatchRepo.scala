@@ -606,21 +606,31 @@ class MatchRepo(session: Session[IO]) {
           ORDER BY m.start DESC, m.match_id, seat.participant_id"""
             .query(seatRow)
 
-    private val selectPublicOverForPlayer =
-        sql"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
+    /* A page of the public matches one player has played or is playing, by when each last moved, newest first: the
+     * list on their page. Running and finished alike, never a match called off. `p` is their seat, so the
+     * caller-relative columns are relative to them, as in the list above. The page is picked from their seats alone
+     * and every seat of each match joined to it after, so the LIMIT counts matches, not seats. */
+    private val selectPublicForPlayer: Query[(PlayerId, GameScope, Int, Int), MatchSeatRow] =
+        sql"""WITH shown AS (
+            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn
+            FROM participant p
+            JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
+            WHERE m.start IS NOT NULL AND p.player_id = $playerId AND m.is_public AND NOT m.is_cancelled
+              AND ${SkunkCodecs.inGameScope("p.game_id")}
+            ORDER BY m.last_turn DESC, m.match_id
+            LIMIT $int4 OFFSET $int4
+          )
+          SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
                  (tn.owner = p.player_id) IS TRUE, m.start,
                  EXTRACT(EPOCH FROM m.time_limit)::float8, m.time_limit_kind, m.time_limit_unit, m.is_live,
                  p.participant_id, cp.character_id, p.is_pending, p.due,
                  seat_player.nickname, seat.is_pending, seat.completed_at IS NOT NULL, seat.due,
-                 -- Where anyone may watch, for a match created is_public: the engine issues one only
-                 -- then, so it is null for every private match and is the field a Watch link
-                 -- needs. The same column on every list, because who may watch does not depend on
-                 -- which list the match is being read for.
                  m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
                  m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
-                 seat_cp.character_id, seat_char.name
-          FROM participant p
-          JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
+                 seat_cp.character_id, seat_char.name, s.last_turn
+          FROM shown s
+          JOIN participant p ON p.game_id = s.game_id AND p.participant_id = s.participant_id
+          JOIN match m ON m.game_id = s.game_id AND m.match_id = s.match_id
           JOIN tournament tn ON tn.game_id = m.game_id AND tn.tournament_id = m.tournament_id
           JOIN game g ON g.game_id = m.game_id
           LEFT JOIN character_participant cp ON cp.game_id = p.game_id AND cp.participant_id = p.participant_id
@@ -632,15 +642,9 @@ class MatchRepo(session: Session[IO]) {
                  ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
           LEFT JOIN character seat_char
                  ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
-          -- The other half of that: their seat is done, whatever the match is doing -- in one window
-          -- of time, as the caller's own list above, and never a match called off.
-          WHERE m.start IS NOT NULL AND p.player_id = $playerId AND m.is_public AND ${SkunkCodecs.inGameScope(
-              "p.game_id"
-            )}
-            AND p.completed_at >= $instant AND p.completed_at < $instant
-            AND NOT m.is_cancelled
-          ORDER BY p.completed_at DESC, m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow)
+          ORDER BY s.last_turn DESC, m.match_id, seat.participant_id"""
+            .query(seatRow *: instant)
+            .map((row, lastTurn) => toSeatRow(row).copy(lastTurn = Some(lastTurn)))
 
     private val selectDueForPlayer =
         sql"""SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
@@ -735,16 +739,15 @@ class MatchRepo(session: Session[IO]) {
     def listPublicActiveForPlayer(playerId: PlayerId, games: GameScope): IO[List[MatchSeatRow]] =
         session.execute(selectPublicActiveForPlayer)((playerId, games)).map(_.map(toSeatRow))
 
-    /** One window of the public matches the player has finished, most recent first, one row per seat. */
-    def listPublicCompletedForPlayer(playerId: PlayerId, span: CompletedSpan): IO[List[MatchSeatRow]] =
-        session
-            .execute(selectPublicOverForPlayer)((playerId, span.games, span.from, span.until))
-            .map(_.map(toSeatRow))
+    /** At most `limit` of the public matches the player has played or is playing, skipping the first `offset`, the one
+      * that last moved first, one row per seat. Their seat is the caller's on each row.
+      */
+    def listPublicForPlayer(playerId: PlayerId, games: GameScope, offset: Int, limit: Int): IO[List[MatchSeatRow]] =
+        session.execute(selectPublicForPlayer)((playerId, games, limit, offset))
 
     /* Whether anything the same list could show was finished before a window began: what decides
-     * whether there is an older window to go to. The same rules as the two lists -- the player's
-     * seats, the games the scope allows, never a cancelled match, and only public ones for
-     * somebody else's page -- and the same reason for writing the two out rather than flagging one. */
+     * whether there is an older window to go to. The same rules as the list -- the player's
+     * seats, the games the scope allows, never a cancelled match. */
     private val selectCompletedBefore: Query[(PlayerId, GameScope, Instant), Boolean] =
         sql"""SELECT EXISTS (
             SELECT 1 FROM participant p
@@ -753,25 +756,11 @@ class MatchRepo(session: Session[IO]) {
               AND p.completed_at < $instant AND NOT m.is_cancelled
           )""".query(bool)
 
-    private val selectPublicCompletedBefore: Query[(PlayerId, GameScope, Instant), Boolean] =
-        sql"""SELECT EXISTS (
-            SELECT 1 FROM participant p
-            JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
-            WHERE m.start IS NOT NULL AND p.player_id = $playerId AND m.is_public AND ${SkunkCodecs.inGameScope(
-              "p.game_id"
-            )}
-              AND p.completed_at < $instant AND NOT m.is_cancelled
-          )""".query(bool)
-
     /** Whether the player finished anything before `before`, in the games `games` allows, that their own completed list
       * would show.
       */
     def hasCompletedBefore(playerId: PlayerId, games: GameScope, before: Instant): IO[Boolean] =
         session.unique(selectCompletedBefore)((playerId, games, before))
-
-    /** The same, for the public list on the player's page. */
-    def hasPublicCompletedBefore(playerId: PlayerId, games: GameScope, before: Instant): IO[Boolean] =
-        session.unique(selectPublicCompletedBefore)((playerId, games, before))
 
     private val characterIdOf = SkunkIdCodecs.characterId
 
@@ -845,16 +834,16 @@ class MatchRepo(session: Session[IO]) {
               AND p.completed_at < $instant AND NOT m.is_cancelled
           )""".query(bool)
 
-    /* A game's public matches still being played, `$int4` of them from the `$int4`th, most recently started first: the
-     * page picked from the match table alone -- through the partial index `match_game_ongoing_public`, whose predicate
-     * is this WHERE and whose columns are this ORDER BY, so the scan reads only the running public matches and stops
-     * after the page -- and every seat of each joined to it after. Nobody's own seat: the list is about the game, not the
-     * caller, so the caller's columns are blank, and every seat is somebody else's. */
-    private val selectPublicActiveForGame: Query[(GameId, Int, Int), MatchSeatRow] =
+    /* A game's public matches, running and finished, `$int4` of them from the `$int4`th, the one that last moved first:
+     * the page picked from the match table alone -- through the partial index `match_public_last_turn`, read backwards,
+     * so the scan stops after the page -- and every seat of each joined to it after. Never a match called off. Nobody's
+     * own seat: the list is about the game, not the caller, so the caller's columns are blank, and every seat is
+     * somebody else's. */
+    private val selectPublicForGame: Query[(GameId, Int, Int), MatchSeatRow] =
         sql"""WITH shown AS (
-            SELECT game_id, match_id FROM match
-            WHERE game_id = $gameId AND completed_at IS NULL AND NOT is_cancelled AND start IS NOT NULL AND is_public
-            ORDER BY start DESC, match_id
+            SELECT game_id, match_id, last_turn FROM match
+            WHERE game_id = $gameId AND is_public AND NOT is_cancelled AND start IS NOT NULL
+            ORDER BY last_turn DESC, match_id
             LIMIT $int4 OFFSET $int4
           )
           SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
@@ -864,7 +853,7 @@ class MatchRepo(session: Session[IO]) {
                  seat_player.nickname, seat.is_pending, seat.completed_at IS NOT NULL, seat.due,
                  m.public_url, m.is_friendly, m.archived_at, #${ArchiveRepo.expired("m")}, m.settings,
                  m.result_summary, seat.participant_id, r.rank, r.elo_delta, seat.player_id,
-                 seat_cp.character_id, seat_char.name
+                 seat_cp.character_id, seat_char.name, s.last_turn
           FROM shown s
           JOIN match m ON m.game_id = s.game_id AND m.match_id = s.match_id
           JOIN game g ON g.game_id = m.game_id
@@ -876,15 +865,15 @@ class MatchRepo(session: Session[IO]) {
                  ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
           LEFT JOIN character seat_char
                  ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
-          ORDER BY m.start DESC, m.match_id, seat.participant_id"""
-            .query(seatRow)
-            .map(toSeatRow)
+          ORDER BY s.last_turn DESC, m.match_id, seat.participant_id"""
+            .query(seatRow *: instant)
+            .map((row, lastTurn) => toSeatRow(row).copy(lastTurn = Some(lastTurn)))
 
-    /** At most `limit` of the game's public matches still being played, skipping the first `offset`, most recently
-      * started first, one row per seat. Every seat is somebody else's: `callerParticipantId` names none of them.
+    /** At most `limit` of the game's public matches, running and finished, skipping the first `offset`, the one that
+      * last moved first, one row per seat. Every seat is somebody else's: `callerParticipantId` names none of them.
       */
-    def listPublicActiveForGame(game: GameId, offset: Int, limit: Int): IO[List[MatchSeatRow]] =
-        session.execute(selectPublicActiveForGame)((game, limit, offset))
+    def listPublicForGame(game: GameId, offset: Int, limit: Int): IO[List[MatchSeatRow]] =
+        session.execute(selectPublicForGame)((game, limit, offset))
 
     /** The public matches a character is in that are still running, one row per seat. */
     def listPublicActiveForCharacter(game: GameId, character: CharacterId): IO[List[MatchSeatRow]] =
@@ -1153,7 +1142,10 @@ object MatchRepo {
         // match is listed from its start, which is written before its engine is asked to create the game, so for the
         // seconds that takes it has none, and the list says it is being created rather than offer a Play that cannot
         // go anywhere. Whether, not what: the url itself is the match's, fetched when Play is pressed.
-        hasPlayUrl: Boolean = false
+        hasPlayUrl: Boolean = false,
+        // On the public lists only: when the match last moved -- its start, its latest turn, or its completion -- which
+        // is what those lists are ordered by.
+        lastTurn: Option[Instant] = None
     )
 
     /** One of a game's parameters, with every value it may take: what a match's settings are resolved against.

@@ -20,7 +20,7 @@ import com.vivi.matchmaker.model.{
     MatchSummary,
     Opponent,
     OwedChecked,
-    OngoingMatches,
+    PublicMatches,
     OwedMatch,
     RunningMatches,
     ParticipantResult,
@@ -235,23 +235,22 @@ class MatchService(
             repo.listPublicActiveForPlayer(playerId = playerId, games = games).flatMap(summarised(repo, _))
         ).flatMap(viewed)
 
-    /** One window of the public matches another player has finished, as [[completed]] is of the caller's own, and
-      * narrowed the same way.
+    /** A page of another player's public matches, running and finished, from `page` 0, the one that last moved first:
+      * the list on their page, under the same rule as [[publicActive]] -- only matches marked public -- and in the
+      * games `games` allows. One more than a page is read, to say whether there is another.
       */
-    def publicCompleted(
-        callerExternalId: String,
-        playerId: PlayerId,
-        games: GameScope,
-        query: CompletedQuery
-    ): IO[CompletedPage] = {
-        val scope = games.narrowedTo(query.gameId)
-        forRegistered(callerExternalId) { repo =>
-            completedPage(repo = repo, query = query, games = scope)(
-              span => repo.listPublicCompletedForPlayer(playerId, span),
-              from => repo.hasPublicCompletedBefore(playerId = playerId, games = scope, before = from)
-            )
-        }.map(_._1).flatMap(viewedPage)
-    }
+    def playerPublic(callerExternalId: String, playerId: PlayerId, games: GameScope, page: Int): IO[PublicMatches] =
+        checkPublicPage(page) >>
+            forRegistered(callerExternalId)(repo =>
+                repo
+                    .listPublicForPlayer(
+                      playerId = playerId,
+                      games = games,
+                      offset = page * PublicMatches.pageSize,
+                      limit = PublicMatches.pageSize + 1
+                    )
+                    .flatMap(summarised(repo, _))
+            ).flatMap(publicPage)
 
     /** The public matches a character is in that are still running, whoever owned it for each: a character's page, as
       * [[publicActive]] is a player's, and under the same rule -- only matches marked public.
@@ -261,48 +260,48 @@ class MatchService(
             repo.listPublicActiveForCharacter(gameId, characterId).flatMap(summarised(repo, _))
         ).flatMap(viewed)
 
-    /** A page of the game's public matches still being played, from `page` 0, most recently started first: the list
-      * anybody registered may watch them from, under the same rule as [[publicActive]] -- only matches marked public.
-      * One more than a page is read, to say whether there is another.
+    /** A page of the game's public matches, running and finished, from `page` 0, the one that last moved first: the
+      * list anybody registered may watch them from, under the same rule as [[publicActive]] -- only matches marked
+      * public. One more than a page is read, to say whether there is another.
       */
-    def ongoing(callerExternalId: String, gameId: GameId, page: Int): IO[OngoingMatches] =
-        checkOngoingPage(page) >>
-            forRegistered(callerExternalId)(repo => ongoingRows(repo = repo, gameId = gameId, page = page))
-                .flatMap(ongoingPage)
+    def gamePublic(callerExternalId: String, gameId: GameId, page: Int): IO[PublicMatches] =
+        checkPublicPage(page) >>
+            forRegistered(callerExternalId)(repo => gamePublicRows(repo = repo, gameId = gameId, page = page))
+                .flatMap(publicPage)
 
-    /** [[ongoing]] for a caller already resolved, as the game screen has done before it asks: the same page, without
+    /** [[gamePublic]] for a caller already resolved, as the game screen has done before it asks: the same page, without
       * looking the caller up again in a session of its own.
       */
-    def ongoingFor(caller: Player, gameId: GameId, page: Int): IO[OngoingMatches] =
-        checkOngoingPage(page) >>
+    def gamePublicFor(caller: Player, gameId: GameId, page: Int): IO[PublicMatches] =
+        checkPublicPage(page) >>
             sessionPool
-                .use(session => ongoingRows(repo = Repos(session).matches, gameId = gameId, page = page))
-                .flatMap(ongoingPage)
+                .use(session => gamePublicRows(repo = Repos(session).matches, gameId = gameId, page = page))
+                .flatMap(publicPage)
 
     // Capped so that the offset and the one row past the page are still numbers.
-    private def checkOngoingPage(page: Int): IO[Unit] =
-        IO.raiseWhen(page < 0 || page >= Int.MaxValue / OngoingMatches.pageSize - 1)(
+    private def checkPublicPage(page: Int): IO[Unit] =
+        IO.raiseWhen(page < 0 || page >= Int.MaxValue / PublicMatches.pageSize - 1)(
           ValidationError(ErrorText.matches.noSuchPage(page.toString))
         )
 
-    private def ongoingRows(repo: MatchRepo, gameId: GameId, page: Int): IO[List[MatchSummary]] =
+    private def gamePublicRows(repo: MatchRepo, gameId: GameId, page: Int): IO[List[MatchSummary]] =
         repo
-            .listPublicActiveForGame(
+            .listPublicForGame(
               game = gameId,
-              offset = page * OngoingMatches.pageSize,
-              limit = OngoingMatches.pageSize + 1
+              offset = page * PublicMatches.pageSize,
+              limit = PublicMatches.pageSize + 1
             )
             .flatMap(summarised(repo, _))
 
-    private def ongoingPage(summaries: List[MatchSummary]): IO[OngoingMatches] =
+    private def publicPage(summaries: List[MatchSummary]): IO[PublicMatches] =
         viewed(summaries).map(found =>
-            OngoingMatches(
-              matches = found.take(OngoingMatches.pageSize),
-              hasMore = found.sizeIs > OngoingMatches.pageSize
+            PublicMatches(
+              matches = found.take(PublicMatches.pageSize),
+              hasMore = found.sizeIs > PublicMatches.pageSize
             )
         )
 
-    /** One window of the public matches a character has finished, as [[publicCompleted]] is of a player's. */
+    /** One window of the public matches a character has finished, as [[completed]] is of the caller's own. */
     def characterCompleted(
         callerExternalId: String,
         gameId: GameId,
@@ -468,7 +467,8 @@ class MatchService(
                       if (first.isCancelled) None
                       else MatchOutcome.of(own.headOption.flatMap(_.seatRank), seats.flatMap(_.seatRank)),
                   eloDelta = if (first.isCancelled) None else own.headOption.flatMap(_.seatEloDelta),
-                  character = own.headOption.flatMap(_.seatCharacter)
+                  character = own.headOption.flatMap(_.seatCharacter),
+                  lastTurn = first.lastTurn
                 )
             }
 

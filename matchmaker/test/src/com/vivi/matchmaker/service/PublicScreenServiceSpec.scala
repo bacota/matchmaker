@@ -148,28 +148,27 @@ class PublicScreenServiceSpec extends FunSuite {
         val scope = GameScope.only(f.game.gameId)
         val viewer = f.viewer.externalId
         val screen = run(
-          services.publicScreens
-              .player(callerExternalId = viewer, playerId = f.player.playerId, games = scope, query = week)
+          services.publicScreens.player(callerExternalId = viewer, playerId = f.player.playerId, games = scope)
         )
-        val sameWindow = week.copy(asOf = Some(screen.completed.asOf))
         val expected = run(
           for {
               running <- services.matches
                   .publicActive(callerExternalId = viewer, playerId = f.player.playerId, games = scope)
-              completed <- services.matches.publicCompleted(
+              publicMatches <- services.matches.playerPublic(
                 callerExternalId = viewer,
                 playerId = f.player.playerId,
                 games = scope,
-                query = sameWindow
+                page = 0
               )
               records <- services.ratings
                   .records(playerId = f.player.playerId, callerExternalId = viewer, games = scope)
-          } yield PlayerScreenSections(running = running, completed = completed, records = records)
+          } yield PlayerScreenSections(running = running, publicMatches = publicMatches, records = records)
         )
         assertEquals(screen, expected)
-        val shown = (screen.running ++ screen.completed.matches).map(_.matchId).toSet
+        val shown = screen.publicMatches.matches.map(_.matchId).toSet
         assertEquals(shown, f.publicIds)
-        assert(shown.intersect(f.privateIds).isEmpty)
+        assert(screen.running.map(_.matchId).toSet.subsetOf(shown))
+        assert((shown ++ screen.running.map(_.matchId)).intersect(f.privateIds).isEmpty)
     }
 
     test("a character's page is what its three parts' own calls answer, and holds only public matches") {

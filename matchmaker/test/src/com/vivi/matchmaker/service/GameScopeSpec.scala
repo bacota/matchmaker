@@ -269,31 +269,17 @@ class GameScopeSpec extends FunSuite {
         )
     }
 
-    test("MatchService.publicCompleted") {
-        check("publicCompleted")(games =>
+    test("MatchService.playerPublic") {
+        check("playerPublic")(games =>
             services.matches
-                .publicCompleted(
+                .playerPublic(
                   callerExternalId = fixture.watcher.externalId,
                   playerId = fixture.player.playerId,
                   games = games,
-                  query = CompletedQuery()
+                  page = 0
                 )
-                .map(_.matches.toList.map(_.gameId))
+                .map(_.matches.map(_.gameId))
         )
-    }
-
-    test("MatchService.publicCompleted says there is an older window only of the games in scope") {
-        val f = fixture
-        def page(games: GameScope) =
-            services.matches.publicCompleted(
-              callerExternalId = f.watcher.externalId,
-              playerId = f.player.playerId,
-              games = games,
-              query = CompletedQuery()
-            )
-        val (inScope, none) = run((page(f.onlyFirst), page(f.noGames)).tupled)
-        assert(inScope.hasOlder)
-        assert(!none.hasOlder)
     }
 
     test("MatchService.results") {
@@ -396,11 +382,10 @@ class GameScopeSpec extends FunSuite {
             services.publicScreens.player(
               callerExternalId = f.watcher.externalId,
               playerId = f.player.playerId,
-              games = games,
-              query = CompletedQuery()
+              games = games
             )
         check("player screen running")(screen(_).map(_.running.map(_.gameId)))
-        check("player screen completed")(screen(_).map(_.completed.matches.toList.map(_.gameId)))
+        check("player screen public")(screen(_).map(_.publicMatches.matches.map(_.gameId)))
         check("player screen records")(screen(_).map(_.records.map(_.gameId)))
     }
 
