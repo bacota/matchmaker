@@ -249,8 +249,8 @@ class ParticipantRepo(session: Session[IO]) {
      * the same order. Built per call, since the players are a list of their own length.
      *
      * A seat is written with its match or after it, never before, so a seat of a later match was
-     * itself made after `t` began: that bound lets participant_game_player_created read only
-     * those seats. */
+     * itself made after `t` began. The index on participant(game_id, player_id, completed_at, due)
+     * finds the players' seats in the game; the bound is checked on each. */
     private def selectLaterSeats(
         players: Int,
         noWait: Boolean

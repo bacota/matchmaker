@@ -607,18 +607,19 @@ class MatchRepo(session: Session[IO]) {
           ORDER BY m.start DESC, m.match_id, seat.participant_id"""
             .query(seatRow)
 
-    /* A page of the public matches one player has played or is playing, by when each last moved, newest first: the
-     * list on their page. Running and finished alike, never a match called off. `p` is their seat, so the
+    /* A page of the public matches one player has played or is playing, by their seat's (completed_at, due) descending:
+     * the list on their page. Descending puts nulls first, so the matches they are still playing come before the ones
+     * they have finished, and the most recently finished come first among those. Running and finished alike, never a match called off. `p` is their seat, so the
      * caller-relative columns are relative to them, as in the list above. The page is picked from their seats alone
      * and every seat of each match joined to it after, so the LIMIT counts matches, not seats. */
     private val selectPublicForPlayer: Query[(PlayerId, GameScope, Int, Int), MatchSeatRow] =
         sql"""WITH shown AS (
-            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn
+            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn, p.completed_at, p.due
             FROM participant p
             JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
             WHERE m.start IS NOT NULL AND p.player_id = $playerId AND m.is_public AND NOT m.is_cancelled
               AND ${SkunkCodecs.inGameScope("p.game_id")}
-            ORDER BY m.last_turn DESC, m.match_id
+            ORDER BY p.completed_at DESC, p.due DESC, m.match_id
             LIMIT $int4 OFFSET $int4
           )
           SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
@@ -643,7 +644,7 @@ class MatchRepo(session: Session[IO]) {
                  ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
           LEFT JOIN character seat_char
                  ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
-          ORDER BY s.last_turn DESC, m.match_id, seat.participant_id"""
+          ORDER BY s.completed_at DESC, s.due DESC, m.match_id, seat.participant_id"""
             .query(seatRow *: instant)
             .map((row, lastTurn) => toSeatRow(row).copy(lastTurn = Some(lastTurn)))
 
@@ -765,20 +766,20 @@ class MatchRepo(session: Session[IO]) {
 
     private val characterIdOf = SkunkIdCodecs.characterId
 
-    /* A page of the public matches a character has played or is playing, whoever owned it for each, by when each last
-     * moved, newest first: the list on its page, under the same rule as a player's, and written out for the same
+    /* A page of the public matches a character has played or is playing, whoever owned it for each, by its seat's
+     * (completed_at, due) descending as a player's are: the list on its page, under the same rule as a player's, and written out for the same
      * reason. `p` is the character's seat, so everything caller-relative is relative to it. The page is picked from its
      * seats alone, from `character_participant` by its index on (game_id, character_id), and every seat of each match
      * joined to it after, so the LIMIT counts matches, not seats. */
     private val selectPublicForCharacter: Query[(GameId, CharacterId, Int, Int), MatchSeatRow] =
         sql"""WITH shown AS (
-            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn
+            SELECT p.game_id, p.match_id, p.participant_id, m.last_turn, p.completed_at, p.due
             FROM character_participant cp
             JOIN participant p ON p.game_id = cp.game_id AND p.participant_id = cp.participant_id
             JOIN match m ON m.game_id = p.game_id AND m.match_id = p.match_id
             WHERE m.start IS NOT NULL AND cp.game_id = $gameId AND cp.character_id = $characterIdOf
               AND m.is_public AND NOT m.is_cancelled
-            ORDER BY m.last_turn DESC, m.match_id
+            ORDER BY p.completed_at DESC, p.due DESC, m.match_id
             LIMIT $int4 OFFSET $int4
           )
           SELECT m.game_id, m.match_id, g.display_name, m.description, m.completed_at, m.is_cancelled,
@@ -803,7 +804,7 @@ class MatchRepo(session: Session[IO]) {
                  ON seat_cp.game_id = seat.game_id AND seat_cp.participant_id = seat.participant_id
           LEFT JOIN character seat_char
                  ON seat_char.game_id = seat_cp.game_id AND seat_char.character_id = seat_cp.character_id
-          ORDER BY s.last_turn DESC, m.match_id, seat.participant_id"""
+          ORDER BY s.completed_at DESC, s.due DESC, m.match_id, seat.participant_id"""
             .query(seatRow *: instant)
             .map((row, lastTurn) => toSeatRow(row).copy(lastTurn = Some(lastTurn)))
 

@@ -780,9 +780,9 @@ class MatchServiceSpec extends PropertySuite {
             run(
               matchService.characterPublic(callerExternalId = buyer, gameId = game.gameId, characterId = of, page = 0)
             ).matches
-        // The finished one last moved at its completion, after the running one began.
+        // The running one first: its seat has no completed_at, and a descending sort puts that first.
         val public = listed(character.characterId)
-        assertEquals(public.map(_.matchId), List(done, running))
+        assertEquals(public.map(_.matchId), List(running, done))
         assertEquals(public.map(_.opponents), List(Seq(against), Seq(against)))
         assertEquals(public.map(_.character), List(Some(mine), Some(mine)))
 
@@ -942,7 +942,7 @@ class MatchServiceSpec extends PropertySuite {
         }
     }
 
-    property("a player's public list holds their running and finished matches, the one that last moved first") {
+    property("a player's public list holds their running and finished matches, the ones still being played first") {
         forAll(genUniqueString, genUniqueString, genUniqueString, Generators.genMatchId, Generators.genMatchId) {
             (nickname, externalId, watcherId, runningId, finishedId) =>
                 val result = TestSession.resource.use { session =>
@@ -980,10 +980,11 @@ class MatchServiceSpec extends PropertySuite {
                             )
                             .map(_.matches)
                     } yield running.map(_.matchId) == List(runningId) &&
-                        // Both started at 1000; the finished one last moved at its completion, 5000.
-                        listed.map(_.matchId) == List(finishedId, runningId) &&
+                        // By the seat's (completed_at, due) descending, which puts a null completed_at first: the
+                        // running one, then the finished one. Each still says when it last moved.
+                        listed.map(_.matchId) == List(runningId, finishedId) &&
                         listed.map(_.lastTurn) ==
-                        List(Some(Instant.ofEpochSecond(5000)), Some(Instant.ofEpochSecond(1000))) &&
+                        List(Some(Instant.ofEpochSecond(1000)), Some(Instant.ofEpochSecond(5000))) &&
                         // The rows describe the player asked about, not the caller: it is their turn in
                         // the running one, and they created both.
                         listed.forall(_.isOwner) && listed.find(_.matchId == runningId).exists(_.isPending)

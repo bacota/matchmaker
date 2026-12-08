@@ -235,9 +235,10 @@ class MatchService(
             repo.listPublicActiveForPlayer(playerId = playerId, games = games).flatMap(summarised(repo, _))
         ).flatMap(viewed)
 
-    /** A page of another player's public matches, running and finished, from `page` 0, the one that last moved first:
-      * the list on their page, under the same rule as [[publicActive]] -- only matches marked public -- and in the
-      * games `games` allows. One more than a page is read, to say whether there is another.
+    /** A page of another player's public matches, running and finished, from `page` 0, by their seat's (completed_at,
+      * due) descending -- the ones still being played first: the list on their page, under the same rule as
+      * [[publicActive]] -- only matches marked public -- and in the games `games` allows. One more than a page is read,
+      * to say whether there is another.
       */
     def playerPublic(callerExternalId: String, playerId: PlayerId, games: GameScope, page: Int): IO[PublicMatches] =
         checkPublicPage(page) >>
@@ -252,9 +253,9 @@ class MatchService(
                     .flatMap(summarised(repo, _))
             ).flatMap(publicPage)
 
-    /** A page of a character's public matches, running and finished, whoever owned it for each, from `page` 0, the one
-      * that last moved first: a character's page, as [[playerPublic]] is a player's, and under the same rule -- only
-      * matches marked public.
+    /** A page of a character's public matches, running and finished, whoever owned it for each, from `page` 0, in the
+      * order of [[playerPublic]]: a character's page, as [[playerPublic]] is a player's, and under the same rule --
+      * only matches marked public.
       */
     def characterPublic(
         callerExternalId: String,
