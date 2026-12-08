@@ -193,11 +193,15 @@ object MatchTables {
                 if (showResult)
                     td(role := "cell", cls := "result", summary.outcome.map(outcomeMark).getOrElse(emptyNode))
                 else emptyNode,
-                // Labelled in the cell where there is more than one, for the narrow layout's card to tell them apart.
+                // Labelled in the cell where there is more than one, for the narrow layout's card to tell them apart,
+                // and where there is something to label: a running match's empty "Completed" would hang off its card
+                // as "Completed: ".
                 dates.map(column =>
                     td(
                       role := "cell",
-                      Option.when(dates.size > 1)(dataAttr("label") := column.heading),
+                      Option.when(dates.size > 1 && (column.of(summary).isDefined || summary.isCancelled))(
+                        dataAttr("label") := column.heading
+                      ),
                       dated(column)
                     )
                 ),
