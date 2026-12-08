@@ -3,6 +3,7 @@ paths:
   - "matchmaker/src/**"
   - "matchmaker/api/**"
   - "matchmaker/test/**"
+  - "matchmaker/resources/db/migration/**"
   - "terraform/modules/api/**"
 ---
 
@@ -161,3 +162,13 @@ to an HTTP response. `Authenticator.callerOf` still returns `Either[Response, St
 tried and reverted, so that change is not settled.
 
 There is no server-side rate limiting. It is deferred to a WAF in production.
+
+## A migration builds and drops its indexes concurrently
+
+Every `CREATE INDEX` in a migration is `CREATE INDEX CONCURRENTLY`, unique ones included, and every `DROP INDEX` is
+`DROP INDEX CONCURRENTLY`: the plain forms lock the table's writes for as long as they run.
+
+Postgres refuses `CONCURRENTLY` inside a transaction, and Flyway runs a migration in one unless every statement in it
+is non-transactional; it rejects a migration that mixes the two, and `mixed` is not set here. So the index statements
+go in a migration of their own, apart from the columns, data and triggers around them, numbered after the migration
+that adds what they index.
