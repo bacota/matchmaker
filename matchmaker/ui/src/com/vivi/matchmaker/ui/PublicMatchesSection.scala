@@ -136,7 +136,8 @@ object PublicMatchesSection {
             subsection = false,
             tip = Some(tip)
           )(
-            div(aria.live := "polite", cls := "empty", child.text <-- loadError.signal.map(_.getOrElse(""))),
+            // An alert, mounted before it has text, so that a failed Previous, Next or refresh is read out at once.
+            div(role := "alert", cls := "empty", child.text <-- loadError.signal.map(_.getOrElse(""))),
             // Which matches the page holds: said when Previous or Next brings a new one.
             p(
               cls := "detail",
