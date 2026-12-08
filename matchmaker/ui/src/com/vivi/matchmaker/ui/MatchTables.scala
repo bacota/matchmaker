@@ -57,15 +57,20 @@ object MatchTables {
     /** Somebody else's public match, for anyone who cares to look: "Watch", straight off the summary's public url. None
       * where the engine serves no spectator page — a button that opens nothing is worse than none — and a note instead
       * once a friendly match's archive has expired.
+      *
+      * Read out with the players it shows -- each by nickname, or by character where the seat had no owner -- so that a
+      * list of them can be told apart; just "Watch" for a match with nobody to name.
       */
     private[ui] def watchControl(summary: MatchSummary): HtmlElement =
         if (summary.isArchiveExpired) archiveExpiredNote
-        else
+        else {
+            val players = summary.opponents.flatMap(o => o.player.map(_.nickname).orElse(o.character.map(_.name)))
             summary.publicUrl
                 .map(url =>
                     button(
                       tpe := "button",
                       cls := "link",
+                      Option.when(players.nonEmpty)(aria.label := Buttons.matches.watchNamed(players.mkString(", "))),
                       Buttons.matches.watch,
                       onClick --> (_ =>
                           openSignedIn(url = url, gameId = summary.gameId, isTrusted = Store.isTrusted(summary.gameId))
@@ -73,6 +78,7 @@ object MatchTables {
                     )
                 )
                 .getOrElse(span())
+        }
 
     /** How the caller's own finished match came out: the engine's account where it gave one, and every seat's result
       * where it did not.
