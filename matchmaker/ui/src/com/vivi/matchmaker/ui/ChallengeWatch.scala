@@ -21,7 +21,22 @@ import com.vivi.matchmaker.model._
   */
 object ChallengeWatch {
 
+    /** The wait before the first ask, and between asks once the player has a seat: the match is being made then, and
+      * the tab should move on soon after it is.
+      */
     private val pollMs = 3000
+
+    /** The longest wait between asks while the player has no seat yet. Each ask reads the whole challenge, ten or so
+      * queries, and a challenge waiting on others to join may wait the full ten minutes: doubling the wait up to this
+      * makes that some forty asks rather than two hundred, and a player whose challenge fills is moved on within it.
+      */
+    private val unseatedMaxMs = 15000
+
+    /** The wait after one of `waitedMs`, by whether the last answer had the player seated. A failed ask counts as one
+      * without a seat, so a failing server is asked less often too.
+      */
+    private[ui] def nextWaitMs(waitedMs: Int, isSeated: Boolean): Int =
+        if (isSeated) pollMs else math.min(waitedMs * 2, unseatedMaxMs)
 
     /** Ten minutes of asking: long enough for an engine slow to make the game, not for ever on a challenge nobody else
       * joins.
@@ -53,7 +68,9 @@ object ChallengeWatch {
             def isMine(e: Entrant): Boolean =
                 !e.isWithdrawn && characterId.fold(e.playerId.contains(player))(c => e.characterId.contains(c))
 
-            def ask(): Unit =
+            var isSeated = false
+
+            def ask(waitedMs: Int): Unit =
                 if (isStopped) ()
                 else if (isTimeUp(startedMs = started, nowMs = js.Date.now()))
                     Views.tabStatus(opened, Headings.app.matchNotStarted)
@@ -63,6 +80,7 @@ object ChallengeWatch {
                         .flatMap { d =>
                             val entries = d.entries.filter(isMine).map(_.entrantId).toSet
                             val seated = d.round.find(_.seats.exists(s => entries.contains(s.entrantId)))
+                            isSeated = seated.isDefined
                             seated match {
                                 case Some(m) if m.status == TournamentMatchStatus.Started =>
                                     ApiClient.matchDetail(t.gameId, m.matchId).map(_.playUrl)
@@ -89,12 +107,14 @@ object ChallengeWatch {
                             // The challenge was cancelled, or the player withdrawn: there is no match coming.
                             case Failure(ApiError(404 | 410, _)) =>
                                 Views.tabStatus(opened, Headings.app.matchNotStarted)
-                            // Not started yet, or a request that failed: asked again, a failure as much as a wait.
-                            case _ => later()
+                            // A request that failed: asked again, a failure as much as a wait, but less often.
+                            case Failure(_) => later(nextWaitMs(waitedMs = waitedMs, isSeated = false))
+                            // Not started yet: asked again, soon once the player has a seat.
+                            case _ => later(nextWaitMs(waitedMs = waitedMs, isSeated = isSeated))
                         }
 
-            def later(): Unit = { dom.window.setTimeout(() => ask(), pollMs); () }
+            def later(waitMs: Int): Unit = { dom.window.setTimeout(() => ask(waitMs), waitMs); () }
 
-            later()
+            later(pollMs)
         }
 }
