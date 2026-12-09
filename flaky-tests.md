@@ -10,3 +10,7 @@ what failed and what you think the cause is; take it off when it is fixed.
 - The case reported `AllTournamentModels` changed when its action did not declare it: between its before and after
   reads, a `double-elimination` model appeared. Tournament models are shared rows, not scoped to the case's own game,
   so another spec syncing or writing models while this one ran is the likely cause.
+- 2026-12-09: failed the same way in two full runs of `matchmaker.test` in a row, then passed alone and in a third
+  full run (863 passed), with nothing changed. The models that appeared between the reads were
+  `single-elimination-consolation` and `double-elimination`, which fits the same cause; `TournamentStateRepoSpec`
+  writes the first.
