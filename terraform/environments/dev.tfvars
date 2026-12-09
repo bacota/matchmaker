@@ -58,3 +58,5 @@ ui_sites = {
 // vivi.com but no matchmaker@vivi.com — so the identity ARN has to be given rather than derived.
 cognito_sender_email        = "matchmaker@vivi.com"
 cognito_sender_identity_arn = "arn:aws:ses:us-east-1:181246307823:identity/vivi.com"
+
+google_client_id = "536499573188-mv93tq1a8f9btfu92g87mpmor6oanv3n.apps.googleusercontent.com"

@@ -23,3 +23,5 @@ deploy_stratego    = true
 deploy_wavinghands = true
 deploy_hilo        = true
 deploy_mail        = true
+
+client_id = "890818879913-nur4tsi8sgrced3jijl73edunhs5rgh1.apps.googleusercontent.com"

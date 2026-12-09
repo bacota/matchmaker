@@ -43,3 +43,5 @@ ui_sites = {
 // The verified SES identity is the domain, not this address, so the identity ARN is given.
 cognito_sender_email        = "matchmaker@vivi.com"
 cognito_sender_identity_arn = "arn:aws:ses:us-east-1:181246307823:identity/vivi.com"
+
+google_client_id = "890818879913-nur4tsi8sgrced3jijl73edunhs5rgh1.apps.googleusercontent.com"
