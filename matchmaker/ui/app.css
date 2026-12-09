@@ -72,6 +72,29 @@ body {
   padding: 1.5rem 1rem 4rem;
 }
 
+/* Below every screen: the link to the privacy policy. Quiet, as fine print is, and on a phone given
+   the 44px height every tappable thing gets. */
+.app-footer {
+  margin-top: 3rem;
+  font-size: 0.875rem;
+  text-align: center;
+}
+.app-footer a {
+  color: inherit;
+}
+.app-footer a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+@media (pointer: coarse) {
+  .app-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
 /* The menu and the screen it selects. The menu keeps its width whatever is beside it, so the
    content does not shift as one game's screen replaces another's. */
 .layout {

@@ -23,8 +23,15 @@ object Views {
           // that no answer it brings can remount it.
           Store.pollCreating,
           header,
-          child <-- Store.signedIn.signal.map(if (_) signedInBody else signedOutBody)
+          child <-- Store.signedIn.signal.map(if (_) signedInBody else signedOutBody),
+          footer
         )
+
+    /** On every screen, signed in or not: the privacy policy, a static page beside this one (`privacy.html`, uploaded
+      * by terraform/modules/ui). Relative, so it is the policy of whichever site the page was served from.
+      */
+    private def footer: HtmlElement =
+        footerTag(cls := "app-footer", a(href := "./privacy.html", Buttons.app.privacy))
 
     private val announcement = Var("")
 
