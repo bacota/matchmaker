@@ -57,6 +57,12 @@ object ChallengeWatch {
     /** The join was refused: the tab has nothing to wait for. */
     def abandoned(tab: Option[dom.Window]): Unit = tab.foreach(_.close())
 
+    /** The player was signed out while the tab waited: on the join's answer, or on the watch's. The tab says so rather
+      * than waiting on, since nothing will send it anywhere now.
+      */
+    def signedOut(tab: Option[dom.Window]): Unit =
+        tab.filterNot(_.closed).foreach(Views.tabStatus(_, Headings.app.signedOutOfMatch))
+
     /** The join was made, by `player`, with `characterId` in a character game: asks after the challenge's match until
       * the tab can be sent to it, the first ask a wait after the join's answer.
       */
@@ -65,13 +71,14 @@ object ChallengeWatch {
             val signIn = Store.currentSignIn
             val started = js.Date.now()
             def isStopped: Boolean = opened.closed || !Store.isStillSignedInAs(signIn)
+            def stop(): Unit = signedOut(Some(opened))
             def isMine(e: Entrant): Boolean =
                 !e.isWithdrawn && characterId.fold(e.playerId.contains(player))(c => e.characterId.contains(c))
 
             var isSeated = false
 
             def ask(waitedMs: Int): Unit =
-                if (isStopped) ()
+                if (isStopped) stop()
                 else if (isTimeUp(startedMs = started, nowMs = js.Date.now()))
                     Views.tabStatus(opened, Headings.app.matchNotStarted)
                 else
@@ -96,7 +103,7 @@ object ChallengeWatch {
                             }
                         }
                         .onComplete {
-                            case _ if isStopped => ()
+                            case _ if isStopped => stop()
                             case Success(Some(url)) =>
                                 Views.sendSignedIn(
                                   tab = Some(opened),

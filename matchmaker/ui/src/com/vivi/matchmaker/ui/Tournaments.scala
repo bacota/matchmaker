@@ -442,33 +442,37 @@ object Tournaments {
             case _                               => None
         }
         val tab = player.flatMap(_ => ChallengeWatch.opened())
+        val signIn = Store.currentSignIn
+        val joined = Store.act(
+          action = include =>
+              ApiClient.enterTournament(
+                gameId = t.gameId,
+                tournamentId = t.tournamentId,
+                characterId = characterId,
+                include = include,
+                preferences = preferences,
+                message = message
+              ),
+          kind = ActionKind.Enter,
+          gameId = Some(t.gameId),
+          tournamentId = Some(t.tournamentId),
+          extra = Seq(Store.mainListed, Listed.BarredGames),
+          goTo = _ => Option.when(Store.page.now() == from)(Store.mainPage),
+          beforeCommit = {
+              case Success(_) =>
+                  joining.set(None)
+                  // The dialog goes with the focus in it: back to what opened it, or to the screen's heading.
+                  Views.refocusAfterDialog(joinTrigger)
+                  joinTrigger = None
+                  joinMessage.set("")
+                  onJoined()
+              case _ => ()
+          }
+        )
+        // `runSignedIn` drops an answer that comes after a sign-out, `onFailure` included, so the tab is told here.
+        joined.onComplete(_ => if (!Store.isStillSignedInAs(signIn)) ChallengeWatch.signedOut(tab))
         Store.runSignedIn(
-          Store.act(
-            action = include =>
-                ApiClient.enterTournament(
-                  gameId = t.gameId,
-                  tournamentId = t.tournamentId,
-                  characterId = characterId,
-                  include = include,
-                  preferences = preferences,
-                  message = message
-                ),
-            kind = ActionKind.Enter,
-            gameId = Some(t.gameId),
-            tournamentId = Some(t.tournamentId),
-            extra = Seq(Store.mainListed, Listed.BarredGames),
-            goTo = _ => Option.when(Store.page.now() == from)(Store.mainPage),
-            beforeCommit = {
-                case Success(_) =>
-                    joining.set(None)
-                    // The dialog goes with the focus in it: back to what opened it, or to the screen's heading.
-                    Views.refocusAfterDialog(joinTrigger)
-                    joinTrigger = None
-                    joinMessage.set("")
-                    onJoined()
-                case _ => ()
-            }
-          ),
+          joined,
           busy,
           onFailure = _ => ChallengeWatch.abandoned(tab)
         ) { _ =>
