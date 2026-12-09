@@ -132,7 +132,7 @@ resource "aws_cloudfront_distribution" "ui" {
     # S3 and a deploy is live the moment the objects are uploaded. No invalidation, and no window
     # where index.html and main.js are served from different builds.
     #
-    # The cost is one S3 GET per request rather than per TTL. That is the right trade for four
+    # The cost is one S3 GET per request rather than per TTL. That is the right trade for five
     # small files; if this ever fronts something read-heavy, switch to Managed-CachingOptimized
     # and invalidate on deploy instead.
     cache_policy_id = data.aws_cloudfront_cache_policy.caching_disabled.id
@@ -289,6 +289,18 @@ resource "aws_s3_object" "stylesheet" {
   source        = "${var.ui_dir}/app.css"
   source_hash   = filemd5("${var.ui_dir}/app.css")
   content_type  = "text/css"
+  cache_control = "no-store"
+}
+
+# The privacy policy, a static page of its own at /privacy.html: the link Google's OAuth branding
+# asks for before the Google sign-in app can be published (terraform/README.md, "Signing in with
+# Google").
+resource "aws_s3_object" "privacy" {
+  bucket        = aws_s3_bucket.ui.id
+  key           = "privacy.html"
+  source        = "${var.ui_dir}/privacy.html"
+  source_hash   = filemd5("${var.ui_dir}/privacy.html")
+  content_type  = "text/html"
   cache_control = "no-store"
 }
 

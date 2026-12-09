@@ -99,8 +99,9 @@ database on dev's cluster) and `prod`.
 
 ## The UI
 
-`modules/ui` builds a private S3 bucket behind a CloudFront distribution and uploads four files:
-`index.html`, `app.css`, `main.js`, and a `config.js` that terraform generates.
+`modules/ui` builds a private S3 bucket behind a CloudFront distribution and uploads five files:
+`index.html`, `app.css`, `main.js`, `privacy.html` (the privacy policy, which Google's OAuth branding
+links to), and a `config.js` that terraform generates.
 
 Three things about it are deliberate:
 
