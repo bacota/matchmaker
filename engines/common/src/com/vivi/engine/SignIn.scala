@@ -310,7 +310,7 @@ ${authScript(Some(login))}
    * than its next one. */
   async function freshIdToken() {
     if (handingOff) await handingOff;
-    if (kept.isSignedOut(originJti())) { clearSession(); return null; }
+    if (kept.isSignedOut(originJti())) { clearSession(); sessionEnded(); return null; }
     const token = idToken();
     if (token) return token;
     await refreshed();
@@ -344,6 +344,7 @@ ${authScript(Some(login))}
         // Tokens of a sign-in signed out in another tab, which Cognito handed over before the revoke
         // landed: good for another hour, so not stored.
         clearSession();
+        sessionEnded();
       } else if (outcome.tokens) {
         // A refresh, not a sign-in: the kept session is left as it is, unless it is moving along.
         storeTokens(outcome.tokens);
@@ -357,6 +358,7 @@ ${authScript(Some(login))}
       if (error && error.idp && generation === begun) {
         kept.ended(token);
         clearSession();
+        sessionEnded();
       }
     }
   }
@@ -534,10 +536,19 @@ ${authScript(Some(login))}
 
   /* The code was not redeemed: the tab stays as it was, and the form, when the page has one, says
    * why it is being shown. */
-  function handOffFailed() {
+  function handOffFailed() { explainForm(${jsString(ErrorText.signIn.handOffFailed)}); }
+
+  /* The session the tab held was found over at a request or a refresh: signed out in another tab
+   * or page, or a refresh token Cognito refused, as one revoked by a Sign out elsewhere is. A tab
+   * handed a sign-in that matchmaker's page still held after an engine page signed it out lands
+   * here at its first request. Without this the form would come back with nothing to say why. */
+  function sessionEnded() { explainForm(${jsString(ErrorText.signIn.ended)}); }
+
+  /* Puts `message` above the sign-in form, when the page has one. */
+  function explainForm(message) {
     try {
       if (typeof renderSignIn === "function" && login) {
-        problem = ${jsString(ErrorText.signIn.handOffFailed)};
+        problem = message;
         renderSignIn();
       }
     } catch (e) { /* a page without the form */ }

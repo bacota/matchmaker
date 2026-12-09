@@ -192,7 +192,9 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
     /** The record of sign-outs a page keeps, naming each `origin` as signed out `ago` milliseconds before now. */
     private def record(signOuts: (String, Long)*): String = {
         val now = System.currentTimeMillis()
-        ujson.write(ujson.Arr.from(signOuts.map((origin, ago) => ujson.Obj("origin" -> origin, "at" -> (now - ago).toDouble))))
+        ujson.write(
+          ujson.Arr.from(signOuts.map((origin, ago) => ujson.Obj("origin" -> origin, "at" -> (now - ago).toDouble)))
+        )
     }
 
     /** `text` as a JavaScript string literal. */
@@ -237,6 +239,7 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           `then` = refreshAnswering(idToken(""""sub":"s","origin_jti":"o-1"""")) + "await freshIdToken();"
         )
         assertEquals(after.tab, Map.empty[String, String])
+        assert(after.form.contains(ErrorText.signIn.ended), after.form)
     }
 
     test("a refresh that brings tokens of another sign-in stores them") {
@@ -246,6 +249,7 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           `then` = refreshAnswering(issued) + "await freshIdToken();"
         )
         assertEquals(after.tab.get(TokenKey), Some(issued))
+        assert(!after.form.contains(ErrorText.signIn.ended), after.form)
     }
 
     test("a tab holding a token of a sign-in signed out in another tab ends its session at its next request") {
@@ -255,6 +259,8 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           `then` = """if (await freshIdToken() !== null) throw new Error("a token was handed out");"""
         )
         assertEquals(after.tab, Map.empty[String, String])
+        // Said above the form: otherwise a tab handed a sign-in already signed out shows it with no reason.
+        assert(after.form.contains(ErrorText.signIn.ended), after.form)
     }
 
     test("a sign-out older than a day no longer ends a session") {
