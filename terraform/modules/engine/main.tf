@@ -284,6 +284,8 @@ resource "aws_lambda_function" "engine" {
       HOSTED_LOGIN_URL  = var.hosted_login_url
       # Puts "Sign in with Google" on the sign-in form; absent or "false" leaves it off.
       GOOGLE_SIGN_IN_ENABLED = tostring(var.is_google_sign_in_enabled)
+      # The privacy policy's link at the foot of every page (PageFooter); empty leaves it off.
+      PRIVACY_POLICY_URL = var.privacy_policy_url
 
       # Play Live: where the page connects, where the engine pushes, and where it remembers who
       # is connected. LIVE_URL is what puts the switch on the play page.

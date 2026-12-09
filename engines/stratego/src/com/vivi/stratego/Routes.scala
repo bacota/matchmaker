@@ -11,14 +11,16 @@ class Routes(
     playAuth: PlayAuth,
     matchmakerKey: Option[String],
     live: Option[Live] = None,
-    handOffs: HandOffs = HandOffs.none
+    handOffs: HandOffs = HandOffs.none,
+    privacyPolicyUrl: Option[String] = None
 ) extends EngineRoutes[StrategoMatch, Seat, Protocol.StateResponse](
       engine = engine.core,
       playAuth = playAuth,
       matchmakerKey = matchmakerKey,
       signIn = Html.signIn,
       live = live,
-      handOffs = handOffs
+      handOffs = handOffs,
+      privacyPolicyUrl = privacyPolicyUrl
     ) {
 
     protected def stateOf(m: StrategoMatch, seat: Option[Seat]): Protocol.StateResponse = engine.stateOf(m, seat)

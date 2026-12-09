@@ -34,7 +34,8 @@ abstract class EngineRoutes[M <: MatchLike, S <: SeatLike, V: Writer](
     matchmakerKey: Option[String],
     signIn: SignIn,
     live: Option[Live] = None,
-    handOffs: HandOffs = HandOffs.none
+    handOffs: HandOffs = HandOffs.none,
+    privacyPolicyUrl: Option[String] = None
 ) extends (EngineRequest => EngineResponse) {
 
     /** The state a play page renders. `seat` is the viewer's own, absent on the public board — and what a viewer may
@@ -100,7 +101,7 @@ abstract class EngineRoutes[M <: MatchLike, S <: SeatLike, V: Writer](
                         case ("GET", "matches" :: _ :: ("play" | "board") :: Nil) =>
                             EngineResponse(
                               status = 410,
-                              body = ArchiveExpiredPage(),
+                              body = PageFooter.added(page = ArchiveExpiredPage(), privacyPolicyUrl),
                               contentType = "text/html; charset=utf-8"
                             )
                         case _ => error(410, e.getMessage)
@@ -394,8 +395,15 @@ abstract class EngineRoutes[M <: MatchLike, S <: SeatLike, V: Writer](
                 }
         }
 
-    private def html(body: String): EngineResponse =
-        EngineResponse(status = 200, body = body, contentType = "text/html; charset=utf-8")
+    /** A page, with the privacy policy's link at its foot ([[PageFooter]]). A game's own pages, served from `extra`, go
+      * through this too.
+      */
+    protected def html(body: String): EngineResponse =
+        EngineResponse(
+          status = 200,
+          body = PageFooter.added(page = body, privacyPolicyUrl),
+          contentType = "text/html; charset=utf-8"
+        )
 
     /** A state, tagged with a digest of itself, or a bodiless 304 when that is the tag the caller already holds.
       *

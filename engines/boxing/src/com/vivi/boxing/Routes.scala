@@ -13,14 +13,16 @@ class Routes(
     playAuth: PlayAuth,
     matchmakerKey: Option[String],
     live: Option[Live] = None,
-    handOffs: HandOffs = HandOffs.none
+    handOffs: HandOffs = HandOffs.none,
+    privacyPolicyUrl: Option[String] = None
 ) extends EngineRoutes[Bout, Corner, Protocol.StateResponse](
       engine = engine.core,
       playAuth = playAuth,
       matchmakerKey = matchmakerKey,
       signIn = Html.signIn,
       live = live,
-      handOffs = handOffs
+      handOffs = handOffs,
+      privacyPolicyUrl = privacyPolicyUrl
     ) {
 
     protected def stateOf(m: Bout, corner: Option[Corner]): Protocol.StateResponse = engine.stateOf(m, corner)
@@ -61,20 +63,18 @@ class Routes(
     override protected def extra: PartialFunction[(String, List[String]), EngineRequest => EngineResponse] = {
         // How the game is played, for anybody: nothing in it is anybody's.
         case ("GET", "rules" :: Nil) =>
-            _ => EngineResponse(status = 200, body = Html.rulesPage, contentType = "text/html; charset=utf-8")
+            _ => html(Html.rulesPage)
 
         // The fighters page, served to anyone for the reason the play page is: a browser navigation
         // carries no token, so the page is the shell that signs the player in and then fetches and
         // posts with one. It shows nothing that is anybody's.
         case ("GET", "fighters" :: Nil) =>
             _ =>
-                EngineResponse(
-                  status = 200,
-                  body = Html.fightersPage(
+                html(
+                  Html.fightersPage(
                     playAuth.login,
                     Protocol.BuildRules(budget = Fighter.Budget, min = Fighter.Min, max = Fighter.Max)
-                  ),
-                  contentType = "text/html; charset=utf-8"
+                  )
                 )
 
         // The signed-in player's fighters, as matchmaker has them.

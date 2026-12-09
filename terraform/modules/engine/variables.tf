@@ -118,6 +118,12 @@ variable "is_google_sign_in_enabled" {
   default     = false
 }
 
+variable "privacy_policy_url" {
+  description = "Matchmaker's privacy policy, which every page the engine serves links to at its foot. Empty is no link."
+  type        = string
+  default     = ""
+}
+
 variable "lambda_memory_mb" {
   description = "Lambda memory, which also sets its CPU share."
   type        = number

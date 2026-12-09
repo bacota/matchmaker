@@ -295,6 +295,8 @@ module "tictactoe" {
   hosted_login_url  = module.api.hosted_login_url
 
   is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+  # The policy every page links to at its foot, on the UI's site (matchmaker/ui/privacy.html).
+  privacy_policy_url = "${module.ui.url}privacy.html"
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
@@ -339,6 +341,8 @@ module "rps" {
   hosted_login_url  = module.api.hosted_login_url
 
   is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+  # The policy every page links to at its foot, on the UI's site (matchmaker/ui/privacy.html).
+  privacy_policy_url = "${module.ui.url}privacy.html"
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
@@ -389,6 +393,8 @@ module "boxing" {
   hosted_login_url  = module.api.hosted_login_url
 
   is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+  # The policy every page links to at its foot, on the UI's site (matchmaker/ui/privacy.html).
+  privacy_policy_url = "${module.ui.url}privacy.html"
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
@@ -430,6 +436,8 @@ module "stratego" {
   hosted_login_url  = module.api.hosted_login_url
 
   is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+  # The policy every page links to at its foot, on the UI's site (matchmaker/ui/privacy.html).
+  privacy_policy_url = "${module.ui.url}privacy.html"
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
@@ -466,6 +474,8 @@ module "wavinghands" {
   hosted_login_url  = module.api.hosted_login_url
 
   is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+  # The policy every page links to at its foot, on the UI's site (matchmaker/ui/privacy.html).
+  privacy_policy_url = "${module.ui.url}privacy.html"
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days
@@ -502,6 +512,8 @@ module "hilo" {
   hosted_login_url  = module.api.hosted_login_url
 
   is_google_sign_in_enabled = module.api.is_google_sign_in_enabled
+  # The policy every page links to at its foot, on the UI's site (matchmaker/ui/privacy.html).
+  privacy_policy_url = "${module.ui.url}privacy.html"
 
   lambda_snap_start  = var.lambda_snap_start
   log_retention_days = var.log_retention_days

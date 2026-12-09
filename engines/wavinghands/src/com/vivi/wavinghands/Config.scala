@@ -19,7 +19,8 @@ object Config {
           playAuth = EngineConfig.playAuth(env, baseUrl),
           matchmakerKey = EngineConfig.matchmakerKey(env),
           live = live.orElse(EngineConfig.live(env, baseUrl)),
-          handOffs = EngineConfig.handOffs(env)
+          handOffs = EngineConfig.handOffs(env),
+          privacyPolicyUrl = EngineConfig.privacyPolicyUrl(env)
         )
     }
 

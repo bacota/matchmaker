@@ -101,7 +101,9 @@ database on dev's cluster) and `prod`.
 
 `modules/ui` builds a private S3 bucket behind a CloudFront distribution and uploads five files:
 `index.html`, `app.css`, `main.js`, `privacy.html` (the privacy policy, which Google's OAuth branding
-links to), and a `config.js` that terraform generates.
+links to), and a `config.js` that terraform generates. The UI's footer links to the policy, and so does the
+foot of every page an engine serves, through the engine's `PRIVACY_POLICY_URL` (`privacy_policy_url`, set
+from this module's `url`).
 
 Three things about it are deliberate:
 

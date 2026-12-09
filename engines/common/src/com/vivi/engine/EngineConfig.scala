@@ -101,6 +101,12 @@ object EngineConfig {
               externalId = env("GAME_EXTERNAL_ID")
             )
 
+    /** Where matchmaker's privacy policy is, linked from the foot of every page ([[PageFooter]]): `PRIVACY_POLICY_URL`,
+      * set by terraform from the UI's url. Absent, as locally, is no link.
+      */
+    def privacyPolicyUrl(env: String => Option[String]): Option[String] =
+        env("PRIVACY_POLICY_URL").map(_.trim).filter(_.nonEmpty)
+
     /** The sign-in the board page offers, when there is a user pool to offer it against.
       *
       * All three settings or none: a client id with no hosted login url is a button that goes nowhere, and failing at
