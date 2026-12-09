@@ -468,6 +468,30 @@ object Store {
       */
     def isSingleGameSite: Boolean = Config.current.siteGame.isDefined
 
+    /** A single-game site's game, once the games are known; `None` anywhere else. */
+    def siteGameId: Option[GameId] =
+        Config.current.siteGame.flatMap(name => games.now().find(_.name == name)).map(_.gameId)
+
+    /** Where a player goes back to: a single-game site's game screen, which is where it opens, and the main page
+      * anywhere else.
+      */
+    def mainPage: Page = siteGameId.fold(Page.Home)(Page.OneGame(_))
+
+    /** The lists of [[mainPage]], as an action that goes there asks for them in its own request (`act`'s `extra`): what
+      * arriving there asks for, the main page's history from its first window rather than the one now on screen.
+      */
+    def mainListed: Listed = mainPage match {
+        case Page.OneGame(gameId) => Listed.GameScreen(gameId = gameId, frame = completedFrame.now())
+        case _ =>
+            Listed.Home(
+              query = completedFor(Page.Home).map(shown =>
+                  CompletedQuery(frame = completedFrame.now(), page = 0, asOf = None, gameId = shown.gameId)
+              ),
+              endedFrame = endedFrame.now(),
+              isWithGames = false
+            )
+    }
+
     /** A single-game site whose game the API does not list: not registered yet, or inactive. */
     val siteGameMissing: Var[Boolean] = Var(false)
 

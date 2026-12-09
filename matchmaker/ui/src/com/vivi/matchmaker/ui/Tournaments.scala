@@ -61,6 +61,7 @@ object Tournaments {
                   )
           },
           joinDialog(_.game.gameId == game.gameId),
+          welcome(game),
           // Above the open competitions rather than under their heading: making one is not part of that list.
           div(
             cls := "new-competition",
@@ -173,6 +174,105 @@ object Tournaments {
     private val challengeModelId = TournamentModelId(standard.SingleMatch.id)
 
     private def isChallenge(s: TournamentSummary): Boolean = s.tournament.tournamentModelId == challengeModelId
+
+    // ---- the welcome on a single-game site ---------------------------------------------------
+
+    /** The welcome open on `gameId`'s screen, for the sign-in it was opened in. */
+    private case class Welcome(signIn: Int, gameId: GameId)
+
+    private val welcoming: Var[Option[Welcome]] = Var(None)
+
+    /** A single-game site's welcome, the first time it is signed in to in this browser: the game's open challenges the
+      * player could join, each with its Join, then "or" and Issue a Challenge -- or, with no challenge to join, Issue a
+      * Challenge alone. Opened once the game's competitions are known, so that it lists them; drawn once as it opens,
+      * so that a reload of the list beneath does not move the rows under the pointer. Marked shown as it opens, closed
+      * or not, so it is not shown again in this browser.
+      */
+    private def welcome(game: Game): Modifier[HtmlElement] =
+        if (!Store.siteGameId.contains(game.gameId)) emptyMod
+        else
+            Seq(
+              Store.known(Store.Fetch.Tournaments(game.gameId)) --> { isKnown =>
+                  if (isKnown && KeptSession.browser.get(KeptSession.WelcomedKey).isEmpty) {
+                      KeptSession.browser.set(KeptSession.WelcomedKey, "true")
+                      welcoming.set(Some(Welcome(signIn = Store.currentSignIn, gameId = game.gameId)))
+                  }
+              },
+              child <-- welcoming.signal
+                  .map(_.filter(w => w.signIn == Store.currentSignIn && w.gameId == game.gameId))
+                  .distinct
+                  .map {
+                      case None    => emptyNode
+                      case Some(_) => welcomeDialog(game)
+                  }
+            )
+
+    private def welcomeDialog(game: Game): HtmlElement = {
+        val headingId = "welcome-heading"
+        val open = Store.tournamentsByGame
+            .now()
+            .getOrElse(game.gameId, Seq.empty)
+            .filter(s => isChallenge(s) && !s.isOwner && !s.isEntered)
+        val challenges: Seq[Modifier[HtmlElement]] =
+            if (open.isEmpty) Seq(h3(idAttr := headingId, Headings.tournaments.welcomeStart))
+            else
+                Seq(
+                  h3(idAttr := headingId, Headings.tournaments.welcomeJoin),
+                  ul(open.map(welcomeRow(game, _))),
+                  p(cls := "welcome-or", "or")
+                )
+        Modal.dialog(
+          content = div(
+            cls := "card welcome",
+            challenges,
+            button(
+              tpe := "button",
+              opensDialog,
+              Buttons.tournaments.welcomeIssue,
+              onClick --> { _ =>
+                  welcoming.set(None)
+                  // Its dialog's close puts the focus back on the screen's own Issue Challenge.
+                  Store.showTournamentForm.set(Some(NewCompetition.Challenge))
+              }
+            )
+          ),
+          labelledBy = headingId,
+          close = () => {
+              welcoming.set(None)
+              Views.refocusAfterDialog(None)
+          }
+        )
+    }
+
+    /* One open challenge in the welcome: its name, who issued it and how many have entered, and its Join, which goes on
+     * as the Join on the game's list does -- the join dialog, or in a character game the challenge's page, where the
+     * character is chosen. */
+    private def welcomeRow(game: Game, s: TournamentSummary): HtmlElement = {
+        val t = s.tournament
+        val isCharacterGame = game.gameType == GameType.Character
+        li(
+          cls := "row",
+          div(
+            cls := "row-head",
+            div(cls := "title", t.name),
+            div(cls := "detail", s"issued by ${s.ownerNickname} · ${s.entrants} entered")
+          ),
+          button(
+            tpe := "button",
+            Buttons.tournaments.join,
+            aria.label := Buttons.tournaments.joinNamed(competition = t.name),
+            Option.when(!isCharacterGame)(opensDialog),
+            onClick --> { _ =>
+                welcoming.set(None)
+                // The button pressed goes with the welcome: the screen's Issue Challenge stands in for it, for the
+                // join dialog's close to put the focus back on.
+                newCompetitionTriggers.get(NewCompetition.Challenge).foreach(_.focus())
+                if (isCharacterGame) Store.show(Store.Page.OneTournament(t.gameId, t.tournamentId))
+                else openJoin(game = game, t = t, characterId = None)
+            }
+          )
+        )
+    }
 
     // ---- joining a challenge, from a dialog ----------------------------------------------------
 
@@ -321,10 +421,13 @@ object Tournaments {
         else Labels.competition.messageLeft(left = left.toString)
 
     /* The entry made from the join dialog, with its message and, from the preferences form, its preferences, in one
-     * request, so that both are in before the entry can start the challenge. Its answer carries the competition's page,
-     * which it takes the player to as Join does, if they are still where they pressed it; the dialog closes as it comes,
-     * and `onJoined` clears what else the dialog held. A refusal leaves the dialog open, saying why in its own banner,
-     * the lists it carries redrawn beneath. */
+     * request, so that both are in before the entry can start the challenge. Its answer carries the main page's lists,
+     * and takes the player back there as Join does, if they are still where they pressed it; the dialog closes as it
+     * comes, and `onJoined` clears what else the dialog held. A refusal leaves the dialog open, saying why in its own
+     * banner, the lists it carries redrawn beneath.
+     *
+     * A challenge is joined to play its match, so a tab is opened for the match with the click, and sent to the game
+     * engine once the match is made (`ChallengeWatch`); a refusal closes it. */
     private def joinFromDialog(
         t: Tournament,
         characterId: Option[CharacterId],
@@ -333,8 +436,12 @@ object Tournaments {
         onJoined: () => Unit = () => ()
     ): Unit = {
         val from = Store.page.now()
-        val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
         val message = Some(joinMessage.now().trim).filter(_.nonEmpty)
+        val player = Store.player.now() match {
+            case Store.PlayerState.Registered(p) => Some(p.playerId)
+            case _                               => None
+        }
+        val tab = player.flatMap(_ => ChallengeWatch.opened())
         Store.runSignedIn(
           Store.act(
             action = include =>
@@ -349,11 +456,8 @@ object Tournaments {
             kind = ActionKind.Enter,
             gameId = Some(t.gameId),
             tournamentId = Some(t.tournamentId),
-            extra = Seq(
-              Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId)),
-              Listed.BarredGames
-            ),
-            goTo = _ => Option.when(Store.page.now() == from)(page),
+            extra = Seq(Store.mainListed, Listed.BarredGames),
+            goTo = _ => Option.when(Store.page.now() == from)(Store.mainPage),
             beforeCommit = {
                 case Success(_) =>
                     joining.set(None)
@@ -365,8 +469,12 @@ object Tournaments {
                 case _ => ()
             }
           ),
-          busy
-        )(_ => Views.announce(s"Joined ${t.name}."))
+          busy,
+          onFailure = _ => ChallengeWatch.abandoned(tab)
+        ) { _ =>
+            Views.announce(s"Joined ${t.name}.")
+            player.foreach(p => ChallengeWatch.watch(tab = tab, t = t, player = p, characterId = characterId))
+        }
     }
 
     /** One seat waiting on the caller to choose a role, or to state their preferences for roles bid for, as a row of
@@ -719,14 +827,15 @@ object Tournaments {
           }
         )
 
-    /* Joining from a game's list. A plain game's entry is made here, and the competition's page then shown, which moves
-     * focus off a row the entry may take out of the list; a character game's is made on that page, which asks which
-     * character enters. One request: its answer carries the game's list, the caller's competitions and the
-     * competition's page, a refusal's the same, since what the list offered had stopped being true. The answer is
-     * announced wherever the player is, but takes them to the competition only if they are still where they pressed
-     * Join, as a save does. */
+    /* Joining from a game's list. A plain game's entry is made here, and the main page then shown, which moves focus
+     * off a row the entry may take out of the list; a character game's is made on the competition's page, which asks
+     * which character enters. One request: its answer carries the game's list, the caller's competitions and the main
+     * page's lists, a refusal's the same, since what the list offered had stopped being true. The answer is announced
+     * wherever the player is, but takes them to the main page only if they are still where they pressed Join, as a
+     * save does. */
     private def joinButton(game: Game, t: Tournament): HtmlElement = {
         val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
+        val from = Store.page.now()
         busyButton(label = Buttons.tournaments.join, busy = answerBusy(t))(busy =>
             if (game.gameType == GameType.Character) Store.show(page)
             else if (isJoinedInDialog(t)) openJoin(game = game, t = t, characterId = None)
@@ -743,8 +852,8 @@ object Tournaments {
                     kind = ActionKind.Enter,
                     gameId = Some(t.gameId),
                     tournamentId = Some(t.tournamentId),
-                    extra = Seq(Listed.TournamentScreen(gameId = t.gameId, tournamentId = Some(t.tournamentId))),
-                    goTo = _ => Some(page)
+                    extra = Seq(Store.mainListed),
+                    goTo = _ => Option.when(Store.page.now() == from)(Store.mainPage)
                   ),
                   busy
                 )(_ => Views.announce(s"Joined ${t.name}."))
@@ -1268,7 +1377,8 @@ object Tournaments {
         chosen: Var[Option[CharacterId]],
         busy: Var[Boolean],
         onBarred: () => Unit
-    ): Unit =
+    ): Unit = {
+        val from = Store.page.now()
         Store.runSignedIn(
           Store.act(
             action = include =>
@@ -1284,11 +1394,14 @@ object Tournaments {
             // The barred games too, which an entry does not change: a refusal may be the engine restricted since
             // they were read, and the code box then replaces an Enter that would be refused every time. Read with a
             // refusal's lists, which is what this is for.
-            extra = Seq(Listed.BarredGames)
+            extra = Seq(Store.mainListed, Listed.BarredGames),
+            // An entry made goes back to the main page, as a Join on a game's list does.
+            goTo = _ => Option.when(Store.page.now() == from)(Store.mainPage)
           ),
           busy,
           onFailure = _ => if (Store.barredGames.now().contains(t.gameId)) onBarred()
         )(_ => ())
+    }
 
     /** Turning down the caller's invitation, before they have entered: theirs in a plain game, and in a character game
       * every invitation of a character of theirs. Nothing when they have none.

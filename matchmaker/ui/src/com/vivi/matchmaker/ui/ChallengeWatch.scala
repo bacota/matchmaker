@@ -1,0 +1,91 @@
+package com.vivi.matchmaker.ui
+
+import scala.concurrent.Future
+import scala.concurrent.ExecutionContext.Implicits.global
+import scala.util.{Failure, Success}
+import org.scalajs.dom
+import com.vivi.matchmaker.model._
+
+/** Takes a player who has just joined a challenge on to its match, in the game engine's page.
+  *
+  * Join opens a tab at once, within the click (a browser refuses a popup opened later), saying the match is on its way,
+  * and the player goes back to the main page in this one. The entry that fills a challenge starts its match, but the
+  * match is made in the background and its game by the engine after that, so the challenge is asked about every few
+  * seconds until its match has a play url, and the tab is then sent there signed in, as Play sends one. A challenge
+  * that waits on more entries, or on the player choosing a side, keeps the tab waiting and says which.
+  *
+  * Asked of the challenge itself rather than through the store's lists: nothing here is written into the store, and the
+  * challenge's page is the one answer that says which match is the player's. Stops when the tab is closed, when the
+  * player signs out, when the challenge is gone, and after [[polls]] asks, the tab then saying where the match will be.
+  */
+object ChallengeWatch {
+
+    private val pollMs = 3000
+
+    /** Ten minutes of asking: long enough for an engine slow to make the game, not for ever on a challenge nobody else
+      * joins.
+      */
+    private val polls = 200
+
+    /** The tab the match will open in, opened now, within the click. `None` when the browser refuses it: the player
+      * then finds the match under their matches on the main page, as anyone does.
+      */
+    def opened(): Option[dom.Window] = Views.openBlankTab(Headings.app.waitingForMatch)
+
+    /** The join was refused: the tab has nothing to wait for. */
+    def abandoned(tab: Option[dom.Window]): Unit = tab.foreach(_.close())
+
+    /** The join was made, by `player`, with `characterId` in a character game: asks after the challenge's match until
+      * the tab can be sent to it, the first ask a wait after the join's answer.
+      */
+    def watch(tab: Option[dom.Window], t: Tournament, player: PlayerId, characterId: Option[CharacterId]): Unit =
+        tab.foreach { opened =>
+            val signIn = Store.currentSignIn
+            def isStopped: Boolean = opened.closed || !Store.isStillSignedInAs(signIn)
+            def isMine(e: Entrant): Boolean =
+                !e.isWithdrawn && characterId.fold(e.playerId.contains(player))(c => e.characterId.contains(c))
+
+            def ask(n: Int): Unit =
+                if (isStopped) ()
+                else if (n >= polls) Views.tabStatus(opened, Headings.app.matchNotStarted)
+                else
+                    ApiClient
+                        .tournament(t.gameId, t.tournamentId)
+                        .flatMap { d =>
+                            val entries = d.entries.filter(isMine).map(_.entrantId).toSet
+                            val seated = d.round.find(_.seats.exists(s => entries.contains(s.entrantId)))
+                            seated match {
+                                case Some(m) if m.status == TournamentMatchStatus.Started =>
+                                    ApiClient.matchDetail(t.gameId, m.matchId).map(_.playUrl)
+                                case Some(m) =>
+                                    val isChoosing = m.seats.exists(s => entries.contains(s.entrantId) && s.isChoosing)
+                                    if (!isStopped)
+                                        Views.tabStatus(
+                                          opened,
+                                          if (isChoosing) Headings.app.chooseSide else Headings.app.waitingForMatch
+                                        )
+                                    Future.successful(None)
+                                case None => Future.successful(None)
+                            }
+                        }
+                        .onComplete {
+                            case _ if isStopped => ()
+                            case Success(Some(url)) =>
+                                Views.sendSignedIn(
+                                  tab = Some(opened),
+                                  url = url,
+                                  gameId = t.gameId,
+                                  isTrusted = Store.isTrusted(t.gameId)
+                                )
+                            // The challenge was cancelled, or the player withdrawn: there is no match coming.
+                            case Failure(ApiError(404 | 410, _)) =>
+                                Views.tabStatus(opened, Headings.app.matchNotStarted)
+                            // Not started yet, or a request that failed: asked again, a failure as much as a wait.
+                            case _ => later(n + 1)
+                        }
+
+            def later(n: Int): Unit = { dom.window.setTimeout(() => ask(n), pollMs); () }
+
+            later(0)
+        }
+}

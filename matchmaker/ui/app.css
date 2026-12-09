@@ -1154,7 +1154,7 @@ button:not(.link, .toggle, .refresh, .menu-item, .tip-toggle):is(:disabled, [ari
 }
 
 /* Buttons that are really links: the expand toggles and the destructive secondary actions.
-   Some vertical padding even with a mouse — Play, Refresh and Cancel sit side by side on a match
+   Some vertical padding even with a mouse — Refresh, Cancel and Notifications sit side by side on a match
    row, and zero-height targets are unkind to any pointer. Horizontally still flush, so they line
    up with the text above them. */
 button.link,
@@ -1165,7 +1165,7 @@ button.toggle {
   color: var(--accent);
 }
 
-/* Laminar emits no whitespace between elements, so side-by-side links (Play/Refresh
+/* Laminar emits no whitespace between elements, so side-by-side links (Refresh/Cancel
    on a match row) would otherwise touch. */
 button.link + button.link {
   margin-left: 0.75rem;
@@ -1603,6 +1603,14 @@ h3[tabindex="-1"]:focus-visible {
   margin-top: 0;
 }
 
+/* The welcome's "or", between the challenges it lists and Issue a Challenge: set apart, so the two read as the
+   choice they are rather than one list running into a button. */
+.welcome .welcome-or {
+  margin: 1rem 0;
+  font-weight: bold;
+  text-transform: uppercase;
+}
+
 .modal > .account-section:first-of-type {
   border-top: 0;
   padding-top: 0;
@@ -1822,11 +1830,13 @@ h3[tabindex="-1"]:focus-visible {
 }
 
 /* Play, Refresh, Cancel and Notifications, always together on one line: never broken across lines
-   one link at a time. The table makes the column wide enough for them; on a phone's card the group
+   one control at a time. The table makes the column wide enough for them; on a phone's card the group
    moves to a line of its own when it does not fit beside the rest (`td.board` below). */
 .match-table td.board .controls {
   display: flex;
   flex-wrap: nowrap;
+  /* Play is a raised button and the rest are links: centred, so the links' words sit level with its own. */
+  align-items: center;
   column-gap: 0.75rem;
   white-space: nowrap;
 }

@@ -681,7 +681,13 @@ object Views {
         if (!WebUrl.isWeb(url)) Store.reportProblem(ErrorText.matchView.notWebUrl)
         else openWebSignedIn(url = url, gameId = gameId, isTrusted = isTrusted)
 
-    private def openWebSignedIn(url: String, gameId: GameId, isTrusted: Boolean): Unit = {
+    private def openWebSignedIn(url: String, gameId: GameId, isTrusted: Boolean): Unit =
+        sendSignedIn(tab = openBlankTab(Headings.app.opening), url = url, gameId = gameId, isTrusted = isTrusted)
+
+    /** A blank tab of this origin, opened at once, within the click a browser requires a popup to come from, and saying
+      * `status` until it is sent somewhere: see [[openSignedIn]]. `None` when the browser refuses it.
+      */
+    private[ui] def openBlankTab(status: String): Option[dom.Window] = {
         val tab = Option(dom.window.open("", "_blank"))
         tab.foreach { t =>
             t.asInstanceOf[scala.scalajs.js.Dynamic].opener = null
@@ -690,13 +696,33 @@ object Views {
             try {
                 Option(dom.document.documentElement.getAttribute("lang"))
                     .foreach(t.document.documentElement.setAttribute("lang", _))
-                t.document.title = Headings.app.opening
-                val status = t.document.createElement("p")
-                status.setAttribute("role", "status")
-                status.textContent = Headings.app.opening
-                t.document.body.appendChild(status)
+                val line = t.document.createElement("p")
+                line.setAttribute("role", "status")
+                t.document.body.appendChild(line)
             } catch { case scala.util.control.NonFatal(_) => () }
+            tabStatus(t, status)
         }
+        tab
+    }
+
+    /** What a tab from [[openBlankTab]] says, in its title and its status line, while it waits. */
+    private[ui] def tabStatus(tab: dom.Window, status: String): Unit =
+        try {
+            tab.document.title = status
+            Option(tab.document.querySelector("[role=status]")).foreach(_.textContent = status)
+        } catch { case scala.util.control.NonFatal(_) => () }
+
+    /** Sends `tab`, from [[openBlankTab]], to the engine's page at `url`, signed in as the player signed in here; or,
+      * where the browser refused the tab, opens the page in a new one.
+      */
+    private[ui] def sendSignedIn(tab: Option[dom.Window], url: String, gameId: GameId, isTrusted: Boolean): Unit = {
+        if (!WebUrl.isWeb(url)) {
+            tab.foreach(_.close())
+            Store.reportProblem(ErrorText.matchView.notWebUrl)
+        } else sendWebSignedIn(tab = tab, url = url, gameId = gameId, isTrusted = isTrusted)
+    }
+
+    private def sendWebSignedIn(tab: Option[dom.Window], url: String, gameId: GameId, isTrusted: Boolean): Unit = {
         // A code made for a session that has since ended (a sign-out, or the session found expired, while it was being
         // made) would open the tab signed in as somebody who has left, or, if another player signed in meanwhile, as
         // them. Such an answer sends the tab to the bare url, where the engine's page asks who is there.

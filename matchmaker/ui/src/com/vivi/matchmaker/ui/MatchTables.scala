@@ -415,7 +415,7 @@ object MatchTables {
           // The play url lives on the match rather than the summary, and is the game engine's,
           // not matchmaker's — so it is fetched when asked for and opened directly.
           if (summary.hasPlayUrl)
-              busyButton(label = Buttons.matches.play, classes = Some("link")) { busy =>
+              busyButton(label = Buttons.matches.play) { busy =>
                   // Signed in, as "Review game" is.
                   Store.runSignedIn(ApiClient.matchDetail(summary.gameId, summary.matchId), busy) { m =>
                       m.playUrl match {
