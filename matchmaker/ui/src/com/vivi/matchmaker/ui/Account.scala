@@ -396,15 +396,29 @@ object Account {
           // Followed rather than read once: a tab resumed from the kept session has no ID token to tell by until its
           // first refresh, and offers neither until then.
           else
-              div(child <-- Auth.account.map {
-                  case AccountKind.Unknown => emptyNode
-                  case AccountKind.ExternalOnly =>
-                      p(
-                        cls := "empty",
-                        "You sign in with Google, so your email address and password are managed there."
-                      )
-                  case AccountKind.Native => div(emailForm, passwordForm)
-              }),
+              div(
+                // Said as well as shown: the forms can arrive after the panel has opened, at the tab's first refresh,
+                // somewhere the keyboard is not. Mounted with the panel, so a change is read out and the words it opens
+                // with are not.
+                span(
+                  cls := "sr-only",
+                  role := "status",
+                  child.text <-- Auth.account.map {
+                      case AccountKind.Native       => "Your email address and password can be changed below."
+                      case AccountKind.ExternalOnly => "Your email address and password are managed by Google."
+                      case AccountKind.Unknown      => ""
+                  }
+                ),
+                child <-- Auth.account.map {
+                    case AccountKind.Unknown => emptyNode
+                    case AccountKind.ExternalOnly =>
+                        p(
+                          cls := "empty",
+                          "You sign in with Google, so your email address and password are managed there."
+                        )
+                    case AccountKind.Native => div(emailForm, passwordForm)
+                }
+              ),
           div(
             cls := "alternatives",
             button(tpe := "button", cls := "link", Buttons.app.close, onClick --> (_ => closeToTrigger()))
