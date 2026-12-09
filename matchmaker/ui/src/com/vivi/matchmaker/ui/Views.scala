@@ -699,8 +699,15 @@ object Views {
                 val line = t.document.createElement("p")
                 line.setAttribute("role", "status")
                 t.document.body.appendChild(line)
+                t.document.title = status
+                // The words a turn after the region, which is mounted empty: a screen reader announces a change to a
+                // status region it already knows, and may not one that arrives with its text. Not over a status set
+                // since. On the tab's own timer, since this page is hidden behind it and its timers slowed.
+                def say(): Unit =
+                    try { if (line.textContent.isEmpty) line.textContent = status }
+                    catch { case scala.util.control.NonFatal(_) => () }
+                t.setTimeout(() => say(), 50)
             } catch { case scala.util.control.NonFatal(_) => () }
-            tabStatus(t, status)
         }
         tab
     }
