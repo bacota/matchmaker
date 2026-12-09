@@ -3,6 +3,7 @@ package com.vivi.matchmaker.ui
 import scala.concurrent.Future
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.util.{Failure, Success}
+import scala.scalajs.js
 import org.scalajs.dom
 import com.vivi.matchmaker.model._
 
@@ -16,7 +17,7 @@ import com.vivi.matchmaker.model._
   *
   * Asked of the challenge itself rather than through the store's lists: nothing here is written into the store, and the
   * challenge's page is the one answer that says which match is the player's. Stops when the tab is closed, when the
-  * player signs out, when the challenge is gone, and after [[polls]] asks, the tab then saying where the match will be.
+  * player signs out, when the challenge is gone, and after [[waitMs]], the tab then saying where the match will be.
   */
 object ChallengeWatch {
 
@@ -24,8 +25,14 @@ object ChallengeWatch {
 
     /** Ten minutes of asking: long enough for an engine slow to make the game, not for ever on a challenge nobody else
       * joins.
+      *
+      * Timed by the clock, not by counting asks: this page is hidden behind the tab Join opened, and a browser slows a
+      * hidden page's timers, Chrome's to one a minute after five minutes, so two hundred asks could take hours.
       */
-    private val polls = 200
+    private val waitMs = 10 * 60 * 1000.0
+
+    /** Whether a watch begun at `startedMs` has asked for long enough, at `nowMs`. */
+    private[ui] def isTimeUp(startedMs: Double, nowMs: Double): Boolean = nowMs - startedMs >= waitMs
 
     /** The tab the match will open in, opened now, within the click. `None` when the browser refuses it: the player
       * then finds the match under their matches on the main page, as anyone does.
@@ -41,13 +48,15 @@ object ChallengeWatch {
     def watch(tab: Option[dom.Window], t: Tournament, player: PlayerId, characterId: Option[CharacterId]): Unit =
         tab.foreach { opened =>
             val signIn = Store.currentSignIn
+            val started = js.Date.now()
             def isStopped: Boolean = opened.closed || !Store.isStillSignedInAs(signIn)
             def isMine(e: Entrant): Boolean =
                 !e.isWithdrawn && characterId.fold(e.playerId.contains(player))(c => e.characterId.contains(c))
 
-            def ask(n: Int): Unit =
+            def ask(): Unit =
                 if (isStopped) ()
-                else if (n >= polls) Views.tabStatus(opened, Headings.app.matchNotStarted)
+                else if (isTimeUp(startedMs = started, nowMs = js.Date.now()))
+                    Views.tabStatus(opened, Headings.app.matchNotStarted)
                 else
                     ApiClient
                         .tournament(t.gameId, t.tournamentId)
@@ -81,11 +90,11 @@ object ChallengeWatch {
                             case Failure(ApiError(404 | 410, _)) =>
                                 Views.tabStatus(opened, Headings.app.matchNotStarted)
                             // Not started yet, or a request that failed: asked again, a failure as much as a wait.
-                            case _ => later(n + 1)
+                            case _ => later()
                         }
 
-            def later(n: Int): Unit = { dom.window.setTimeout(() => ask(n), pollMs); () }
+            def later(): Unit = { dom.window.setTimeout(() => ask(), pollMs); () }
 
-            later(0)
+            later()
         }
 }
