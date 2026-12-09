@@ -427,7 +427,8 @@ object Tournaments {
      * banner, the lists it carries redrawn beneath.
      *
      * A challenge is joined to play its match, so a tab is opened for the match with the click, and sent to the game
-     * engine once the match is made (`ChallengeWatch`); a refusal closes it. */
+     * engine once the match is made (`ChallengeWatch`); a refusal closes it. A browser that refuses the tab has the
+     * banner say where the match will be. */
     private def joinFromDialog(
         t: Tournament,
         characterId: Option[CharacterId],
@@ -477,6 +478,8 @@ object Tournaments {
           onFailure = _ => ChallengeWatch.abandoned(tab)
         ) { _ =>
             Views.announce(s"Joined ${t.name}.")
+            // A refused tab is not a refused join: the player is told where the match will be instead.
+            if (player.isDefined && tab.isEmpty) Store.reportProblem(ErrorText.matchView.tabBlocked)
             player.foreach(p => ChallengeWatch.watch(tab = tab, t = t, player = p, characterId = characterId))
         }
     }
