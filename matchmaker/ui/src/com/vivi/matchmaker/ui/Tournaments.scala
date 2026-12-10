@@ -291,10 +291,7 @@ object Tournaments {
     /* One match the player is playing, in the welcome: its name -- or, for a match without one, who it is against --
      * whether it is their turn, and Play. The welcome stays open behind the tab Play opens, for another of them. */
     private def welcomePlayRow(m: MatchSummary): HtmlElement = {
-        val name = Some(m.description.trim)
-            .filter(_.nonEmpty)
-            .orElse(MatchTables.versus(m))
-            .getOrElse("An unnamed match")
+        val name = MatchTables.nameOf(m)
         li(
           cls := "row",
           div(
@@ -302,7 +299,17 @@ object Tournaments {
             div(cls := "title", name),
             if (m.isPending) div(cls := "pending", "your turn") else emptyNode
           ),
-          MatchTables.playButton(m, named = Some(Buttons.tournaments.welcomePlayNamed(name = name)))
+          // Only the button follows the list, not the row: a match still being created when the welcome opened has
+          // its "Creating the match…" turn into Play here as on its own row, the rest staying where it was drawn.
+          child <-- Store.active.signal
+              .map(_.find(_.matchId == m.matchId).fold(m.hasPlayUrl)(_.hasPlayUrl))
+              .distinct
+              .map(isPlayable =>
+                  MatchTables.playButton(
+                    m.copy(hasPlayUrl = isPlayable),
+                    named = Some(Buttons.tournaments.welcomePlayNamed(name = name))
+                  )
+              )
         )
     }
 

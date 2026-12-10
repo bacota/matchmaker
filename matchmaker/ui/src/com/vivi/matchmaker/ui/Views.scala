@@ -22,6 +22,7 @@ object Views {
           // A match still being created is asked about until it can be played: here, for the life of the page, so
           // that no answer it brings can remount it.
           Store.pollCreating,
+          MatchTables.announceCreated,
           header,
           child <-- Store.signedIn.signal.map(if (_) signedInBody else signedOutBody),
           footer

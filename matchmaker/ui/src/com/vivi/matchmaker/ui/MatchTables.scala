@@ -90,6 +90,10 @@ object MatchTables {
     private[ui] def versus(summary: MatchSummary): Option[String] =
         Option.when(summary.opponents.nonEmpty)(s"vs ${opponentNames(summary).mkString(", ")}")
 
+    /** What a match is called to a player: its own name, or else who it is against, or else a plain phrase. */
+    private[ui] def nameOf(summary: MatchSummary): String =
+        Some(summary.description.trim).filter(_.nonEmpty).orElse(versus(summary)).getOrElse("An unnamed match")
+
     /** Links joined by commas, each kept whole: a list of several wraps between names, never inside one. */
     private def listed(links: Seq[HtmlElement]): Seq[HtmlElement] =
         links.zipWithIndex.map((link, i) => span(if (i > 0) ", " else emptyNode, link))
@@ -431,7 +435,8 @@ object MatchTables {
 
     /** Play, for a match the caller is in that is still being played: or, while the engine is still creating its game,
       * a line saying so, there being nowhere for Play to go yet. `Store.pollCreating`, mounted with the app, asks again
-      * for the list until the url is there, and the row is drawn afresh with Play.
+      * for the list until the url is there, and the row is drawn afresh with Play; [[announceCreated]] says so out
+      * loud, since the line it replaces is not focusable and its going is otherwise silent.
       *
       * The play url lives on the match rather than the summary, and is the game engine's, not matchmaker's -- so it is
       * fetched when asked for and opened directly, signed in, as "Review game" is.
@@ -453,6 +458,32 @@ object MatchTables {
                 }
             }.amend(named.map(aria.label := _))
         else span(cls := "detail creating", "Creating the match…")
+
+    /** Says out loud when a match the caller is in, listed while its engine was still creating its game, can be played.
+      *
+      * Its row's "Creating the match…" turns into Play by itself, which a sighted player sees and nobody else is told.
+      * Said once for the app rather than by each row: a row is rebuilt whole by the answer that brings the url, and a
+      * live region mounted with its words in it says nothing. A match is said ready only once every list that holds it
+      * has its url, so one held by both of the caller's lists is said once; and one that leaves the lists still
+      * unplayable -- put back to be created again -- is not said at all. Mounted once, on the app, with
+      * `Store.pollCreating`.
+      */
+    def announceCreated: Binder[Element] = {
+        var creating = Set.empty[MatchId]
+        var creatingIn = Store.currentSignIn
+        Store.active.signal.combineWith(Store.due.signal) --> { (running, owed) =>
+            // Nothing one player was waiting on is said to the next.
+            if (!Store.isStillSignedInAs(creatingIn)) {
+                creating = Set.empty
+                creatingIn = Store.currentSignIn
+            }
+            val listed = running ++ owed
+            val stillCreating = listed.filterNot(_.hasPlayUrl).map(_.matchId).toSet
+            val ready = listed.filter(m => creating(m.matchId) && !stillCreating(m.matchId)).distinctBy(_.matchId)
+            if (ready.nonEmpty) Views.announce(s"Ready to play: ${ready.map(nameOf).mkString("; ")}.")
+            creating = stillCreating
+        }
+    }
 
     /** The caller's way into a match still being played, the way out of it for its owner, and what they want to hear
       * about it: Play, Refresh, Cancel and Notifications on one line where there is room. The notifications form they
