@@ -80,6 +80,16 @@ object MatchTables {
                 .getOrElse(span())
         }
 
+    /** Links joined by commas, each kept whole: a list of several wraps between names, never inside one. */
+    private def listed(links: Seq[HtmlElement]): Seq[HtmlElement] =
+        links.zipWithIndex.map((link, i) => span(if (i > 0) ", " else emptyNode, link))
+
+    /** An opposing seat as the way to its page: the character's, where one was played and characters are being shown,
+      * and otherwise the player's.
+      */
+    private def opponentLink(o: Opponent, isCharacterShown: Boolean): HtmlElement =
+        o.character.filter(_ => isCharacterShown).fold(Players.seatPlayer(o))(Players.characterLink)
+
     /** How the caller's own finished match came out: the engine's account where it gave one, and every seat's result
       * where it did not.
       */
@@ -143,14 +153,9 @@ object MatchTables {
         def matchRow(summary: MatchSummary): Seq[HtmlElement] = {
             // Everyone else in it, each a way to their page -- the character's, where they played one; a match
             // played alone has nobody to name.
-            def listed(links: Seq[HtmlElement]): Seq[HtmlElement] =
-                links.zipWithIndex.map((link, i) => span(if (i > 0) ", " else emptyNode, link))
             val against: Modifier[HtmlElement] =
                 if (summary.opponents.isEmpty) "nobody"
-                else
-                    listed(summary.opponents.map { o =>
-                        o.character.filter(_ => showOwner).fold(Players.seatPlayer(o))(Players.characterLink)
-                    })
+                else listed(summary.opponents.map(opponentLink(_, isCharacterShown = showOwner)))
             // Who owned each opposing character for the match; nothing for a plain game's row, whose opponent is
             // already the player.
             val owners = summary.opponents.filter(_.character.isDefined).map(Players.seatPlayer)
@@ -345,8 +350,8 @@ object MatchTables {
     private def owedOf(summary: MatchSummary): OwedMatch =
         OwedMatch(gameId = summary.gameId, matchId = summary.matchId)
 
-    /** A match it is the caller's turn in, on the "Your Turn" list: what it is, and the clock on that turn. Saying
-      * "your turn" here would repeat the heading on every row.
+    /** A match it is the caller's turn in, on the "Your Turn" list: what it is, who it is against, and the clock on
+      * that turn. Saying "your turn" here would repeat the heading on every row.
       */
     private[ui] def matchRow(summary: MatchSummary): HtmlElement =
         li(
@@ -362,6 +367,15 @@ object MatchTables {
             ),
             matchParameters(summary)
           ),
+          // Who it is against, each a way to their page -- in a character game, the character they play. Nothing for a
+          // match played alone.
+          if (summary.opponents.isEmpty) emptyNode
+          else
+              div(
+                cls := "detail opponents",
+                "against ",
+                listed(summary.opponents.map(opponentLink(_, isCharacterShown = true)))
+              ),
           summary.due.map(countdown(_, owedOf(summary))).getOrElse(emptyNode),
           timeLimitDetail(
             limit = summary.timeLimit,
