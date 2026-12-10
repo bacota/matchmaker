@@ -1294,7 +1294,8 @@ object Store {
       *
       * Moves to the game only while the placeholder is still on screen: the menu is drawn as soon as the player is
       * known, so they may have chosen another screen while `/games` was out, and it is not this answer's to take them
-      * off it.
+      * off it. Such a player's sign-in welcome is dropped rather than left due, along with a site whose game is not
+      * listed, since nothing would show it until they happened on the game's screen later.
       */
     private[ui] def openSiteGame(): Unit =
         Config.current.siteGame.foreach(name =>
@@ -1303,8 +1304,17 @@ object Store {
                 listed.find(_.name == name) match {
                     case Some(game) =>
                         siteGameMissing.set(false)
-                        if (page.now() == Page.Home) show(Page.OneGame(game.gameId))
-                    case None => siteGameMissing.set(true)
+                        page.now() match {
+                            case Page.Home => show(Page.OneGame(game.gameId))
+                            // Already there: its welcome opens once the game's lists are known.
+                            case Page.OneGame(gameId) if gameId == game.gameId => ()
+                            // Gone elsewhere: the welcome was for arriving, and opening it on some later
+                            // visit to the game's screen would greet a player who is long since here.
+                            case _ => welcomeDue = None
+                        }
+                    case None =>
+                        siteGameMissing.set(true)
+                        welcomeDue = None
                 }
             }
         )
