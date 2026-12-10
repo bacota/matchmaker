@@ -35,9 +35,8 @@ object Notifications {
         preferences: Var[NotificationPreferences],
         withDefault: Boolean
     ): HtmlElement =
-        label(
-          cls := "field",
-          kind.label,
+        // Numbered as it is made, since a page can hold this form more than once: a match on two lists.
+        Views.tipField(id = Views.freshTipId("notification-tip"), caption = kind.label, text = tipOf(kind))(
           select(
             // Bound to the preference rather than left to the DOM, so that a form re-seeded from the
             // server — an answer arriving, or another game being picked — is actually re-rendered.
@@ -64,6 +63,19 @@ object Notifications {
             option(value := "no", "No")
           )
         )
+
+    /** What a question covers that its caption does not say, shown as a tip beside it and read out with the control. */
+    private def tipOf(kind: NotificationType): String = kind match {
+        case NotificationType.CompetitionEntered  => Tips.notifications.competitionEntered
+        case NotificationType.InvitationReceived  => Tips.notifications.invitationReceived
+        case NotificationType.InvitationAccepted  => Tips.notifications.invitationAccepted
+        case NotificationType.InvitationRejected  => Tips.notifications.invitationRejected
+        case NotificationType.MatchStarted        => Tips.notifications.matchStarted
+        case NotificationType.TurnTaken           => Tips.notifications.turnTaken
+        case NotificationType.YourTurn            => Tips.notifications.yourTurn
+        case NotificationType.MatchEnded          => Tips.notifications.matchEnded
+        case NotificationType.TournamentRoundDone => Tips.notifications.tournamentRoundDone
+    }
 
     /** An offer to carry what is about to be saved down to the level below it.
       *
