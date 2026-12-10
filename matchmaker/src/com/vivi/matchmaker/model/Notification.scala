@@ -73,7 +73,7 @@ enum NotificationType(val code: String, val label: String) {
     case YourTurn
         extends NotificationType(
           code = "YOUR_TURN",
-          label = "It is my turn"
+          label = "It's my turn"
         )
 
     /** (8) A match you are in has ended or been called off. */
@@ -108,9 +108,8 @@ enum NotificationType(val code: String, val label: String) {
       *
       * A seat carries an answer for [[NotificationType.onSeat]] and no more: these three plus `MatchStarted`, which
       * fires while the seat is new. The rest have no column on `participant` to be stamped into, which is why asking a
-      * seat about one answers `false` rather than anything a player said. [[NotificationType.duringMatch]] is the list
-      * the per-match form uses — `MatchStarted` is stored but not offered, since a match that has started cannot start
-      * again.
+      * seat about one answers `false` rather than anything a player said. The per-match form offers only `YourTurn`;
+      * the others are stored and travel back unchanged.
       */
     def isInProgress: Boolean = this match {
         case NotificationType.TurnTaken | NotificationType.YourTurn | NotificationType.MatchEnded => true
@@ -122,8 +121,8 @@ object NotificationType {
 
     /** The kinds a match already under way can still produce, in the order [[NotificationType.values]] gives them.
       *
-      * What the per-match form asks about. Derived from [[NotificationType.isInProgress]] rather than written out, so a
-      * kind added to the enum has to say for itself which side of the start it falls on.
+      * Derived from [[NotificationType.isInProgress]] rather than written out, so a kind added to the enum has to say
+      * for itself which side of the start it falls on.
       */
     val duringMatch: Seq[NotificationType] = values.toSeq.filter(_.isInProgress)
 
@@ -143,9 +142,9 @@ object NotificationType {
 /** What a player has said about each kind of notification, at one level of the chain.
   *
   * `None` is "I have not said", not "no" — which is what makes the chain in [[NotificationPolicy]] a chain, and what
-  * the forms' third option ("Use Default") writes. Held as named fields rather than a map keyed by [[NotificationType]]
-  * so that a kind added to the enum is a compile error here and in the three matches below, rather than a key nothing
-  * ever looks up.
+  * what a question the forms leave untouched stays at. Held as named fields rather than a map keyed by
+  * [[NotificationType]] so that a kind added to the enum is a compile error here and in the three matches below, rather
+  * than a key nothing ever looks up.
   */
 case class NotificationPreferences(
     isNotifiedOfCompetitionEntered: Option[Boolean] = None,
@@ -171,7 +170,7 @@ case class NotificationPreferences(
         case NotificationType.TournamentRoundDone => isNotifiedOfTournamentRoundDone
     }
 
-    /** This, with one kind answered differently. `None` for `choice` is the "Use Default" the forms offer. */
+    /** This, with one kind answered differently. `None` for `choice` is "I have not said". */
     def updated(kind: NotificationType, choice: Option[Boolean]): NotificationPreferences = kind match {
         case NotificationType.CompetitionEntered  => copy(isNotifiedOfCompetitionEntered = choice)
         case NotificationType.InvitationReceived  => copy(isNotifiedOfInvitationReceived = choice)

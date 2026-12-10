@@ -7,62 +7,45 @@ import com.vivi.matchmaker.model._
 
 /** The forms a player sets their notification preferences with, wherever they appear.
   *
-  * Three screens ask for the same eleven questions and differ only in what an unanswered one falls back to — the
-  * account panel (everywhere, and per game), a match row (this match), and the admin's game form (the game's own
-  * defaults, the one place where "unanswered" is not allowed). So the controls are here rather than in any of them, and
-  * each screen supplies the heading, the fallback and the save.
+  * Two screens ask these questions and differ in what an unanswered one falls back to -- the account panel (everywhere,
+  * and per game) and a match row (this match, which asks only about its turns). So the controls are here rather than in
+  * either of them, and each screen supplies the heading, the fallback and the save.
   */
 object Notifications {
 
-    /** The value of the "no opinion" option. Empty rather than a word, because a `select` reports its option's `value`
-      * and the empty string is the one value no answer can collide with.
-      */
-    private val useDefault = ""
-
-    /** One question, as a labelled dropdown.
+    /** One question, as a captioned checkbox: checked is "yes", unchecked is "no".
       *
-      * A `select` rather than three radio buttons: the third option is a real answer here, not an escape from the other
-      * two, and eleven groups of three radios is a very tall form on a phone. The caption wraps the control, so the
-      * control is named without an id that would have to be unique across a page that renders this form more than once
-      * — the same reasoning as `Main.field`.
-      *
-      * @param withDefault
-      *   whether "Use Default" is offered. False on the per-match form, where the seat holds every answer itself and
-      *   there is nothing below it to defer to.
+      * There is no third state on screen. A question this level has not answered shows what it falls back to
+      * (`fallback`), and stays unanswered unless the box is changed -- so opening a form and saving it untouched writes
+      * no answers nobody chose, and the levels below go on deciding what they decided before. The caption wraps the
+      * box, so it is named without an id that would have to be unique across a page that renders this form more than
+      * once -- the same reasoning as `Main.field`.
       */
     private def question(
         kind: NotificationType,
         preferences: Var[NotificationPreferences],
-        withDefault: Boolean
-    ): HtmlElement =
+        caption: String,
+        fallback: NotificationType => Boolean
+    ): HtmlElement = {
         // Numbered as it is made, since a page can hold this form more than once: a match on two lists.
-        Views.tipField(id = Views.freshTipId("notification-tip"), caption = kind.label, text = tipOf(kind))(
-          select(
-            // Bound to the preference rather than left to the DOM, so that a form re-seeded from the
-            // server — an answer arriving, or another game being picked — is actually re-rendered.
-            value <-- preferences.signal.map(current =>
-                current(kind) match {
-                    case Some(true)  => "yes"
-                    case Some(false) => "no"
-                    case None        => useDefault
-                }
+        val tipId = Views.freshTipId("notification-tip")
+        val text = tipOf(kind)
+        Views.withTip(id = tipId, subject = caption, text = text)(
+          label(
+            input(
+              tpe := "checkbox",
+              if (text.nonEmpty) aria.describedBy := tipId else emptyMod,
+              // Bound to the preference rather than left to the DOM, so that a form re-seeded from the
+              // server -- an answer arriving, or another game being picked -- is actually re-rendered.
+              controlled(
+                checked <-- preferences.signal.map(current => current(kind).getOrElse(fallback(kind))),
+                onClick.mapToChecked --> (isChecked => preferences.update(_.updated(kind, Some(isChecked))))
+              )
             ),
-            onChange.mapToValue --> { chosen =>
-                val choice = chosen match {
-                    case "yes" => Some(true)
-                    case "no"  => Some(false)
-                    case _     => None
-                }
-                preferences.update(_.updated(kind, choice))
-            },
-            // The unanswered option is first and is what an unanswered question shows. Without a
-            // default it is still present but says something else: nobody has chosen yet, and a
-            // form that opened with "Yes" already selected would collect a choice nobody made.
-            option(value := useDefault, if (withDefault) "Use Default" else "Choose…"),
-            option(value := "yes", "Yes"),
-            option(value := "no", "No")
+            caption
           )
         )
+    }
 
     /** What a question covers that its caption does not say, shown as a tip beside it and read out with the control. */
     private def tipOf(kind: NotificationType): String = kind match {
@@ -103,7 +86,7 @@ object Notifications {
     /** What a form asks *after* the player has pressed save, rather than underneath the button.
       *
       * The cascades are the reason this exists. They are a second sentence about a save — "and in my games too" — and
-      * on a form of eleven questions they read as two more questions, which is how a player ends up scrolling past them
+      * on a form of nine questions they read as two more questions, which is how a player ends up scrolling past them
       * to find the button. Behind the button they are the only thing on screen at the moment they apply.
       *
       * Before the save rather than after it, which is not a detail: a cascade carries what a save *changed*, so saving
@@ -142,17 +125,24 @@ object Notifications {
 
     /** The questions, in the order a player meets the events they are about.
       *
-      * All eleven unless a screen says otherwise. `kinds` is for a form that cannot act on some of them — the per-match
-      * one, where the five questions about challenges and about the start are all about things that have already
-      * happened. A question left out is not answered differently; the answer the form was seeded with travels back
-      * untouched.
+      * All of them unless a screen says otherwise. `kinds` is for a form that asks only some -- the per-match one,
+      * which asks only about its turns. A question left out is not answered differently; the answer the form was seeded
+      * with travels back untouched.
+      *
+      * `fallback` is what a question this level has not answered shows: what it falls back to below. `captionOf` is for
+      * a form that words a question its own way.
       */
     def editor(
         preferences: Var[NotificationPreferences],
-        withDefault: Boolean = true,
-        kinds: Seq[NotificationType] = NotificationType.values.toSeq
+        fallback: NotificationType => Boolean,
+        kinds: Seq[NotificationType],
+        captionOf: NotificationType => String
     ): HtmlElement =
-        div(kinds.map(question(_, preferences, withDefault)))
+        div(
+          kinds.map(kind =>
+              question(kind = kind, preferences = preferences, caption = captionOf(kind), fallback = fallback)
+          )
+        )
 
     /** What one form has to say for itself. As `Account.Outcome`, and for the same reason: these forms live inside
       * other screens, and a failure saving one belongs beside it rather than in the banner at the top of the page.
@@ -175,7 +165,7 @@ object Notifications {
           }
         )
 
-    /** A form over one level of preference: the eleven questions, a save button, and what came of it.
+    /** A form over one level of preference: its questions, a save button, and what came of it.
       *
       * The save is handed the current answers and reports when it has finished. Reported here rather than through
       * `Store.error` for the reason `Account` gives: this form is inside a panel or a row, and a banner at the top of
@@ -193,10 +183,11 @@ object Notifications {
         heading: String,
         explanation: String,
         preferences: Var[NotificationPreferences],
-        withDefault: Boolean = true,
+        fallback: NotificationType => Boolean = _ => true,
         saveLabel: String = Buttons.notifications.save,
         cascades: Seq[Cascade] = Nil,
         kinds: Seq[NotificationType] = NotificationType.values.toSeq,
+        captionOf: NotificationType => String = _.label,
         deferred: Option[Deferred] = None,
         busy: Var[Boolean] = Var(false),
         outcome: Var[Option[Outcome]] = Var(None)
@@ -234,13 +225,6 @@ object Notifications {
         def saveButton(press: () => Unit, isTrigger: Boolean): HtmlElement =
             button(
               tpe := "button",
-              disabled <-- preferences.signal.map { current =>
-                  // On the game form every question must be answered before there is anything to save;
-                  // elsewhere "unanswered" is itself an answer, so only the request blocks the button.
-                  // Only the questions being asked can hold the button: one that is not on screen cannot
-                  // be answered, so waiting for it would disable the button with nothing to click.
-                  !withDefault && current.unsaid.exists(kinds.contains)
-              },
               // The request holds it with `aria-disabled` rather than `disabled`, which would drop the
               // keyboard's focus while the save is out; a press meanwhile is refused below.
               aria.disabled <-- busy.signal,
@@ -306,7 +290,7 @@ object Notifications {
           cls := "account-section",
           h3(heading),
           p(cls := "detail", explanation),
-          editor(preferences = preferences, withDefault = withDefault, kinds = kinds),
+          editor(preferences = preferences, fallback = fallback, kinds = kinds, captionOf = captionOf),
           tail
         )
     }

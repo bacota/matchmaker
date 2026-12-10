@@ -503,7 +503,7 @@ object Account {
               p(
                 cls := "detail",
                 "Answers for a single game, which win over the ones above. " +
-                    "Anything left on \"Use Default\" falls back to them, and is sent if they leave it unsaid too."
+                    "A question you leave alone follows them."
               ),
               label(
                 cls := "field",
@@ -537,8 +537,10 @@ object Account {
                             .find(_.gameId == gameId)
                             .map(_.displayName)
                             .getOrElse(Headings.account.thisGame),
-                        explanation = "Leave a question on \"Use Default\" to answer it from your settings above.",
+                        explanation = "A question you leave alone follows your settings above.",
                         preferences = forGame,
+                        // What an unanswered question here falls back to: the saved answer above, or sent.
+                        fallback = kind => Store.notificationSettings.now().flatMap(_.player(kind)).getOrElse(true),
                         saveLabel = Buttons.account.saveForGame,
                         cascades = Seq(alsoMatches)
                       ) { preferences =>
@@ -571,8 +573,7 @@ object Account {
           suppressionNotice(Store.notificationSettings.signal.map(_.flatMap(_.suppressed)).distinct),
           Notifications.form(
             heading = Headings.account.notifications,
-            explanation = "What we email you about, unless you say otherwise for a particular game or match. " +
-                "Anything left on \"Use Default\" is sent.",
+            explanation = "What we email you about, unless you say otherwise for a particular game or match.",
             preferences = overall,
             saveLabel = Buttons.account.saveNotifications,
             cascades = Seq(allGames, allMatches),

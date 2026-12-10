@@ -532,25 +532,19 @@ object MatchTables {
           child <-- openIn.signal.map(_.contains(place)).distinct.map {
               case false => emptyNode
               case true  =>
-                  // `withDefault = false`: this match's seat answers every kind itself and there is nothing under it to defer to. The
-                  // answers it opens with are what the seat was stamped with when the match started,
-                  // so nothing is unanswered and the button is never disabled for want of a choice.
+                  // The answers it opens with are what the seat was stamped with when the match started, so
+                  // every question is answered and the fallback is never shown.
                   //
-                  // Only `duringMatch` is asked about: the seat also holds an answer for
-                  // `MatchStarted`, but that match has already started, so it is a choice that could
-                  // never apply again. What is saved for it is what was fetched, unchanged.
-                  //
-                  // Nor is `TurnTaken` in a match of two: every turn the other player takes makes it this player's
-                  // turn, which `YourTurn` already asks about. Its stored answer travels back untouched.
-                  val isMultiplayer = summary.opponents.size > 1
+                  // Only `YourTurn` is asked about, in words of its own. The seat also holds answers for
+                  // `MatchStarted`, `TurnTaken` and `MatchEnded`; what is saved for those is what was fetched,
+                  // unchanged.
                   Notifications.form(
                     heading = Headings.matches.notifications,
                     explanation = "What we email you about this match, whatever you change elsewhere later.",
                     preferences = preferences,
-                    withDefault = false,
                     saveLabel = Buttons.matches.saveForMatch,
-                    kinds = NotificationType.duringMatch
-                        .filter(kind => isMultiplayer || kind != NotificationType.TurnTaken),
+                    kinds = Seq(NotificationType.YourTurn),
+                    captionOf = _ => Labels.matches.yourTurn,
                     busy = saving,
                     outcome = said
                   ) { chosen =>
@@ -561,8 +555,8 @@ object MatchTables {
                                 matchId = summary.matchId,
                                 preferences = answers
                               )
-                          // Unreachable: the form seeds every kind a seat holds and its button is
-                          // disabled while any is unanswered. A failed Future rather than a silent
+                          // Unreachable: the form is seeded with every kind a seat holds, and a box
+                          // only ever writes an answer. A failed Future rather than a silent
                           // success, so that a hole in that reasoning shows up beside the form instead
                           // of looking saved.
                           case None =>
