@@ -63,65 +63,97 @@ object ChallengeWatch {
     def signedOut(tab: Option[dom.Window]): Unit =
         tab.filterNot(_.closed).foreach(Views.tabStatus(_, Headings.app.signedOutOfMatch))
 
+    /** How a followed challenge stands for the player, as [[follow]] reports it. */
+    private[ui] enum Progress {
+
+        /** Not started: the player is not seated yet, or is seated in a match not yet begun -- choosing a side when
+          * `isChoosing`.
+          */
+        case Waiting(isSeated: Boolean, isChoosing: Boolean)
+
+        /** The player's match has begun, and is played at `playUrl`. */
+        case Started(playUrl: String)
+
+        /** The challenge was cancelled, or the player withdrawn: there is no match coming. */
+        case Gone
+
+        /** Asked for [[waitMs]] without the match starting. */
+        case TimedOut
+
+        /** The follower stopped asking, or the player signed out. */
+        case Stopped
+    }
+
+    /** Asks after `t` until the match of the player's entry -- `isMine` -- has a play url, reporting each answer to
+      * `report`, the first ask [[pollMs]] from now. Ends after reporting `Started`, `Gone`, `TimedOut` or, once
+      * `isStopped` or the player signs out, `Stopped`.
+      */
+    private[ui] def follow(t: Tournament, isMine: Entrant => Boolean, isStopped: () => Boolean)(
+        report: Progress => Unit
+    ): Unit = {
+        val signIn = Store.currentSignIn
+        val started = js.Date.now()
+        def isOver: Boolean = isStopped() || !Store.isStillSignedInAs(signIn)
+        var isSeated = false
+
+        def ask(waitedMs: Int): Unit =
+            if (isOver) report(Progress.Stopped)
+            else if (isTimeUp(startedMs = started, nowMs = js.Date.now())) report(Progress.TimedOut)
+            else
+                ApiClient
+                    .tournament(t.gameId, t.tournamentId)
+                    .flatMap { d =>
+                        val entries = d.entries.filter(isMine).map(_.entrantId).toSet
+                        val seated = d.round.find(_.seats.exists(s => entries.contains(s.entrantId)))
+                        isSeated = seated.isDefined
+                        seated match {
+                            case Some(m) if m.status == TournamentMatchStatus.Started =>
+                                ApiClient.matchDetail(t.gameId, m.matchId).map(_.playUrl)
+                            case Some(m) =>
+                                val isChoosing = m.seats.exists(s => entries.contains(s.entrantId) && s.isChoosing)
+                                if (!isOver) report(Progress.Waiting(isSeated = true, isChoosing = isChoosing))
+                                Future.successful(None)
+                            case None =>
+                                if (!isOver) report(Progress.Waiting(isSeated = false, isChoosing = false))
+                                Future.successful(None)
+                        }
+                    }
+                    .onComplete {
+                        case _ if isOver                     => report(Progress.Stopped)
+                        case Success(Some(url))              => report(Progress.Started(url))
+                        case Failure(ApiError(404 | 410, _)) => report(Progress.Gone)
+                        // A request that failed: asked again, a failure as much as a wait, but less often.
+                        case Failure(_) => later(nextWaitMs(waitedMs = waitedMs, isSeated = false))
+                        // Not started yet: asked again, soon once the player has a seat.
+                        case _ => later(nextWaitMs(waitedMs = waitedMs, isSeated = isSeated))
+                    }
+
+        def later(waitMs: Int): Unit = { dom.window.setTimeout(() => ask(waitMs), waitMs); () }
+
+        later(pollMs)
+    }
+
+    /** Whether `e` is the entry `player` made, with `characterId` in a character game. */
+    private[ui] def isEntryOf(player: PlayerId, characterId: Option[CharacterId])(e: Entrant): Boolean =
+        !e.isWithdrawn && characterId.fold(e.playerId.contains(player))(c => e.characterId.contains(c))
+
     /** The join was made, by `player`, with `characterId` in a character game: asks after the challenge's match until
       * the tab can be sent to it, the first ask a wait after the join's answer.
       */
     def watch(tab: Option[dom.Window], t: Tournament, player: PlayerId, characterId: Option[CharacterId]): Unit =
         tab.foreach { opened =>
-            val signIn = Store.currentSignIn
-            val started = js.Date.now()
-            def isStopped: Boolean = opened.closed || !Store.isStillSignedInAs(signIn)
-            def stop(): Unit = signedOut(Some(opened))
-            def isMine(e: Entrant): Boolean =
-                !e.isWithdrawn && characterId.fold(e.playerId.contains(player))(c => e.characterId.contains(c))
-
-            var isSeated = false
-
-            def ask(waitedMs: Int): Unit =
-                if (isStopped) stop()
-                else if (isTimeUp(startedMs = started, nowMs = js.Date.now()))
-                    Views.tabStatus(opened, Headings.app.matchNotStarted)
-                else
-                    ApiClient
-                        .tournament(t.gameId, t.tournamentId)
-                        .flatMap { d =>
-                            val entries = d.entries.filter(isMine).map(_.entrantId).toSet
-                            val seated = d.round.find(_.seats.exists(s => entries.contains(s.entrantId)))
-                            isSeated = seated.isDefined
-                            seated match {
-                                case Some(m) if m.status == TournamentMatchStatus.Started =>
-                                    ApiClient.matchDetail(t.gameId, m.matchId).map(_.playUrl)
-                                case Some(m) =>
-                                    val isChoosing = m.seats.exists(s => entries.contains(s.entrantId) && s.isChoosing)
-                                    if (!isStopped)
-                                        Views.tabStatus(
-                                          opened,
-                                          if (isChoosing) Headings.app.chooseSide else Headings.app.waitingForMatch
-                                        )
-                                    Future.successful(None)
-                                case None => Future.successful(None)
-                            }
-                        }
-                        .onComplete {
-                            case _ if isStopped => stop()
-                            case Success(Some(url)) =>
-                                Views.sendSignedIn(
-                                  tab = Some(opened),
-                                  url = url,
-                                  gameId = t.gameId,
-                                  isTrusted = Store.isTrusted(t.gameId)
-                                )
-                            // The challenge was cancelled, or the player withdrawn: there is no match coming.
-                            case Failure(ApiError(404 | 410, _)) =>
-                                Views.tabStatus(opened, Headings.app.matchNotStarted)
-                            // A request that failed: asked again, a failure as much as a wait, but less often.
-                            case Failure(_) => later(nextWaitMs(waitedMs = waitedMs, isSeated = false))
-                            // Not started yet: asked again, soon once the player has a seat.
-                            case _ => later(nextWaitMs(waitedMs = waitedMs, isSeated = isSeated))
-                        }
-
-            def later(waitMs: Int): Unit = { dom.window.setTimeout(() => ask(waitMs), waitMs); () }
-
-            later(pollMs)
+            follow(t = t, isMine = isEntryOf(player, characterId), isStopped = () => opened.closed) {
+                case Progress.Waiting(_, isChoosing) =>
+                    Views.tabStatus(opened, if (isChoosing) Headings.app.chooseSide else Headings.app.waitingForMatch)
+                case Progress.Started(url) =>
+                    Views.sendSignedIn(
+                      tab = Some(opened),
+                      url = url,
+                      gameId = t.gameId,
+                      isTrusted = Store.isTrusted(t.gameId)
+                    )
+                case Progress.Gone | Progress.TimedOut => Views.tabStatus(opened, Headings.app.matchNotStarted)
+                case Progress.Stopped                  => signedOut(Some(opened))
+            }
         }
 }

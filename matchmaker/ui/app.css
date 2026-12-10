@@ -1603,14 +1603,6 @@ h3[tabindex="-1"]:focus-visible {
   margin-top: 0;
 }
 
-/* The welcome's "or", between the challenges it lists and Issue a Challenge: set apart, so the two read as the
-   choice they are rather than one list running into a button. */
-.welcome .welcome-or {
-  margin: 1rem 0;
-  font-weight: bold;
-  text-transform: uppercase;
-}
-
 .modal > .account-section:first-of-type {
   border-top: 0;
   padding-top: 0;

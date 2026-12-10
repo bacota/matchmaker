@@ -26,6 +26,9 @@ object Main {
         if (Config.current.isHeaderAuth) {
             // Nothing to sign in to: the identity is whatever the config says. Straight to the app.
             Store.signedIn.set(true)
+            // Each load is the start of the session here, there being no sign-in: its welcome is shown, as a sign-in's
+            // is. Not `justSignedIn`, which would take the configured identity's address for the token's.
+            Store.signedInNow()
             Store.loadAll()
         } else
             Auth.completeSignIn() match {

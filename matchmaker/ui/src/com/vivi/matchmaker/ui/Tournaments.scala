@@ -51,7 +51,10 @@ object Tournaments {
                     content = form(
                       game = game,
                       existing = None,
-                      onSaved = () => Store.showTournamentForm.set(None),
+                      onSaved = saved => {
+                          Store.showTournamentForm.set(None)
+                          savedNew(saved)
+                      },
                       headingId = Some("new-competition-heading"),
                       isChallenge = kind == NewCompetition.Challenge
                     ),
@@ -137,6 +140,7 @@ object Tournaments {
     private def closeNewCompetition(gameId: GameId): Unit =
         if (!savingBusy(gameId, None).now()) {
             val open = Store.showTournamentForm.now()
+            issuingFrom = None
             Store.invitee.set(None)
             Store.showTournamentForm.set(None)
             open.flatMap(newCompetitionTriggers.get).foreach(_.focus())
@@ -177,70 +181,124 @@ object Tournaments {
 
     // ---- the welcome on a single-game site ---------------------------------------------------
 
-    /** The welcome open on `gameId`'s screen, for the sign-in it was opened in. */
-    private case class Welcome(signIn: Int, gameId: GameId)
+    /** The welcome, open for the sign-in it was opened in, on `game`'s site, at `stage`. */
+    private case class Welcome(signIn: Int, game: Game, stage: WelcomeStage)
+
+    private enum WelcomeStage {
+
+        /** What the player could do: play their matches, join a challenge, or issue one. */
+        case Offer
+
+        /** The challenge `t`, issued from the welcome, waited on for somebody to join it. */
+        case Waiting(t: Tournament)
+    }
 
     private val welcoming: Var[Option[Welcome]] = Var(None)
 
-    /** A single-game site's welcome, the first time it is signed in to in this browser: the game's open challenges the
-      * player could join, each with its Join, then "or" and Issue a Challenge -- or, with no challenge to join, Issue a
-      * Challenge alone. Opened once the game's competitions are known, so that it lists them; drawn once as it opens,
-      * so that a reload of the list beneath does not move the rows under the pointer. Marked shown as it opens, closed
-      * or not, so it is not shown again in this browser.
+    /* How the challenge the welcome waits on stands, as its follow last reported. */
+    private val waitProgress: Var[ChallengeWatch.Progress] =
+        Var(ChallengeWatch.Progress.Waiting(isSeated = false, isChoosing = false))
+
+    /* The welcome Issue a Challenge was pressed in, while the form it opened is open: that form's save turns the welcome
+     * to waiting on what it issued, and closing the form unsaved forgets it. */
+    private var issuingFrom: Option[Welcome] = None
+
+    /** Opens a single-game site's welcome at each sign-in (`Store.takeWelcome`), once the game's competitions and the
+      * player's running matches are known, so that it lists them -- not on a reload, nor on coming back to the screen.
       */
     private def welcome(game: Game): Modifier[HtmlElement] =
         if (!Store.siteGameId.contains(game.gameId)) emptyMod
         else
-            Seq(
-              Store.known(Store.Fetch.Tournaments(game.gameId)) --> { isKnown =>
-                  if (isKnown && KeptSession.browser.get(KeptSession.WelcomedKey).isEmpty) {
-                      KeptSession.browser.set(KeptSession.WelcomedKey, "true")
-                      welcoming.set(Some(Welcome(signIn = Store.currentSignIn, gameId = game.gameId)))
-                  }
-              },
-              child <-- welcoming.signal
-                  .map(_.filter(w => w.signIn == Store.currentSignIn && w.gameId == game.gameId))
-                  .distinct
-                  .map {
-                      case None    => emptyNode
-                      case Some(_) => welcomeDialog(game)
-                  }
-            )
+            Store
+                .known(Store.Fetch.Tournaments(game.gameId))
+                .combineWith(Store.known(Store.Fetch.Active))
+                .map(_ && _)
+                .distinct --> { isKnown =>
+                if (isKnown && Store.takeWelcome())
+                    welcoming.set(Some(Welcome(signIn = Store.currentSignIn, game = game, stage = WelcomeStage.Offer)))
+            }
 
-    private def welcomeDialog(game: Game): HtmlElement = {
-        val headingId = "welcome-heading"
+    /** The welcome, wherever it is open: over the game's screen as it opens, and over the challenge's page once a
+      * challenge issued from it is waited on. Mounted with the app's screens rather than on one of them for that.
+      *
+      * What it offers is the first of: Play for each match of the game the player is playing; Join for each open
+      * challenge they could join; Issue a Challenge. Drawn once as it opens, so that a reload of the lists beneath does
+      * not move the rows under the pointer.
+      */
+    def welcomeDialog: Modifier[HtmlElement] =
+        child <-- welcoming.signal
+            .map(_.filter(_.signIn == Store.currentSignIn))
+            .distinct
+            .map {
+                case None => emptyNode
+                case Some(w) =>
+                    w.stage match {
+                        case WelcomeStage.Offer      => offerDialog(w)
+                        case WelcomeStage.Waiting(t) => waitingDialog(game = w.game, t = t)
+                    }
+            }
+
+    private val welcomeHeadingId = "welcome-heading"
+
+    private def closeWelcome(): Unit = {
+        welcoming.set(None)
+        Views.refocusAfterDialog(None)
+    }
+
+    private def offerDialog(w: Welcome): HtmlElement = {
+        val game = w.game
+        val playing = Store.active
+            .now()
+            .filter(m => m.gameId == game.gameId && m.completedAt.isEmpty && !m.isCancelled)
         val open = Store.tournamentsByGame
             .now()
             .getOrElse(game.gameId, Seq.empty)
             .filter(s => isChallenge(s) && !s.isOwner && !s.isEntered)
-        val challenges: Seq[Modifier[HtmlElement]] =
-            if (open.isEmpty) Seq(h3(idAttr := headingId, Headings.tournaments.welcomeStart))
+        val offered: Seq[Modifier[HtmlElement]] =
+            if (playing.nonEmpty)
+                Seq(
+                  h3(idAttr := welcomeHeadingId, Headings.tournaments.welcomePlay),
+                  ul(playing.map(welcomePlayRow))
+                )
+            else if (open.nonEmpty)
+                Seq(
+                  h3(idAttr := welcomeHeadingId, Headings.tournaments.welcomeJoin),
+                  ul(open.map(welcomeRow(game, _)))
+                )
             else
                 Seq(
-                  h3(idAttr := headingId, Headings.tournaments.welcomeJoin),
-                  ul(open.map(welcomeRow(game, _))),
-                  p(cls := "welcome-or", "or")
+                  h3(idAttr := welcomeHeadingId, Headings.tournaments.welcomeStart),
+                  button(
+                    tpe := "button",
+                    opensDialog,
+                    Buttons.tournaments.welcomeIssue,
+                    onClick --> { _ =>
+                        issuingFrom = Some(w)
+                        welcoming.set(None)
+                        // Its dialog's close puts the focus back on the screen's own Issue Challenge.
+                        Store.showTournamentForm.set(Some(NewCompetition.Challenge))
+                    }
+                  )
                 )
         Modal.dialog(
-          content = div(
-            cls := "card welcome",
-            challenges,
-            button(
-              tpe := "button",
-              opensDialog,
-              Buttons.tournaments.welcomeIssue,
-              onClick --> { _ =>
-                  welcoming.set(None)
-                  // Its dialog's close puts the focus back on the screen's own Issue Challenge.
-                  Store.showTournamentForm.set(Some(NewCompetition.Challenge))
-              }
-            )
+          content = div(cls := "card welcome", offered),
+          labelledBy = welcomeHeadingId,
+          close = () => closeWelcome()
+        )
+    }
+
+    /* One match the player is playing, in the welcome: its name, whether it is their turn, and Play. The welcome stays
+     * open behind the tab Play opens, for another of them. */
+    private def welcomePlayRow(m: MatchSummary): HtmlElement = {
+        val name = Some(m.description.trim).filter(_.nonEmpty).getOrElse("An unnamed match")
+        li(
+          cls := "row",
+          div(
+            cls := "row-head",
+            div(cls := "title", name),
+            if (m.isPending) div(cls := "pending", "your turn") else emptyNode
           ),
-          labelledBy = headingId,
-          close = () => {
-              welcoming.set(None)
-              Views.refocusAfterDialog(None)
-          }
+          MatchTables.playButton(m, named = Some(Buttons.tournaments.welcomePlayNamed(name = name)))
         )
     }
 
@@ -271,6 +329,83 @@ object Tournaments {
                 else openJoin(game = game, t = t, characterId = None)
             }
           )
+        )
+    }
+
+    /** A competition saved from the game screen's form: when it is a challenge the welcome's Issue a Challenge asked
+      * for, and the player entered it, the welcome opens again over its page, waiting for somebody to join, and asks
+      * after it until the player's match starts. A challenge the player did not enter has no match of theirs to wait
+      * for: its page is all there is to show.
+      */
+    private def savedNew(saved: Saved): Unit = {
+        val from = issuingFrom
+        issuingFrom = None
+        val player = Store.player.now() match {
+            case Store.PlayerState.Registered(p) => Some(p.playerId)
+            case _                               => None
+        }
+        for {
+            w <- from.filter(w => Store.isStillSignedInAs(w.signIn))
+            entry <- saved.entry
+            p <- player
+        } {
+            val t = saved.tournament
+            val stage = WelcomeStage.Waiting(t)
+            waitProgress.set(ChallengeWatch.Progress.Waiting(isSeated = false, isChoosing = false))
+            welcoming.set(Some(w.copy(stage = stage)))
+            ChallengeWatch.follow(
+              t = t,
+              isMine = ChallengeWatch.isEntryOf(p, entry.characterId),
+              isStopped = () => !welcoming.now().exists(_.stage == stage)
+            ) {
+                case ChallengeWatch.Progress.Stopped => ()
+                case progress                        => waitProgress.set(progress)
+            }
+        }
+    }
+
+    /* The welcome waiting on `t`: how it stands, said in a live region as it changes, and Play once its match starts. */
+    private def waitingDialog(game: Game, t: Tournament): HtmlElement = {
+        import ChallengeWatch.Progress
+        val progress = waitProgress.signal.distinct
+        Modal.dialog(
+          content = div(
+            cls := "card welcome",
+            h3(
+              idAttr := welcomeHeadingId,
+              child.text <-- progress.map {
+                  case Progress.Started(_) => Headings.tournaments.welcomeStarted
+                  case _                   => Headings.tournaments.welcomeWaiting
+              }
+            ),
+            p(
+              role := "status",
+              child.text <-- progress.map {
+                  case Progress.Waiting(false, _)    => Headings.tournaments.welcomeOpen(competition = t.name)
+                  case Progress.Waiting(true, false) => Headings.tournaments.welcomeJoined
+                  case Progress.Waiting(true, true)  => Headings.tournaments.welcomeChooseSide
+                  case Progress.Started(_)           => Headings.tournaments.welcomeReady
+                  case Progress.Gone                 => Headings.tournaments.welcomeGone
+                  case Progress.TimedOut             => Headings.tournaments.welcomeTimedOut
+                  case Progress.Stopped              => ""
+              }
+            ),
+            child <-- progress.map {
+                case Progress.Started(url) =>
+                    button(
+                      tpe := "button",
+                      Buttons.matches.play,
+                      // The one thing to do now, and what the player has been waiting for.
+                      onMountCallback(context => context.thisNode.ref.focus()),
+                      onClick --> (_ =>
+                          Views.openSignedIn(url = url, gameId = game.gameId, isTrusted = Store.isTrusted(game.gameId))
+                      )
+                    )
+                case _ => emptyNode
+            }
+          ),
+          labelledBy = welcomeHeadingId,
+          close = () => closeWelcome()
         )
     }
 
@@ -967,7 +1102,7 @@ object Tournaments {
                 form(
                   game = g,
                   existing = Some(t),
-                  onSaved = () => editing.set(false),
+                  onSaved = _ => editing.set(false),
                   entered = d.entries.count(!_.isWithdrawn)
                 )
             )
@@ -2419,6 +2554,9 @@ object Tournaments {
 
     private val labelAttr = htmlAttr("label", com.raquo.laminar.codecs.StringAsIsCodec)
 
+    /** What the form saved: the competition, and the entry it made for its creator, if it made one. */
+    case class Saved(tournament: Tournament, entry: Option[TournamentEntry])
+
     /** The form that creates a tournament from one of the models its game offers, or edits `existing`. A running
       * tournament's model and default pool size are not offered for editing, since its stages cannot change.
       *
@@ -2432,7 +2570,7 @@ object Tournaments {
     def form(
         game: Game,
         existing: Option[Tournament],
-        onSaved: () => Unit,
+        onSaved: Saved => Unit,
         entered: Int = 0,
         headingId: Option[String] = None,
         isChallenge: Boolean = false
@@ -3208,7 +3346,7 @@ object Tournaments {
                         ) { saved =>
                             if (Store.page.now() == pageOf(saved)) {
                                 if (existing.isDefined) Views.announce("Changes saved.")
-                                onSaved()
+                                onSaved(Saved(tournament = saved, entry = request.entry))
                             }
                         }
                     }

@@ -471,7 +471,9 @@ object Views {
                 case Store.Page.OneTournament(g, t) => Tournaments.page(g, t)
             },
             inContext(screen => Store.page.signal.changes --> (_ => focusNewScreen(screen.ref)))
-          )
+          ),
+          // A single-game site's welcome, over whichever screen it was opened on or has gone on to.
+          Tournaments.welcomeDialog
         )
 
     /** Takes the focus to a screen that has just replaced another: to its first heading, or to the screen itself while

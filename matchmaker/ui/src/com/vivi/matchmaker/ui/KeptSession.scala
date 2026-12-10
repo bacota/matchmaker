@@ -66,11 +66,6 @@ object KeptSession {
       */
     val SignedOutKey = "matchmaker.signedOut"
 
-    /** In `browser`: `"true"` once this browser has been shown a single-game site's welcome, the dialog that offers its
-      * open challenges and Issue Challenge, so that it is shown once per browser and not at every sign-in.
-      */
-    val WelcomedKey = "matchmaker.welcomed"
-
     /** How long a sign-out is remembered: well past the hour an ID token lasts, which is the longest a tab can go on
       * with one obtained just before the sign-out, before a refresh against the revoked refresh token ends it anyway.
       */

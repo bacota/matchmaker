@@ -89,6 +89,21 @@ object Store {
     /** Whether the session that asked is still the session that is here. */
     private[ui] def isStillSignedInAs(signIn: Int): Boolean = signIn == signIns
 
+    /* The sign-in whose welcome is still to be shown, on a single-game site: set as a player signs in, and taken by the
+     * welcome as it opens (`Tournaments.welcome`), so that it opens once for each sign-in -- and not on a reload, a tab
+     * resumed from the kept session, or a return to the game's screen. */
+    private var welcomeDue: Option[Int] = None
+
+    /** This load is a sign-in: its welcome is to be shown. */
+    private[ui] def signedInNow(): Unit = welcomeDue = Some(signIns)
+
+    /** Takes the welcome due to the sign-in that is here: whether there was one, which is then no longer due. */
+    private[ui] def takeWelcome(): Boolean = {
+        val isDue = welcomeDue.contains(signIns)
+        welcomeDue = None
+        isDue
+    }
+
     /** The token has gone — expired, revoked, or signed out elsewhere. Everything derived from it is dropped, so no
       * stale list is left on screen behind the sign-in prompt.
       */
@@ -1244,6 +1259,7 @@ object Store {
     def loadAll(justSignedIn: Boolean = false): Unit = {
         player.set(PlayerState.Loading)
         val signIn = currentSignIn
+        if (justSignedIn) signedInNow()
 
         ApiClient.me().onComplete {
             // Signed out while this was in flight. Every branch below writes `player`, and the one

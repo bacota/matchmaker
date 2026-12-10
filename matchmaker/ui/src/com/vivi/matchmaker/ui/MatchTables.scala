@@ -405,6 +405,31 @@ object MatchTables {
           notificationsForm(summary, MatchRowIn.CurrentMatches)
         )
 
+    /** Play, for a match the caller is in that is still being played: or, while the engine is still creating its game,
+      * a line saying so, there being nowhere for Play to go yet. `Store.pollCreating`, mounted with the app, asks again
+      * for the list until the url is there, and the row is drawn afresh with Play.
+      *
+      * The play url lives on the match rather than the summary, and is the game engine's, not matchmaker's -- so it is
+      * fetched when asked for and opened directly, signed in, as "Review game" is.
+      */
+    private[ui] def playButton(summary: MatchSummary, named: Option[String] = None): HtmlElement =
+        if (summary.hasPlayUrl)
+            busyButton(label = Buttons.matches.play) { busy =>
+                Store.runSignedIn(ApiClient.matchDetail(summary.gameId, summary.matchId), busy) { m =>
+                    m.playUrl match {
+                        case Some(url) =>
+                            openSignedIn(
+                              url = url,
+                              gameId = summary.gameId,
+                              isTrusted = Store.isTrusted(summary.gameId)
+                            )
+                        // Only if the url was taken away after the list was read: a match put back to be created again.
+                        case None => Store.reportProblem(ErrorText.matchView.noPlayUrl)
+                    }
+                }
+            }.amend(named.map(aria.label := _))
+        else span(cls := "detail creating", "Creating the match…")
+
     /** The caller's way into a match still being played, the way out of it for its owner, and what they want to hear
       * about it: Play, Refresh, Cancel and Notifications on one line where there is room. The notifications form they
       * open is drawn by the caller ([[notificationsForm]]), under the row.
@@ -412,28 +437,7 @@ object MatchTables {
     private[ui] def playControls(place: MatchRowIn)(summary: MatchSummary): HtmlElement =
         div(
           cls := "controls",
-          // The play url lives on the match rather than the summary, and is the game engine's,
-          // not matchmaker's — so it is fetched when asked for and opened directly.
-          if (summary.hasPlayUrl)
-              busyButton(label = Buttons.matches.play) { busy =>
-                  // Signed in, as "Review game" is.
-                  Store.runSignedIn(ApiClient.matchDetail(summary.gameId, summary.matchId), busy) { m =>
-                      m.playUrl match {
-                          case Some(url) =>
-                              openSignedIn(
-                                url = url,
-                                gameId = summary.gameId,
-                                isTrusted = Store.isTrusted(summary.gameId)
-                              )
-                          // Only if the url was taken away after the list was read: a match put back to be created
-                          // again.
-                          case None => Store.reportProblem(ErrorText.matchView.noPlayUrl)
-                      }
-                  }
-              }
-          // The engine is still creating the game: there is nowhere for Play to go yet. `Store.pollCreating`, mounted
-          // with the app, asks again for the list until the url is there, and this row is drawn afresh with Play.
-          else span(cls := "detail creating", "Creating the match…"),
+          playButton(summary),
           // Step 4 of the engine flow: any participant may ask matchmaker to re-check with the
           // engine, which is what recovers from a callback that never arrived.
           // Its answer carries the main page's lists, the running matches among them, as they stand after it.
