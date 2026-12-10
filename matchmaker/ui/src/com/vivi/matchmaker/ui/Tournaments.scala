@@ -287,10 +287,13 @@ object Tournaments {
         )
     }
 
-    /* One match the player is playing, in the welcome: its name, whether it is their turn, and Play. The welcome stays
-     * open behind the tab Play opens, for another of them. */
+    /* One match the player is playing, in the welcome: its name -- or, for a match without one, who it is against --
+     * whether it is their turn, and Play. The welcome stays open behind the tab Play opens, for another of them. */
     private def welcomePlayRow(m: MatchSummary): HtmlElement = {
-        val name = Some(m.description.trim).filter(_.nonEmpty).getOrElse("An unnamed match")
+        val name = Some(m.description.trim)
+            .filter(_.nonEmpty)
+            .orElse(MatchTables.versus(m))
+            .getOrElse("An unnamed match")
         li(
           cls := "row",
           div(

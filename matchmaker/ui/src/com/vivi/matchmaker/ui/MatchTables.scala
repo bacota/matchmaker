@@ -64,7 +64,7 @@ object MatchTables {
     private[ui] def watchControl(summary: MatchSummary): HtmlElement =
         if (summary.isArchiveExpired) archiveExpiredNote
         else {
-            val players = summary.opponents.flatMap(o => o.player.map(_.nickname).orElse(o.character.map(_.name)))
+            val players = opponentNames(summary)
             summary.publicUrl
                 .map(url =>
                     button(
@@ -79,6 +79,16 @@ object MatchTables {
                 )
                 .getOrElse(span())
         }
+
+    /** Everyone else in the match by name: each by nickname, or by character where the seat had no owner. */
+    private def opponentNames(summary: MatchSummary): Seq[String] =
+        summary.opponents.flatMap(o => o.player.map(_.nickname).orElse(o.character.map(_.name)))
+
+    /** A match named by who it is against, "vs Alice, Bob", for where it has no name of its own; `None` for a match
+      * played alone, with nobody to name.
+      */
+    private[ui] def versus(summary: MatchSummary): Option[String] =
+        Option.when(summary.opponents.nonEmpty)(s"vs ${opponentNames(summary).mkString(", ")}")
 
     /** Links joined by commas, each kept whole: a list of several wraps between names, never inside one. */
     private def listed(links: Seq[HtmlElement]): Seq[HtmlElement] =
@@ -350,8 +360,8 @@ object MatchTables {
     private def owedOf(summary: MatchSummary): OwedMatch =
         OwedMatch(gameId = summary.gameId, matchId = summary.matchId)
 
-    /** A match it is the caller's turn in, on the "Your Turn" list: what it is, who it is against, and the clock on
-      * that turn. Saying "your turn" here would repeat the heading on every row.
+    /** A match it is the caller's turn in, on the "Your Turn" list: what it is, who it is against ("vs …"), and the
+      * clock on that turn. Saying "your turn" here would repeat the heading on every row.
       */
     private[ui] def matchRow(summary: MatchSummary): HtmlElement =
         li(
@@ -367,13 +377,13 @@ object MatchTables {
             ),
             matchParameters(summary)
           ),
-          // Who it is against, each a way to their page -- in a character game, the character they play. Nothing for a
-          // match played alone.
+          // "vs" whoever it is against, each a way to their page -- in a character game, the character they play.
+          // Nothing for a match played alone.
           if (summary.opponents.isEmpty) emptyNode
           else
               div(
                 cls := "detail opponents",
-                "against ",
+                "vs ",
                 listed(summary.opponents.map(opponentLink(_, isCharacterShown = true)))
               ),
           summary.due.map(countdown(_, owedOf(summary))).getOrElse(emptyNode),

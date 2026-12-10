@@ -1735,7 +1735,7 @@ h3[tabindex="-1"]:focus-visible {
 
 /* Each opponent is a way to their page: underlined so it reads as a link in the row's heading, in
    the heading's own weight. A list of several wraps between names, never inside one. The character
-   and owner columns of a character game are links of the same kind, and so is the "against" line
+   and owner columns of a character game are links of the same kind, and so is the "vs" line
    of a row under "Your Turn". */
 .match-table .opponent button.link,
 .row .opponents button.link,
