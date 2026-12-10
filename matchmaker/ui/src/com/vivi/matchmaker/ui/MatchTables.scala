@@ -539,13 +539,18 @@ object MatchTables {
                   // Only `duringMatch` is asked about: the seat also holds an answer for
                   // `MatchStarted`, but that match has already started, so it is a choice that could
                   // never apply again. What is saved for it is what was fetched, unchanged.
+                  //
+                  // Nor is `TurnTaken` in a match of two: every turn the other player takes makes it this player's
+                  // turn, which `YourTurn` already asks about. Its stored answer travels back untouched.
+                  val isMultiplayer = summary.opponents.size > 1
                   Notifications.form(
                     heading = Headings.matches.notifications,
                     explanation = "What we email you about this match, whatever you change elsewhere later.",
                     preferences = preferences,
                     withDefault = false,
                     saveLabel = Buttons.matches.saveForMatch,
-                    kinds = NotificationType.duringMatch,
+                    kinds = NotificationType.duringMatch
+                        .filter(kind => isMultiplayer || kind != NotificationType.TurnTaken),
                     busy = saving,
                     outcome = said
                   ) { chosen =>

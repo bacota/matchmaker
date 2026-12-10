@@ -14,7 +14,7 @@ package com.vivi.matchmaker.model
   * the forms list them in, which is why it is the order a player meets these events in rather than alphabetical:
   * entries in a competition, invitations to one, playing, finishing.
   */
-enum NotificationType(val code: String, val label: String, val detail: String) {
+enum NotificationType(val code: String, val label: String) {
 
     /** (1) Somebody entered a challenge or tournament you own, or withdrew from one — including the entry that fills
       * it.
@@ -22,8 +22,7 @@ enum NotificationType(val code: String, val label: String, val detail: String) {
     case CompetitionEntered
         extends NotificationType(
           code = "COMPETITION_ENTERED",
-          label = "Someone enters a competition I manage",
-          detail = "Also when someone withdraws, and when it is full."
+          label = "Someone enters a competition I manage"
         )
 
     /** (2) Somebody has invited you to a challenge or tournament of theirs.
@@ -35,16 +34,14 @@ enum NotificationType(val code: String, val label: String, val detail: String) {
     case InvitationReceived
         extends NotificationType(
           code = "INVITATION_RECEIVED",
-          label = "I am invited to a competition",
-          detail = "Offered to you in particular."
+          label = "I am invited to a competition"
         )
 
     /** (3) Somebody has accepted an invitation you sent, by entering. */
     case InvitationAccepted
         extends NotificationType(
           code = "INVITATION_ACCEPTED",
-          label = "My invitation is accepted",
-          detail = "Someone you invited has entered."
+          label = "My invitation is accepted"
         )
 
     /** (4) Somebody has turned down an invitation you sent.
@@ -55,40 +52,35 @@ enum NotificationType(val code: String, val label: String, val detail: String) {
     case InvitationRejected
         extends NotificationType(
           code = "INVITATION_REJECTED",
-          label = "My invitation is turned down",
-          detail = "Also when they simply say no."
+          label = "My invitation is turned down"
         )
 
     /** (5) A match you are a participant in has begun. */
     case MatchStarted
         extends NotificationType(
           code = "MATCH_STARTED",
-          label = "A match I am in starts",
-          detail = "With whose turn it is first."
+          label = "A match I am in starts"
         )
 
     /** (6) Somebody took a turn in a match you are playing. */
     case TurnTaken
         extends NotificationType(
           code = "TURN_TAKEN",
-          label = "Someone takes a turn",
-          detail = "Every move in every match you are playing."
+          label = "Someone takes a turn"
         )
 
     /** (7) It is your turn. */
     case YourTurn
         extends NotificationType(
           code = "YOUR_TURN",
-          label = "It is my turn",
-          detail = "Including when a turn is nearly due."
+          label = "It is my turn"
         )
 
     /** (8) A match you are in has ended or been called off. */
     case MatchEnded
         extends NotificationType(
           code = "MATCH_ENDED",
-          label = "A match I am in ends",
-          detail = "However it ends, including cancellation."
+          label = "A match I am in ends"
         )
 
     /** (9) Every match of a round of a tournament you own is over, and the next waits on you to start it.
@@ -99,8 +91,7 @@ enum NotificationType(val code: String, val label: String, val detail: String) {
     case TournamentRoundDone
         extends NotificationType(
           code = "TOURNAMENT_ROUND_DONE",
-          label = "A round of my competition ends",
-          detail = "When you start each round yourself."
+          label = "A round of my competition ends"
         )
 
     /** The column this kind is stored in, on `player` and `player_game` alike — and on `participant` for the [[onSeat]]

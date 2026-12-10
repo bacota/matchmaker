@@ -62,11 +62,7 @@ object Notifications {
             option(value := useDefault, if (withDefault) "Use Default" else "Choose…"),
             option(value := "yes", "Yes"),
             option(value := "no", "No")
-          ),
-          // A span, not a paragraph: a label may only contain phrasing content, and the hint has to
-          // be inside the label to be part of the control's accessible name rather than text merely
-          // sitting near it. `label.field > .hint` is what puts it on its own line.
-          span(cls := "detail hint", kind.detail)
+          )
         )
 
     /** An offer to carry what is about to be saved down to the level below it.

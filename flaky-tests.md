@@ -14,3 +14,11 @@ what failed and what you think the cause is; take it off when it is fixed.
   full run (863 passed), with nothing changed. The models that appeared between the reads were
   `single-elimination-consolation` and `double-elimination`, which fits the same cause; `TournamentStateRepoSpec`
   writes the first.
+
+## CharacterServiceSpec: "create records a character the game made, owned by the given player with the state it was given"
+
+- 2026-12-09: failed once in a full `./test.sh matchmaker.test matchmaker.ui.test` run with
+  `TimeoutException: 10 seconds` on one property case (`CharacterServiceSpec.scala:76`), then passed alone, with nothing
+  changed.
+- A per-case ceiling of 10 seconds is tight for a DB-backed property spec running beside three other workers on a JVM
+  that may be cold (see CLAUDE.md, "Test timeouts are ceilings"); a slow case rather than a hang is the likely cause.
