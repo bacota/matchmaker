@@ -16,7 +16,7 @@ object Views {
         div(
           cls := "app",
           // Mounted before anything is said into it, and for the life of the page, so that what is said is read out.
-          div(cls := "sr-only", role := "status", aria.live := "polite", child.text <-- announcement.signal),
+          announcer,
           // Nothing one player was told is left for the next to hear.
           Store.signedIn.signal.changes --> (_ => announcement.set("")),
           // A match still being created is asked about until it can be played: here, for the life of the page, so
@@ -54,10 +54,31 @@ object Views {
       * through `Store.runSignedIn`, which drops it before it is said.
       */
     private[ui] def announce(text: String): Unit = {
-        val signIn = Store.currentSignIn
-        announcement.set("")
-        dom.window.setTimeout(() => if (Store.isStillSignedInAs(signIn)) announcement.set(text), 50)
+        if (pending.isEmpty) {
+            announcement.set("")
+            dom.window.setTimeout(() => sayPending(), 50)
+        }
+        pending = pending :+ Pending(signIn = Store.currentSignIn, text = text)
     }
+
+    /* What has been said since the region was last cleared, waiting for the timeout that sets it. Two things said
+     * within those 50 ms are read out together, rather than the second replacing the first before anyone hears it. */
+    private case class Pending(signIn: Int, text: String)
+    private var pending = Vector.empty[Pending]
+
+    private def sayPending(): Unit = {
+        val said = pending.filter(p => Store.isStillSignedInAs(p.signIn)).map(_.text)
+        pending = Vector.empty
+        if (said.nonEmpty) announcement.set(said.mkString(" "))
+    }
+
+    /** The live region that says what [[announce]] is given. One is on the page for its whole life; a modal dialog
+      * carries another (`Modal.dialog`), because everything outside an open dialog is inert, the page's region
+      * included, and an inert region is not read out. The region outside is inert while the dialog's is mounted, so the
+      * words are heard once.
+      */
+    private[ui] def announcer: HtmlElement =
+        div(cls := "sr-only", role := "status", aria.live := "polite", child.text <-- announcement.signal)
 
     /** A button that starts a request, and says so while it is running.
       *

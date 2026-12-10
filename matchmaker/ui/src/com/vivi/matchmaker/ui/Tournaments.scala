@@ -421,7 +421,9 @@ object Tournaments {
             }
           ),
           labelledBy = welcomeHeadingId,
-          close = () => closeWelcome()
+          close = () => closeWelcome(),
+          // Its status line says the match is ready; "Ready to play" for the same match would say it twice.
+          isAnnouncing = false
         )
     }
 

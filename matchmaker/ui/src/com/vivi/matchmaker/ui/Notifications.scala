@@ -266,6 +266,8 @@ object Notifications {
                     event.stopPropagation()
                     dismiss()
                 },
+                // Its own copy of the page's live region, which is inert behind it: see `Modal.dialog`.
+                Views.announcer,
                 h3(ask.heading),
                 cascades.map(offer),
                 saveButton(() => perform(), isTrigger = false),

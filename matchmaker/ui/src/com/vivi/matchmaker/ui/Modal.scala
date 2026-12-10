@@ -54,12 +54,17 @@ object Modal {
       * `saving` is whether the save it holds is out, while which `close` refuses: the dialog says so, in a status line
       * of its own -- everything outside it is inert, the page's live region included -- and its Close is marked
       * unavailable.
+      *
+      * For the same reason the dialog carries its own copy of the page's live region (`Views.announcer`), so that what
+      * is said through `Views.announce` while it is open is heard: a match in the welcome becoming playable, say.
+      * `isAnnouncing` false leaves it out, for a dialog whose own status line already says what would be said there.
       */
     def dialog(
         content: HtmlElement,
         labelledBy: String,
         close: () => Unit,
-        saving: Signal[Boolean] = Val(false)
+        saving: Signal[Boolean] = Val(false),
+        isAnnouncing: Boolean = true
     ): HtmlElement =
         div(
           cls := "modal-scrim",
@@ -77,6 +82,7 @@ object Modal {
                 close()
             },
             Views.errorBanner,
+            if (isAnnouncing) Views.announcer else emptyNode,
             p(
               cls := "detail",
               role := "status",
