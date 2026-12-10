@@ -40,6 +40,11 @@ ui_sites = {
   "blueandgray-test.vivi.com" = { heading = "Blue & Gray", games = ["blue-and-gray"], is_home = true }
 }
 
+// Where Cognito's hosted login and Google's sign-in redirect are served, in place of
+// matchmaker-test.auth.us-east-1.amazoncognito.com. One per pool, so neutral rather than a game's.
+// *.vivi.com covers it too.
+hosted_login_custom_domain = "test-auth.vivi.com"
+
 // The verified SES identity is the domain, not this address, so the identity ARN is given.
 cognito_sender_email        = "matchmaker@vivi.com"
 cognito_sender_identity_arn = "arn:aws:ses:us-east-1:181246307823:identity/vivi.com"

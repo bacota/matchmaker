@@ -157,6 +157,20 @@ variable "hosted_login_domain_prefix" {
   default     = ""
 }
 
+variable "hosted_login_custom_domain" {
+  description = <<-EOT
+    A domain of our own for the hosted login, e.g. "test-auth.vivi.com", served alongside the
+    prefix domain. It is the name Google's sign-in prompt shows. Empty — the default — leaves only
+    the prefix domain.
+
+    One per user pool, so shared by the UI, every site and every engine: name it for all of them.
+    Must be covered by ui_certificate_arn and sit in hosted_zone_id. Belongs in
+    environments/<env>.tfvars. See "The hosted login domain" in README.md.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "cognito_sender_email" {
   description = <<-EOT
     Address Cognito sends sign-in codes and verification mail from. Must be a verified SES identity

@@ -127,6 +127,42 @@ variable "hosted_login_domain_prefix" {
   }
 }
 
+variable "hosted_login_custom_domain" {
+  description = <<-EOT
+    A domain of our own for the hosted login, e.g. "test-auth.vivi.com", served alongside the
+    prefix domain. Empty — the default — leaves only the prefix domain.
+
+    It is the name Google's consent prompt shows ("to continue to ..."), since Google redirects back
+    to the domain the sign-in started on. A pool has at most one custom domain, so every site and
+    engine on the pool shares it: pick a name that suits all of them, not one game's.
+
+    Setting it requires hosted_login_certificate_arn and hosted_zone_id, and moves
+    hosted_login_url onto it.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.hosted_login_custom_domain == "" || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.hosted_login_custom_domain))
+    error_message = "Must be a lowercase domain name such as \"test-auth.example.com\", with no scheme, path or trailing dot."
+  }
+}
+
+variable "hosted_login_certificate_arn" {
+  description = <<-EOT
+    ARN of an existing, ISSUED ACM certificate in us-east-1 covering hosted_login_custom_domain.
+    us-east-1 whatever the pool's region: Cognito serves a custom domain through CloudFront.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "hosted_zone_id" {
+  description = "Existing Route 53 public hosted zone that hosted_login_custom_domain sits in. Its A and AAAA records are written there."
+  type        = string
+  default     = ""
+}
+
 variable "cognito_sender_email" {
   description = <<-EOT
     Address the pool sends from: one-time sign-in codes, sign-up verification, password resets.

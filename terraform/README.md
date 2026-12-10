@@ -337,6 +337,30 @@ Set the variable to override it — a pool already living under another prefix, 
 how it reads to users. Changing it on a live environment moves the sign-in URL and invalidates
 every callback registered with an identity provider.
 
+### A custom hosted login domain
+
+Google's consent prompt names the domain it redirects back to — "to continue to
+matchmaker-test.auth.us-east-1.amazoncognito.com". `hosted_login_custom_domain`, in
+`environments/<env>.tfvars`, serves the hosted login from a name of our own as well
+(`test-auth.vivi.com` in test), and `hosted_login_url` moves onto it, taking the UI's `config.js`
+and every engine's `HOSTED_LOGIN_URL` with it.
+
+A pool has **at most one custom domain**, so the UI, every site and every engine on the pool share
+it. Name it for all of them, not for one game; a name per game would take a pool per game, and so a
+separate account per game for every player.
+
+What it needs, all checked before the apply:
+
+- `ui_certificate_arn` must cover the name. It is the certificate used, and it is in us-east-1,
+  which is where Cognito reads one from whatever the pool's region.
+- The name must sit in `hosted_zone_id`; its A and AAAA alias records are written there, pointing
+  at the CloudFront distribution Cognito makes for the domain.
+- The parent domain (`vivi.com`) must already resolve with an A record, or Cognito refuses it.
+
+The prefix domain stays, so sign-ins started on it and a Google OAuth client registered only for it
+keep working. Add the new origin and redirect URI to the Google client (below) when the domain is
+applied, and remove the old ones once nothing uses them.
+
 ## Cold starts: SnapStart
 
 `lambda_snap_start` (default true, per environment) snapshots the initialized JVM at publish time,
@@ -573,7 +597,7 @@ It is off unless both variables are set:
 - `google_client_secret`, a credential, in `environments/<env>.secrets.tfvars`. Redacted from plan
   output, but stored in plaintext in the state.
 
-Empty (as in `test`) means no provider and no button. The `is_google_sign_in_enabled` output turns
+Empty means no provider and no button. The `is_google_sign_in_enabled` output turns
 the button on: it goes into the UI's `config.js` and each engine's `GOOGLE_SIGN_IN_ENABLED`.
 
 **The Google side is made by hand**, once per environment — Google's OAuth clients have no API a
@@ -588,7 +612,9 @@ terraform provider can drive. dev and prod are separate pools, so each needs its
 2. Create an **OAuth client ID** of type "Web application". Authorized JavaScript origin:
    `https://<domain>.auth.<region>.amazoncognito.com`, the `hosted_login_url` output. Authorized
    redirect URI: that origin plus `/oauth2/idpresponse`. That is the only redirect Google makes;
-   our own callback urls are Cognito's business and are not registered with Google.
+   our own callback urls are Cognito's business and are not registered with Google. With a custom hosted
+   login domain the output is that domain; register the prefix domain's origin and redirect too
+   while anything still signs in through it.
 3. Put the client id in `<env>.tfvars` as `google_client_id`, and the secret in
    `<env>.secrets.tfvars` as `google_client_secret`. Apply.
 

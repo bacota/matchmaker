@@ -98,9 +98,13 @@ module "api" {
   security_group_ids = var.security_group_ids
   lambda_jar_path    = var.lambda_jar_path
 
-  hosted_login_domain_prefix  = var.hosted_login_domain_prefix
-  cognito_sender_email        = var.cognito_sender_email
-  cognito_sender_identity_arn = var.cognito_sender_identity_arn
+  hosted_login_domain_prefix = var.hosted_login_domain_prefix
+  # The ui's certificate and zone: the custom hosted-login domain is a sibling of the ui's.
+  hosted_login_custom_domain   = var.hosted_login_custom_domain
+  hosted_login_certificate_arn = var.ui_certificate_arn
+  hosted_zone_id               = var.hosted_zone_id
+  cognito_sender_email         = var.cognito_sender_email
+  cognito_sender_identity_arn  = var.cognito_sender_identity_arn
 
   # A credential, from environments/<env>.secrets.tfvars alongside db_password.
   admin_initial_password = var.admin_initial_password

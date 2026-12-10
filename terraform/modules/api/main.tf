@@ -20,6 +20,8 @@ locals {
     : "${local.name}-${substr(sha256("${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}"), 0, 8)}"
   )
 
+  has_custom_hosted_login_domain = var.hosted_login_custom_domain != ""
+
   # rds_endpoint may or may not carry a port; Aurora's endpoint attribute does not, while the
   # console shows one. Accept both rather than making callers normalize it.
   endpoint_parts = split(":", var.rds_endpoint)

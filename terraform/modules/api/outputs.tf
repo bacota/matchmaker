@@ -36,8 +36,14 @@ output "user_pool_client_id" {
 }
 
 output "hosted_login_url" {
-  description = "Base URL of the hosted UI. Sign-in starts at ${"$"}{hosted_login_url}/login."
-  value       = "https://${aws_cognito_user_pool_domain.hosted_login.domain}.auth.${data.aws_region.current.region}.amazoncognito.com"
+  description = "Base URL of the hosted UI: the custom domain when there is one, else the prefix domain. Sign-in starts at ${"$"}{hosted_login_url}/login."
+  # The custom domain is read from its records, not the variable, so that nothing is handed this
+  # url before the name resolves.
+  value = (
+    local.has_custom_hosted_login_domain
+    ? "https://${aws_route53_record.hosted_login_ipv4[0].fqdn}"
+    : "https://${aws_cognito_user_pool_domain.hosted_login.domain}.auth.${data.aws_region.current.region}.amazoncognito.com"
+  )
 }
 
 output "is_google_sign_in_enabled" {

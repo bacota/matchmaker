@@ -156,6 +156,62 @@ resource "aws_cognito_user_pool_domain" "hosted_login" {
   managed_login_version = 2
 }
 
+/* A domain of our own, served alongside the prefix one rather than replacing it: a pool may have
+ * one of each. Keeping the prefix domain means a sign-in begun on it, or a Google OAuth client
+ * still registered only for it, keeps working while everything moves over.
+ *
+ * Cognito puts the domain behind a CloudFront distribution of its own; the alias records below
+ * point the name at it. Cognito refuses the domain unless its parent domain already resolves with
+ * an A record.
+ */
+resource "aws_cognito_user_pool_domain" "custom" {
+  count = local.has_custom_hosted_login_domain ? 1 : 0
+
+  domain                = var.hosted_login_custom_domain
+  certificate_arn       = var.hosted_login_certificate_arn
+  user_pool_id          = aws_cognito_user_pool.users.id
+  managed_login_version = 2
+
+  lifecycle {
+    precondition {
+      condition     = var.hosted_login_certificate_arn != ""
+      error_message = "hosted_login_certificate_arn is required when hosted_login_custom_domain is set: Cognito serves a custom domain only on a certificate of its own, from us-east-1."
+    }
+    precondition {
+      condition     = var.hosted_zone_id != ""
+      error_message = "hosted_zone_id is required when hosted_login_custom_domain is set: it is where the domain's records are written."
+    }
+  }
+}
+
+resource "aws_route53_record" "hosted_login_ipv4" {
+  count = local.has_custom_hosted_login_domain ? 1 : 0
+
+  zone_id = var.hosted_zone_id
+  name    = var.hosted_login_custom_domain
+  type    = "A"
+
+  alias {
+    name                   = aws_cognito_user_pool_domain.custom[0].cloudfront_distribution
+    zone_id                = aws_cognito_user_pool_domain.custom[0].cloudfront_distribution_zone_id
+    evaluate_target_health = false
+  }
+}
+
+resource "aws_route53_record" "hosted_login_ipv6" {
+  count = local.has_custom_hosted_login_domain ? 1 : 0
+
+  zone_id = var.hosted_zone_id
+  name    = var.hosted_login_custom_domain
+  type    = "AAAA"
+
+  alias {
+    name                   = aws_cognito_user_pool_domain.custom[0].cloudfront_distribution
+    zone_id                = aws_cognito_user_pool_domain.custom[0].cloudfront_distribution_zone_id
+    evaluate_target_health = false
+  }
+}
+
 # Managed login refuses to render without a branding record. Cognito's own defaults are used rather
 # than a style defined here: it is a sign-in page for a game, and a hand-built theme is a thing to
 # maintain for no benefit. Replace `use_cognito_provided_values` with a `settings` document to
