@@ -239,6 +239,7 @@ object Tournaments {
             }
 
     private val welcomeHeadingId = "welcome-heading"
+    private val welcomeStatusId = "welcome-status"
 
     private def closeWelcome(): Unit = {
         welcoming.set(None)
@@ -374,6 +375,10 @@ object Tournaments {
         Modal.dialog(
           content = div(
             cls := "card welcome",
+            // Described by its status line as well as named by its heading. The line is a live region, but one
+            // mounted with its first words already in it, which nobody announces; a description is read with the
+            // name as focus moves into the dialog, and the region announces each change after that.
+            aria.describedBy := welcomeStatusId,
             h3(
               idAttr := welcomeHeadingId,
               child.text <-- progress.map {
@@ -382,6 +387,7 @@ object Tournaments {
               }
             ),
             p(
+              idAttr := welcomeStatusId,
               role := "status",
               child.text <-- progress.map {
                   case Progress.Waiting(false, _)    => Headings.tournaments.welcomeOpen(competition = t.name)
