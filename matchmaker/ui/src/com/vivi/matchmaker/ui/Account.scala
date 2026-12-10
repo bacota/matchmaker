@@ -539,8 +539,11 @@ object Account {
                             .getOrElse(Headings.account.thisGame),
                         explanation = "A question you leave alone follows your settings above.",
                         preferences = forGame,
-                        // What an unanswered question here falls back to: the saved answer above, or sent.
-                        fallback = kind => Store.notificationSettings.now().flatMap(_.player(kind)).getOrElse(true),
+                        // What an unanswered question here falls back to: the saved answer above, or sent. Followed
+                        // rather than read once, so a save of the form above redraws what this one shows.
+                        fallback = Store.notificationSettings.signal.map(settings =>
+                            kind => settings.flatMap(_.player(kind)).getOrElse(true)
+                        ),
                         saveLabel = Buttons.account.saveForGame,
                         cascades = Seq(alsoMatches)
                       ) { preferences =>

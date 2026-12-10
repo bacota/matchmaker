@@ -25,7 +25,7 @@ object Notifications {
         kind: NotificationType,
         preferences: Var[NotificationPreferences],
         caption: String,
-        fallback: NotificationType => Boolean
+        fallback: Signal[NotificationType => Boolean]
     ): HtmlElement = {
         // Numbered as it is made, since a page can hold this form more than once: a match on two lists.
         val tipId = Views.freshTipId("notification-tip")
@@ -38,7 +38,11 @@ object Notifications {
               // Bound to the preference rather than left to the DOM, so that a form re-seeded from the
               // server -- an answer arriving, or another game being picked -- is actually re-rendered.
               controlled(
-                checked <-- preferences.signal.map(current => current(kind).getOrElse(fallback(kind))),
+                // With the fallback as well, since what an unanswered question shows can change while the form is
+                // open: the answer above it saved meanwhile.
+                checked <-- preferences.signal
+                    .combineWithFn(fallback)((current, below) => current(kind).getOrElse(below(kind)))
+                    .distinct,
                 onClick.mapToChecked --> (isChecked => preferences.update(_.updated(kind, Some(isChecked))))
               )
             ),
@@ -129,12 +133,13 @@ object Notifications {
       * which asks only about its turns. A question left out is not answered differently; the answer the form was seeded
       * with travels back untouched.
       *
-      * `fallback` is what a question this level has not answered shows: what it falls back to below. `captionOf` is for
-      * a form that words a question its own way.
+      * `fallback` is what a question this level has not answered shows: what it falls back to below, as it stands now,
+      * so that a change to that level redraws the questions that follow it. `captionOf` is for a form that words a
+      * question its own way.
       */
     def editor(
         preferences: Var[NotificationPreferences],
-        fallback: NotificationType => Boolean,
+        fallback: Signal[NotificationType => Boolean],
         kinds: Seq[NotificationType],
         captionOf: NotificationType => String
     ): HtmlElement =
@@ -183,7 +188,7 @@ object Notifications {
         heading: String,
         explanation: String,
         preferences: Var[NotificationPreferences],
-        fallback: NotificationType => Boolean = _ => true,
+        fallback: Signal[NotificationType => Boolean] = Val(_ => true),
         saveLabel: String = Buttons.notifications.save,
         cascades: Seq[Cascade] = Nil,
         kinds: Seq[NotificationType] = NotificationType.values.toSeq,
