@@ -37,7 +37,7 @@ object Tournaments {
     // ---- lists -------------------------------------------------------------------------------
 
     /** A game's open competitions that the caller could enter, each with its Join button -- their own, then everybody
-      * else's -- its challenges under one heading and its tournaments under another, with the buttons that open the New
+      * else's -- under an Open heading for each category of their formats, with the buttons that open the New
       * Competition dialogs: Create Challenge, Create Tournament, one for each category of the formats the game offers.
       */
     def gameSection(game: Game): HtmlElement =
@@ -72,18 +72,7 @@ object Tournaments {
                 newCompetitionButton(NewCompetition(category))
             )
           ),
-          openSection(
-            game = game,
-            heading = Headings.tournaments.openChallenges,
-            empty = "No open challenges in this game.",
-            isWanted = isChallenge
-          ),
-          openSection(
-            game = game,
-            heading = Headings.tournaments.openTournaments,
-            empty = "No open tournaments in this game.",
-            isWanted = s => !isChallenge(s)
-          ),
+          children <-- openCategories(game.gameId).split(identity)((category, _, _) => openSection(game, category)),
           // The formats the game offers, for whoever administers it: nothing at all for anybody else.
           child <-- Store.currentPlayer.flatMapSwitch {
               case Some(player) =>
@@ -101,23 +90,35 @@ object Tournaments {
           }
         )
 
-    /* One of a game's two lists of open competitions -- its challenges, or its tournaments -- each with a refresh of
-     * its own, which re-fetches the game's open competitions for both. */
-    private def openSection(
-        game: Game,
-        heading: String,
-        empty: String,
-        isWanted: TournamentSummary => Boolean
-    ): HtmlElement =
+    /* The game's open competitions, as the one fetch of them holds them. */
+    private def openIn(gameId: GameId): Signal[Seq[TournamentSummary]] =
+        Store.tournamentsByGame.signal.map(_.getOrElse(gameId, Seq.empty)).distinct
+
+    /* The categories the game screen lists open competitions under: each the game offers, whether or not anything is
+     * open in it, and each that something open is of though the game no longer offers it, in the order of the Create
+     * buttons. Last, `None`, for any open competition whose format has no category -- only while there is one. */
+    private def openCategories(gameId: GameId): Signal[List[Option[String]]] =
+        categoriesOffered(gameId)
+            .combineWith(openIn(gameId))
+            .map((offered, open) =>
+                (offered.map(Some(_)) ++ open.map(_.category)).distinct.sortBy(c => (c.isEmpty, c.map(categoryOrder)))
+            )
+            .distinct
+
+    /* One of a game's lists of open competitions, those of one category, with a refresh of its own, which re-fetches
+     * the game's open competitions for every category. */
+    private def openSection(game: Game, category: Option[String]): HtmlElement =
         Views.refreshableSection(
-          heading = heading,
+          heading = category.fold(Headings.tournaments.openOther)(c => Headings.tournaments.open(category = c)),
           reload = () => Store.reloadTournaments(game.gameId),
           subsection = false
         )(
           listing(
-            Store.tournamentsByGame.signal.map(_.getOrElse(game.gameId, Seq.empty).filter(isWanted)).distinct,
+            openIn(game.gameId).map(_.filter(_.category == category)).distinct,
             Store.loading(Store.Fetch.Tournaments(game.gameId))
-          )(p(cls := "empty", empty))(rows => summaryList(rows, showGame = false, joinIn = Some(game)))
+          )(p(cls := "empty", "None open in this game."))(rows =>
+              summaryList(rows, showGame = false, joinIn = Some(game))
+          )
         )
 
     /* The buttons the new competition dialogs are opened from, so closing one can put focus back on its own. */
@@ -131,10 +132,14 @@ object Tournaments {
               _.getOrElse(gameId, Seq.empty)
                   .flatMap(_.category)
                   .distinct
-                  .sortBy(c => (!NewCompetition(c).isChallenge, c.toLowerCase))
+                  .sortBy(categoryOrder)
                   .toList
             )
             .distinct
+
+    /* Challenge first, as the one most people come for, then the rest alphabetically. */
+    private def categoryOrder(category: String): (Boolean, String) =
+        (!NewCompetition(category).isChallenge, category.toLowerCase)
 
     /* Create Challenge, Create Tournament: each opens the form as its own dialog, with its category's formats. */
     private def newCompetitionButton(kind: NewCompetition): HtmlElement =

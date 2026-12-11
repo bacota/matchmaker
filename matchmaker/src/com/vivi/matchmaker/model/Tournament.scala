@@ -248,7 +248,8 @@ case class TournamentEntry(characterId: Option[CharacterId] = None)
 /** A tournament as a list shows it: the tournament, its game's name, its owner's nickname, how many have entered,
   * whether the viewer owns it, has entered it, or is invited, and whether it is under way with every match of its round
   * over — so that, unless its rounds start themselves, it waits on its owner to start the next. `formatName` is the
-  * name of the model it was made from, and `round` the round being played, `None` before it starts.
+  * name of the model it was made from, `category` that model's category -- the game screen's Create button it is
+  * offered under, and the Open section it is listed in -- and `round` the round being played, `None` before it starts.
   */
 case class TournamentSummary(
     tournament: Tournament,
@@ -260,6 +261,7 @@ case class TournamentSummary(
     isInvited: Boolean,
     isRoundOver: Boolean = false,
     formatName: String = "",
+    category: Option[String] = None,
     round: Option[Int] = None,
     /** The players its round waits on to choose a role, or to state their preferences for roles bid for, by nickname:
       * the matches still choosing cannot begin until they do.

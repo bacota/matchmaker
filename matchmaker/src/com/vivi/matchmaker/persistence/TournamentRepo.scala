@@ -3,7 +3,7 @@ package com.vivi.matchmaker.persistence
 import cats.effect.IO
 import cats.syntax.all._
 import skunk._
-import skunk.data.{Arr, TransactionAccessMode, TransactionIsolationLevel}
+import skunk.data.Arr
 import skunk.implicits._
 import skunk.codec.all._
 import natchez.Trace.Implicits.noop
@@ -336,10 +336,11 @@ class TournamentRepo(session: Session[IO]) {
     // Not yet started: what a game's screen lists, as the partial index `tournament_not_started` is written.
     private val isNotStarted: Fragment[Void] = sql"t.status = 'open'"
 
-    // What a list shows beside each tournament, for a viewer: its game's name, its owner's nickname, how many
-    // entries are still in it, whether the viewer has an entry or an invitation, whether it is under way
-    // with every match of its round over -- waiting, unless its rounds start themselves, on its owner -- the name
-    // of its format, the round being played, and who that round waits on to choose a role or state their preferences
+    // What a list shows beside each tournament `t`, joined to its game `g`, its owner `o` and its format `f`, for a
+    // viewer: its game's name, its owner's nickname, how many entries are still in it, whether the viewer has an entry
+    // or an invitation, whether it is under way with every match of its round over -- waiting, unless its rounds start
+    // themselves, on its owner -- the name and category of its format, the round being played, and who that round
+    // waits on to choose a role or state their preferences
     // for roles bid for: the seats `TournamentMatchRepo.choosingFor` finds for their player, by nickname.
     private val summaryColumns =
         sql"""g.display_name, o.nickname,
@@ -357,7 +358,7 @@ class TournamentRepo(session: Session[IO]) {
               t.status = 'running' AND t.current_round IS NOT NULL AND NOT EXISTS (SELECT 1 FROM match m
                        WHERE m.game_id = t.game_id AND m.tournament_id = t.tournament_id
                          AND m.round = t.current_round AND m.status <> 'F'),
-              (SELECT f.name FROM tournament_model f WHERE f.tournament_model_id = t.tournament_model_id),
+              f.name, f.category,
               t.current_round,
               COALESCE((SELECT array_agg(DISTINCT pl.nickname ORDER BY pl.nickname) FROM match m
                          JOIN participant s ON s.game_id = m.game_id AND s.match_id = m.match_id
@@ -370,16 +371,44 @@ class TournamentRepo(session: Session[IO]) {
                                                     AND o.game_role_id IS NULL AND NOT o.is_forfeit)),
                        '{}')"""
 
-    private val summaryRow = text *: text *: int8 *: bool *: bool *: bool *: text *: int4.opt *: _text
+    private val summaryRow = text *: text *: int8 *: bool *: bool *: bool *: text *: text.opt *: int4.opt *: _text
 
-    // The row decodes as one element, its summary as nine more: (game, id, row, game name, owner, entries,
-    // entered, invited, round over, format, round, waiting to choose).
-    private type SummaryRow =
-        (GameId, TournamentId, Row, String, String, Long, Boolean, Boolean, Boolean, String, Option[Int], Arr[String])
+    // The row decodes as one element, its summary as ten more: (game, id, row, game name, owner, entries,
+    // entered, invited, round over, format, category, round, waiting to choose).
+    private type SummaryRow = (
+        GameId,
+        TournamentId,
+        Row,
+        String,
+        String,
+        Long,
+        Boolean,
+        Boolean,
+        Boolean,
+        String,
+        Option[String],
+        Option[Int],
+        Arr[String]
+    )
     private val summaryCodec: Codec[SummaryRow] = gameId *: tournamentId *: row *: summaryRow
 
     private def summaryOf(viewer: PlayerId)(s: SummaryRow): TournamentSummary = {
-        val (game, id, r, gameName, owner, entrants, entered, invited, roundOver, formatName, round, choosing) = s
+        val (
+          game,
+          id,
+          r,
+          gameName,
+          owner,
+          entrants,
+          entered,
+          invited,
+          roundOver,
+          formatName,
+          category,
+          round,
+          choosing
+        ) =
+            s
         val t = tournamentOf(game = game, id = id, r = r)
         TournamentSummary(
           tournament = t,
@@ -391,24 +420,11 @@ class TournamentRepo(session: Session[IO]) {
           isInvited = invited,
           isRoundOver = roundOver,
           formatName = formatName,
+          category = category,
           round = round,
           waitingToChoose = choosing.flattenTo(List)
         )
     }
-
-    private def selectSummariesForGame(where: Fragment[Void]): Query[((PlayerId, PlayerId), GameId), SummaryRow] =
-        sql"""SELECT t.game_id, t.tournament_id, ${columnsOf("t")}, $summaryColumns
-          FROM tournament t JOIN game g ON g.game_id = t.game_id JOIN player o ON o.player_id = t.owner
-          WHERE t.game_id = $gameId AND $where
-          ORDER BY t.create_date DESC, t.tournament_id DESC""".query(summaryCodec)
-
-    // A game's list, in two halves, each read by `tournament_not_started` and holding only the rows it shows, so that
-    // no invitationals the viewer has no part in are read and summarised to be thrown away.
-    private def selectForGame[A](where: Fragment[A]) =
-        sql"""SELECT t.game_id, t.tournament_id, ${columnsOf("t")}, $summaryColumns
-          FROM tournament t JOIN game g ON g.game_id = t.game_id JOIN player o ON o.player_id = t.owner
-          WHERE t.game_id = $gameId AND $isNotStarted AND $where
-          ORDER BY t.create_date DESC, t.tournament_id DESC""".query(summaryCodec)
 
     // Whether the viewer could enter one taking entries now, as `TournamentService.enterIn` decides it: not full, with an
     // entry left to them, their rating in its range, and -- by invitation, unless it is theirs -- invited. In a
@@ -455,11 +471,16 @@ class TournamentRepo(session: Session[IO]) {
                                                      AND ci.character_id = c.character_id))))
           )"""
 
-    // The viewer's own that they could enter.
-    private val selectOwnEnterableForGame = selectForGame(sql"t.owner = $playerId AND $canEnter")
-
-    // Somebody else's that the viewer could enter.
-    private val selectOthersEnterableForGame = selectForGame(sql"t.owner <> $playerId AND $canEnter")
+    // A game's open competitions that the viewer could enter, every category of them in one statement, read by
+    // `tournament_not_started` and holding only the rows it shows, so that no invitationals the viewer has no part in
+    // are read and summarised to be thrown away. The viewer's own come first, then everybody else's, newest first
+    // within each.
+    private val selectEnterableForGame: Query[((PlayerId, PlayerId), GameId, PlayerId, PlayerId), SummaryRow] =
+        sql"""SELECT t.game_id, t.tournament_id, ${columnsOf("t")}, $summaryColumns
+          FROM tournament t JOIN game g ON g.game_id = t.game_id JOIN player o ON o.player_id = t.owner
+          JOIN tournament_model f ON f.tournament_model_id = t.tournament_model_id
+          WHERE t.game_id = $gameId AND $isNotStarted AND $canEnter
+          ORDER BY t.owner <> $playerId, t.create_date DESC, t.tournament_id DESC""".query(summaryCodec)
 
     private val selectNotOverForPlayer
         : Query[((PlayerId, PlayerId), (PlayerId, PlayerId, PlayerId, PlayerId), GameScope), SummaryRow] =
@@ -467,6 +488,7 @@ class TournamentRepo(session: Session[IO]) {
           FROM ($playersLiveTournaments) mine
           JOIN tournament t ON t.game_id = mine.game_id AND t.tournament_id = mine.tournament_id
           JOIN game g ON g.game_id = t.game_id JOIN player o ON o.player_id = t.owner
+          JOIN tournament_model f ON f.tournament_model_id = t.tournament_model_id
           WHERE ${SkunkCodecs.inGameScope("t.game_id")}
           ORDER BY t.create_date DESC, t.tournament_id DESC""".query(summaryCodec)
 
@@ -476,6 +498,7 @@ class TournamentRepo(session: Session[IO]) {
     private val selectEndedOwnedSince: Query[((PlayerId, PlayerId), PlayerId, Instant, GameScope), SummaryRow] =
         sql"""SELECT t.game_id, t.tournament_id, ${columnsOf("t")}, $summaryColumns
           FROM tournament t JOIN game g ON g.game_id = t.game_id JOIN player o ON o.player_id = t.owner
+          JOIN tournament_model f ON f.tournament_model_id = t.tournament_model_id
           WHERE t.owner = $playerId AND t.status IN ('finished', 'cancelled') AND $endedAt >= $instant
             AND ${SkunkCodecs.inGameScope("t.game_id")}
           ORDER BY $endedAt DESC, t.tournament_id DESC""".query(summaryCodec)
@@ -483,24 +506,14 @@ class TournamentRepo(session: Session[IO]) {
     private val selectSummary: Query[((PlayerId, PlayerId), GameId, TournamentId), SummaryRow] =
         sql"""SELECT t.game_id, t.tournament_id, ${columnsOf("t")}, $summaryColumns
           FROM tournament t JOIN game g ON g.game_id = t.game_id JOIN player o ON o.player_id = t.owner
+          JOIN tournament_model f ON f.tournament_model_id = t.tournament_model_id
           WHERE t.game_id = $gameId AND t.tournament_id = $tournamentId""".query(summaryCodec)
 
     /** A game's open competitions that `viewer` could enter now: their own, then everybody else's. Newest first within
       * each.
       */
     def openForGame(game: GameId, viewer: PlayerId): IO[List[TournamentSummary]] =
-        // One snapshot for both halves: they are told apart by the owner, which can change between two statements,
-        // and a tournament handed over between them would be listed twice or not at all.
-        session
-            .transaction(TransactionIsolationLevel.RepeatableRead, TransactionAccessMode.ReadOnly)
-            .use(_ =>
-                for {
-                    own <- session.execute(selectOwnEnterableForGame)(((viewer, viewer), game, (viewer, viewer)))
-                    enterable <- session.execute(selectOthersEnterableForGame)(
-                      ((viewer, viewer), game, (viewer, viewer))
-                    )
-                } yield (own ++ enterable).map(summaryOf(viewer))
-            )
+        session.execute(selectEnterableForGame)(((viewer, viewer), game, viewer, viewer)).map(_.map(summaryOf(viewer)))
 
     /** The tournaments `viewer` owns, has entered or is invited to, in the games `games` allows, that are not over,
       * newest first.

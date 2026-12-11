@@ -368,4 +368,32 @@ class TournamentRepoSpec extends FunSuite with QuietTests {
         assertEquals(mine.size, 1)
         assertEquals(stranger, 0)
     }
+
+    test("a game's open competitions come in one list, the viewer's own first, each with its format's category") {
+        val open = run { session =>
+            for {
+                f <- fixture(session)
+                ladder = copyOf(SingleElimination).copy(category = Some("Ladder"))
+                _ <- new TournamentModelRepo(session).create(ladder)
+                theirs <- new TournamentRepo(session).create(
+                  t = tournamentIn(f).copy(
+                    owner = f.other.playerId,
+                    tournamentModelId = ladder.tournamentModelId,
+                    settings = tournamentIn(f).settings.copy(isInvitational = false)
+                  ),
+                  siteOrigin = None
+                )
+                _ <- new StageRepo(session).copy(
+                  game = f.game.gameId,
+                  tournament = theirs.tournamentId,
+                  design = ladder.design
+                )
+                _ <- new PoolRepo(session).createRoot(f.game.gameId, theirs.tournamentId)
+                _ <- made(session, f)
+                open <- new TournamentRepo(session).openForGame(f.game.gameId, f.owner.playerId)
+            } yield open
+        }
+        assertEquals(open.map(_.isOwner), List(true, false))
+        assertEquals(open.map(_.category), List(SingleElimination.category, Some("Ladder")))
+    }
 }
