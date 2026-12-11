@@ -453,6 +453,19 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
         )
     }
 
+    cases("SaveGameNotifications: the caller's own answers for one game") {
+        val w = world()
+        val p = run(register(w, "one game"))
+        val game = run(newGame())
+        check(w, ActionKind.SaveGameNotifications, p, Scope(game = game))(
+          w.services.notifications.updateForGame(
+            callerExternalId = p.externalId,
+            gameId = game.gameId,
+            preferences = NotificationPreferences(isNotifiedOfMatchEnded = Some(false))
+          )
+        )
+    }
+
     cases("RecordEmail: a new address, leaving a bounced one's suppression behind") {
         val w = world()
         val address = s"${unique("bounced")}@example.com"

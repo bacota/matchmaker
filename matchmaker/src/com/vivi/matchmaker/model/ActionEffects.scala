@@ -11,6 +11,7 @@ enum ActionKind {
     case Register
     case RetryNotifications
     case SaveNotifications
+    case SaveGameNotifications
     case RecordEmail
     case CheckOwedMatches
     case SaveGame
@@ -98,6 +99,9 @@ object ActionEffects {
         // Saved for every game, the caller's own answers are merged into each game's they have answered separately,
         // by a rule the settings read back rather than the screen restating it.
         case ActionKind.SaveNotifications => Set(NotificationSettings)
+        // One game's row, read back with the rest, so that the save and a defaults save overlapping it are ordered by
+        // when each was asked for rather than patched into the store by hand.
+        case ActionKind.SaveGameNotifications => Set(NotificationSettings)
         // A suppression is held against an address, so a new one leaves the old one's behind.
         case ActionKind.RecordEmail => Set(NotificationSettings)
         // The engines may say a running match has ended, or send a finished one's results.

@@ -188,16 +188,19 @@ object ApiClient {
         )
 
     /** Saves the caller's answers for one game. `applyToMatches` carries them into the matches of that game they are
-      * still playing, which is the only cascade this level has: there is no level between one game and another.
+      * still playing, which is the only cascade this level has: there is no level between one game and another. Its
+      * answer carries the settings when `include` names them, this game's row as the server stored it.
       */
     def updateGameNotifications(
         gameId: GameId,
         preferences: NotificationPreferences,
-        applyToMatches: Boolean = false
-    ): Future[Unit] =
-        sendUnit(
+        applyToMatches: Boolean,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.PUT,
           path = s"/me/notifications/games/${gameId.value}",
+          include = include,
           body = Some(write(Json.PreferencesRequest(preferences = preferences, isAppliedToMatches = applyToMatches)))
         )
 

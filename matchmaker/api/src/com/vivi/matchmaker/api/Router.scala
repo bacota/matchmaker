@@ -215,7 +215,7 @@ object Router {
                         if (r.isAppliedToGames)
                             IO.pure(Errors.badRequest(ErrorText.request.applyToGamesHere))
                         else
-                            noContent(
+                            acting(asker, ActionKind.SaveGameNotifications, 204)(
                               services.notifications.updateForGame(
                                 callerExternalId = caller,
                                 gameId = id,

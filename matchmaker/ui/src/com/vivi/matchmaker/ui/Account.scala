@@ -546,26 +546,26 @@ object Account {
                         saveLabel = Buttons.account.saveForGame,
                         cascades = Seq(alsoMatches)
                       ) { preferences =>
-                          // Guarded like the save above, and for the same reason: this writes one
-                          // player's answers into a store the next player may already be reading.
+                          // An action, through `Store.act`, as the defaults save is: its answer carries the settings as
+                          // the server left them. Patching this game's row in by hand left it unstamped, so a defaults
+                          // save asked before it but answered after it put back the settings it had read, without this
+                          // game's answers -- and the form, seeded from the store, offered the old answers to save.
+                          // `act` commits nothing for a session that has ended meanwhile.
                           val signIn = Store.currentSignIn
-                          ApiClient
-                              .updateGameNotifications(
-                                gameId = gameId,
-                                preferences = preferences,
-                                applyToMatches = alsoMatches.chosen.now()
+                          Store
+                              .act(
+                                action = include =>
+                                    ApiClient.updateGameNotifications(
+                                      gameId = gameId,
+                                      preferences = preferences,
+                                      applyToMatches = alsoMatches.chosen.now(),
+                                      include = include
+                                    ),
+                                kind = ActionKind.SaveGameNotifications
                               )
                               .map { _ =>
-                                  if (Store.isStillSignedInAs(signIn)) {
-                                      perGame.update(_.updated(gameId, preferences))
-                                      Store.notificationSettings.update(_.map { current =>
-                                          current.copy(
-                                            games = current.games.filterNot(_.gameId == gameId) :+
-                                                com.vivi.matchmaker.model
-                                                    .GameNotificationPreferences(gameId, preferences)
-                                          )
-                                      })
-                                  }
+                                  // What this form now holds, for the picker coming back to this game.
+                                  if (Store.isStillSignedInAs(signIn)) perGame.update(_.updated(gameId, preferences))
                               }
                       }
               }

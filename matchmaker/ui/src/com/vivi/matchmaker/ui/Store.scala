@@ -1889,6 +1889,11 @@ object Store {
         val completed = lists.flatMap(completedOf).distinct
         completed.foreach(beginCompleted)
         val previous = fetches.map(what => what -> latestAsk.get(what)).toMap
+        // The newest asks of the lists a game this saves shares with other screens, as they stood at the click: one
+        // asked since is newer than what this answer read, and `commitMade` leaves it alone.
+        val sharedAtClick =
+            if (lists.exists(isMadeGameScreen)) sharedScreenFetches.map(what => what -> latestAsk.get(what)).toMap
+            else Map.empty[Fetch, Option[Int]]
         // The reloads still out that this overtakes: one that answers before this fails was dropped, and is asked again.
         val overtaken = fetches.flatMap(what => newestReload.get(what).filterNot(_.isCompleted).map(what -> _)).toMap
         val stamp = ask(fetches)
@@ -1900,7 +1905,7 @@ object Store {
             case Success(acted) =>
                 if (isStillSignedInAs(signIn)) {
                     // Stamped before the screen is shown, so that it shows them as asked for rather than as unasked.
-                    val made = commitMade(named = lists, answers = acted.lists)
+                    val made = commitMade(named = lists, answers = acted.lists, sharedAtClick = sharedAtClick)
                     goTo(acted.result).foreach(next => if (page.now() == from) show(next, isAsked = true))
                     beforeCommit(Success(acted.result))
                     commit(acted.lists).flatMap(_ => made()).map(_ => acted.result)
@@ -1926,24 +1931,57 @@ object Store {
     }
 
     /* The screen of a game the action saved (`Listed.GameScreen` with no game), which the answer names by the game it
-     * read, since the request could not: its sections, which are that game's, could not be stamped as it was sent, so
-     * they are stamped as it answers, and committed by what this hands back. Nothing can have asked about a game
-     * before it was made, so nothing older is overtaken. Called only while the session that asked is still signed in. */
-    private def commitMade(named: Seq[Listed], answers: Seq[ListedAnswer]): () => Future[Unit] = {
+     * read, since the request could not.
+     *
+     * The game's own sections could not be stamped as it was sent, so they are stamped as it answers: nothing can have
+     * asked about a game before it was made, so nothing older is overtaken. The sections it shares with other screens
+     * (`sharedScreenSections`) can have been asked about meanwhile -- the poll of a match being created, a refresh --
+     * and such an ask is newer than what this answer read. So each of those is taken only if its newest ask is still
+     * the one it had at the click (`sharedAtClick`), and left out otherwise, for that newer ask to answer for: stamping
+     * it here would let this older read win over it whichever answered first.
+     *
+     * The game's history is shown as loading from here and until it is committed, as `loadScreen` shows a screen's, but
+     * only while the new game's screen is the one shown: a viewer who has moved on is shown their own list's.
+     *
+     * Committed by what this hands back. Called only while the session that asked is still signed in. */
+    private def commitMade(
+        named: Seq[Listed],
+        answers: Seq[ListedAnswer],
+        sharedAtClick: Map[Fetch, Option[Int]]
+    ): () => Future[Unit] = {
         val made = answers.collect {
             case ListedAnswer.GameScreen(screen @ Listed.GameScreen(Some(_), _), _) if !named.contains(screen) => screen
         }
         if (made.isEmpty) () => Future.unit
         else {
-            val sections = made.flatMap(listedSections)
+            val signIn = currentSignIn
+            val unchanged = sharedAtClick.collect {
+                case (what, atClick) if latestAsk.get(what) == atClick => what
+            }.toSet
+            val sections = made
+                .flatMap(listedSections)
+                .filter(section => !sharedScreenFetches.contains(section.fetch) || unchanged.contains(section.fetch))
             val fetches = sections.map(_.fetch).distinct
             val stamp = ask(fetches)
             () => {
+                val shown = made.flatMap(completedOf).distinct.filter(list => completedFor(page.now()).contains(list))
+                shown.foreach(beginCompleted)
                 val committed = reloadEachAs(action = Future.successful(answers), stamp = stamp, sections = sections)
                 fetches.foreach(newestReload.update(_, committed))
+                shown.foreach(list =>
+                    committed
+                        .flatMap(_ => answered(Seq(Fetch.Completed(list))))
+                        .foreach(_ => endCompleted(list = list, signIn = signIn))
+                )
                 committed
             }
         }
+    }
+
+    /* A named screen of a game the action is to save, which has no id until the answer gives it one. */
+    private def isMadeGameScreen(listed: Listed): Boolean = listed match {
+        case Listed.GameScreen(None, _) => true
+        case _                          => false
     }
 
     /** Several lists read in one request, for a click that changes nothing but reloads them (`GET /me/lists`): `act`
@@ -2146,8 +2184,12 @@ object Store {
      * caller's due and running matches, competitions and role choices come with it, every game's, which the screen
      * shows its slice of: without them, arriving at a game showed those lists as the last full load left them, and a
      * match begun since -- a challenge just accepted -- stayed out of Current Matches until the browser was reloaded. */
-    private def gameScreenSections(gameId: GameId): Seq[Section[TournamentJson.GameScreen]] = {
-        val list = CompletedList.Mine(Some(gameId))
+    private def gameScreenSections(gameId: GameId): Seq[Section[TournamentJson.GameScreen]] =
+        sharedScreenSections ++ ownScreenSections(gameId)
+
+    /* The sections of a game's screen that are not the game's own, every game's lists of which the screen shows its
+     * slice: the same whichever game's screen carries them, and asked for by other screens and refreshes too. */
+    private def sharedScreenSections: Seq[Section[TournamentJson.GameScreen]] =
         Seq[Section[TournamentJson.GameScreen]](
           Section(fetch = Fetch.Due, commit = screen => due.set(screen.due)),
           Section(
@@ -2157,6 +2199,22 @@ object Store {
           ),
           Section(fetch = Fetch.MyTournaments, commit = screen => myTournaments.set(screen.myTournaments)),
           Section(fetch = Fetch.TournamentChoices, commit = screen => tournamentChoices.set(screen.tournamentChoices)),
+          // Only an admin of the game is sent every format, and only an admin is shown the panel that reads them.
+          Section(
+            fetch = Fetch.AllTournamentModels,
+            commit = screen => screen.allTournamentModels.foreach(allTournamentModels.set),
+            hasAnswer = _.allTournamentModels.isDefined
+          ),
+          Section(fetch = Fetch.BarredGames, commit = screen => barredGames.set(screen.barredGames.toSet))
+        )
+
+    /* The fetches of `sharedScreenSections`, which a save that makes a game can name before the game is known. */
+    private lazy val sharedScreenFetches: Seq[Fetch] = sharedScreenSections.map(_.fetch)
+
+    /* The sections of a game's screen that are that game's alone. */
+    private def ownScreenSections(gameId: GameId): Seq[Section[TournamentJson.GameScreen]] = {
+        val list = CompletedList.Mine(Some(gameId))
+        Seq[Section[TournamentJson.GameScreen]](
           Section(
             fetch = Fetch.Completed(list),
             commit = screen => showWindow(list = list, answer = screen.completed),
@@ -2170,12 +2228,6 @@ object Store {
             fetch = Fetch.TournamentModels(gameId),
             commit = screen => tournamentModelsByGame.update(_.updated(gameId, screen.tournamentModels))
           ),
-          // Only an admin of the game is sent every format, and only an admin is shown the panel that reads them.
-          Section(
-            fetch = Fetch.AllTournamentModels,
-            commit = screen => screen.allTournamentModels.foreach(allTournamentModels.set),
-            hasAnswer = _.allTournamentModels.isDefined
-          ),
           Section(
             fetch = Fetch.Characters(gameId),
             commit = screen => charactersByGame.update(_.updated(gameId, screen.characters))
@@ -2184,7 +2236,6 @@ object Store {
             fetch = Fetch.GameAdmins(gameId),
             commit = screen => gameAdminsByGame.update(_.updated(gameId, screen.admins))
           ),
-          Section(fetch = Fetch.BarredGames, commit = screen => barredGames.set(screen.barredGames.toSet)),
           Section(
             fetch = Fetch.Rankings(gameId),
             commit = screen =>
