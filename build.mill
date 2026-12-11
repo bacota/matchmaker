@@ -292,7 +292,10 @@ object matchmaker extends ScalaModule {
     def moduleDeps = Seq(matchmaker)
     def mvnDeps = Seq(
       mvn"com.amazonaws:aws-lambda-java-core:1.2.3",
-      mvn"com.lihaoyi::upickle:4.0.2"
+      mvn"com.lihaoyi::upickle:4.0.2",
+      // The SQS and S3 clients bring slf4j-api with no binding, and SLF4J says so on every cold
+      // start. The no-op binding, as the mailer and engines have, silences it and the SDK's logs.
+      mvn"org.slf4j:slf4j-nop:1.7.36"
     )
 
     // Json.scala lives in shared/, compiled here and again for the UI. The model directory is
