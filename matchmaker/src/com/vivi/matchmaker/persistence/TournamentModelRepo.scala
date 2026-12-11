@@ -47,16 +47,17 @@ class TournamentModelRepo(session: Session[IO]) {
             Boolean,
             Map[String, Option[String]],
             Boolean,
+            Boolean,
             Boolean
         )
     private val modelRow: Decoder[ModelRow] =
         modelId *: int4 *: text *: text *: text.opt *: int4.opt *: bool *: text *: bool *: bool *: bool *: overrides *:
-            bool *: bool
+            bool *: bool *: bool
 
     private val modelColumns =
         "tournament_model_id, version, name, description, classification, pool_size, has_late_entries, " +
             "first_stage_model_id, is_active, has_role_choice, is_root, form_overrides, has_pool_of_everyone, " +
-            "is_one_match"
+            "is_one_match, is_auto_started"
 
     private val selectModels: Query[Void, ModelRow] =
         sql"SELECT #$modelColumns FROM tournament_model".query(modelRow)
@@ -101,7 +102,8 @@ class TournamentModelRepo(session: Session[IO]) {
                       root,
                       words,
                       everyone,
-                      oneMatch
+                      oneMatch,
+                      autoStarted
                     ) =>
                     TournamentModel(
                       tournamentModelId = id,
@@ -117,7 +119,8 @@ class TournamentModelRepo(session: Session[IO]) {
                       isRoot = root,
                       formOverrides = words,
                       hasPoolOfEveryone = everyone,
-                      isOneMatch = oneMatch
+                      isOneMatch = oneMatch,
+                      isAutoStarted = autoStarted
                     )
             }
         }
@@ -198,6 +201,7 @@ class TournamentModelRepo(session: Session[IO]) {
             Boolean,
             Map[String, Option[String]],
             Boolean,
+            Boolean,
             Boolean
         )
 
@@ -213,21 +217,23 @@ class TournamentModelRepo(session: Session[IO]) {
           m.isRoot,
           m.formOverrides,
           m.hasPoolOfEveryone,
-          m.isOneMatch
+          m.isOneMatch,
+          m.isAutoStarted
         )
 
     private val insertModel: Command[TournamentModelId *: Properties] =
         sql"""INSERT INTO tournament_model (tournament_model_id, version, name, description, classification, pool_size,
                                             has_late_entries, has_role_choice, is_root, form_overrides,
-                                            has_pool_of_everyone, is_one_match, first_stage_model_id)
+                                            has_pool_of_everyone, is_one_match, is_auto_started,
+                                            first_stage_model_id)
           VALUES ($modelId, $int4, $text, $text, ${text.opt}, ${int4.opt}, $bool, $bool, $bool, $overrides, $bool,
-                  $bool, '')""".command
+                  $bool, $bool, '')""".command
 
     private val updateModel: Command[Tuple.Concat[Properties, TournamentModelId *: EmptyTuple]] =
         sql"""UPDATE tournament_model SET version = $int4, name = $text, description = $text,
                  classification = ${text.opt}, pool_size = ${int4.opt}, has_late_entries = $bool, has_role_choice = $bool,
                  is_root = $bool, form_overrides = $overrides, has_pool_of_everyone = $bool, is_one_match = $bool,
-                 is_active = true
+                 is_auto_started = $bool, is_active = true
           WHERE tournament_model_id = $modelId""".command
 
     private val setFirst: Command[(String, TournamentModelId)] =
@@ -317,6 +323,7 @@ class TournamentModelRepo(session: Session[IO]) {
                                 false,
                                 false,
                                 Map.empty,
+                                false,
                                 false,
                                 false
                               )

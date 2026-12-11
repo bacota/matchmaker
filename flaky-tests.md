@@ -14,6 +14,8 @@ what failed and what you think the cause is; take it off when it is fixed.
   full run (863 passed), with nothing changed. The models that appeared between the reads were
   `single-elimination-consolation` and `double-elimination`, which fits the same cause; `TournamentStateRepoSpec`
   writes the first.
+- 2026-12-11: failed the same way (`double-elimination` appeared) in a full run of `matchmaker.test`, then passed
+  alone.
 
 ## CharacterServiceSpec: "create records a character the game made, owned by the given player with the state it was given"
 

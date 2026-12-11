@@ -9,12 +9,18 @@ import org.scalajs.dom
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.api.{Acted, Json, ListedAnswer, Read, TournamentJson}
 
-/** Which of the game screen's two ways of making a competition was asked for. They open the same form: a challenge is
-  * made to be played in, so its creator enters it without being asked, and a tournament is made for others, so its
-  * creator enters it only by ticking "You will participate".
+/** Which of the game screen's Create buttons was pressed: one per `classification` of the formats the game offers, each
+  * opening the form with that classification's formats. A challenge is made to be played in, so its creator enters it
+  * without being asked; any other is made for others, so its creator enters it only by ticking "You will participate".
   */
-enum NewCompetition {
-    case Tournament, Challenge
+case class NewCompetition(classification: String) {
+    def isChallenge: Boolean = classification == com.vivi.matchmaker.model.tournament.standard.Classification.challenge
+}
+
+object NewCompetition {
+    val Challenge: NewCompetition = NewCompetition(
+      com.vivi.matchmaker.model.tournament.standard.Classification.challenge
+    )
 }
 
 /** What the UI knows, and how it reloads it.
@@ -984,7 +990,7 @@ object Store {
         case _                    => ()
     }
 
-    /** Goes to a game's screen with the Issue Challenge dialog open, the challenge to invite one player.
+    /** Goes to a game's screen with the Create Challenge dialog open, the challenge to invite one player.
       *
       * The invite button on somebody's page: who to invite is the one thing the game's screen cannot ask. Setting the
       * two after the navigation rather than before it, because `show` clears them — which is what keeps every *other*
@@ -1001,7 +1007,7 @@ object Store {
       */
     val editingGame: Var[Option[GameId]] = Var(None)
 
-    /** Which of the game screen's new competition dialogs is open, Create Tournament or Issue Challenge, if either. */
+    /** Which of the game screen's new competition dialogs is open, by the classification it offers, if any. */
     val showTournamentForm: Var[Option[NewCompetition]] = Var(None)
 
     /** How many finished matches the home screen shows at once. The whole history belongs to the game it was played in;

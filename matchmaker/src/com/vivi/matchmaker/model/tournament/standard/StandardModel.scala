@@ -13,11 +13,13 @@ package standard
   * The designs are built for a game of two players. Where a format's pool size follows the game, a stage leaves it
   * unset, to be the tournament's default pool size -- the game's R unless whoever creates it says otherwise -- and a
   * game whose R does not suit a format's fixed sizes is one whose admins leave it unoffered. `hasRoleChoice` is what a
-  * tournament made from it starts with: every match's seats choose their roles. `classification` is the heading it is
-  * listed under where a tournament is created, if any. `hasPoolOfEveryone` makes a tournament made from it with no pool
-  * size one pool of everyone entered, however many that is when it starts, rather than pools of the game's R.
-  * `isOneMatch` makes a tournament made from it take as many entries as one match seats -- the game's R, or for a game
-  * without roles the players per match -- whatever its owner asks for.
+  * tournament made from it starts with: every match's seats choose their roles. `classification` is what the game
+  * screen's Create button for it is named after -- Create Challenge, Create Tournament -- and a model without one is
+  * offered under none. `isAutoStarted` is whether the form starts ticked to begin a competition made from it when its
+  * seats are filled. `hasPoolOfEveryone` makes a tournament made from it with no pool size one pool of everyone
+  * entered, however many that is when it starts, rather than pools of the game's R. `isOneMatch` makes a tournament
+  * made from it take as many entries as one match seats -- the game's R, or for a game without roles the players per
+  * match -- whatever its owner asks for.
   *
   * `formOverrides` rewords the competition form while it is the format chosen: a key is a key of the UI's
   * `labels.properties` or `tips.properties` prefixed with the file's name -- `labels.competition.poolSize` for the pool
@@ -37,7 +39,8 @@ abstract class StandardModel(
     val hasRoleChoice: Boolean = false,
     val formOverrides: Map[String, Option[String]] = Map.empty,
     val hasPoolOfEveryone: Boolean = false,
-    val isOneMatch: Boolean = false
+    val isOneMatch: Boolean = false,
+    val isAutoStarted: Boolean = false
 ) {
     def design: TournamentDesign
 
@@ -56,8 +59,16 @@ abstract class StandardModel(
           isRoot = true,
           formOverrides = formOverrides,
           hasPoolOfEveryone = hasPoolOfEveryone,
-          isOneMatch = isOneMatch
+          isOneMatch = isOneMatch,
+          isAutoStarted = isAutoStarted
         )
+}
+
+/** The classifications the code gives any meaning beyond a button's name. */
+object Classification {
+
+    /** Single Match's: a competition of it is a challenge, its creator entered as it is made. */
+    val challenge: String = "Challenge"
 }
 
 object StandardModels {

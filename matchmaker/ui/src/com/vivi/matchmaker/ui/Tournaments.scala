@@ -38,7 +38,8 @@ object Tournaments {
 
     /** A game's open competitions that the caller could enter, each with its Join button -- their own, then everybody
       * else's -- its challenges under one heading and its tournaments under another, with the buttons that open the New
-      * Competition dialogs.
+      * Competition dialogs: Create Challenge, Create Tournament, one for each classification of the formats the game
+      * offers.
       */
     def gameSection(game: Game): HtmlElement =
         div(
@@ -56,7 +57,7 @@ object Tournaments {
                           savedNew(saved)
                       },
                       headingId = Some("new-competition-heading"),
-                      isChallenge = kind == NewCompetition.Challenge
+                      newKind = Some(kind)
                     ),
                     labelledBy = "new-competition-heading",
                     close = () => closeNewCompetition(game.gameId),
@@ -68,8 +69,9 @@ object Tournaments {
           // Above the open competitions rather than under their heading: making one is not part of that list.
           div(
             cls := "new-competition",
-            newCompetitionButton(kind = NewCompetition.Challenge, caption = Headings.tournaments.issueChallenge),
-            newCompetitionButton(kind = NewCompetition.Tournament, caption = Headings.tournaments.createTournament)
+            children <-- classificationsOffered(game.gameId).split(identity)((classification, _, _) =>
+                newCompetitionButton(NewCompetition(classification))
+            )
           ),
           openSection(
             game = game,
@@ -122,13 +124,26 @@ object Tournaments {
     /* The buttons the new competition dialogs are opened from, so closing one can put focus back on its own. */
     private var newCompetitionTriggers: Map[NewCompetition, dom.html.Element] = Map.empty
 
-    /* Issue Challenge or Create Tournament: each opens the form as its own dialog, headed with its own words. */
-    private def newCompetitionButton(kind: NewCompetition, caption: String): HtmlElement =
+    /* The classifications of the formats the game offers, each the name of a Create button: Challenge first, as the one
+     * most people come for, then the rest alphabetically. A format without one is offered under none. */
+    private def classificationsOffered(gameId: GameId): Signal[List[String]] =
+        Store.tournamentModelsByGame.signal
+            .map(
+              _.getOrElse(gameId, Seq.empty)
+                  .flatMap(_.classification)
+                  .distinct
+                  .sortBy(c => (!NewCompetition(c).isChallenge, c.toLowerCase))
+                  .toList
+            )
+            .distinct
+
+    /* Create Challenge, Create Tournament: each opens the form as its own dialog, with its classification's formats. */
+    private def newCompetitionButton(kind: NewCompetition): HtmlElement =
         button(
           tpe := "button",
           htmlAttr("aria-haspopup", com.raquo.laminar.codecs.StringAsIsCodec) := "dialog",
           aria.expanded <-- Store.showTournamentForm.signal.map(_.contains(kind)),
-          caption,
+          Buttons.tournaments.create(classification = kind.classification),
           onMountCallback(context => newCompetitionTriggers += kind -> context.thisNode.ref),
           onUnmountCallback(_ => newCompetitionTriggers -= kind),
           onClick --> (_ => Store.showTournamentForm.set(Some(kind)))
@@ -276,7 +291,7 @@ object Tournaments {
                     onClick --> { _ =>
                         issuingFrom = Some(w)
                         welcoming.set(None)
-                        // Its dialog's close puts the focus back on the screen's own Issue Challenge.
+                        // Its dialog's close puts the focus back on the screen's own Create Challenge.
                         Store.showTournamentForm.set(Some(NewCompetition.Challenge))
                     }
                   )
@@ -333,7 +348,7 @@ object Tournaments {
             Option.when(!isCharacterGame)(opensDialog),
             onClick --> { _ =>
                 welcoming.set(None)
-                // The button pressed goes with the welcome: the screen's Issue Challenge stands in for it, for the
+                // The button pressed goes with the welcome: the screen's Create Challenge stands in for it, for the
                 // join dialog's close to put the focus back on.
                 newCompetitionTriggers.get(NewCompetition.Challenge).foreach(_.focus())
                 if (isCharacterGame) Store.show(Store.Page.OneTournament(t.gameId, t.tournamentId))
@@ -2580,10 +2595,12 @@ object Tournaments {
       *
       * For a game without roles it also asks how many players a match has, and — for a tournament not yet started, with
       * `entered` entries so far — offers the pool size that puts everyone entered in one pool. `headingId` heads it
-      * Issue Challenge or Create Tournament, under that id, for the dialog it is shown in.
+      * Create Challenge, Create Tournament or the like, under that id, for the dialog it is shown in.
       *
-      * A new one made as a challenge (`isChallenge`) enters its creator without asking; one made as a tournament asks,
-      * unticked.
+      * A new one is made from the Create button `newKind`, and offers only the formats of its classification. One made
+      * as a challenge enters its creator without asking; any other asks, unticked. Each format chosen ticks starting
+      * when the seats are filled as the format says (`isAutoStarted`), until the creator ticks or unticks it
+      * themselves.
       */
     def form(
         game: Game,
@@ -2591,8 +2608,9 @@ object Tournaments {
         onSaved: Saved => Unit,
         entered: Int = 0,
         headingId: Option[String] = None,
-        isChallenge: Boolean = false
+        newKind: Option[NewCompetition] = None
     ): HtmlElement = {
+        val isChallenge = newKind.exists(_.isChallenge)
         val key = existing.fold("new-tournament")(t => s"tournament-${t.tournamentId.value}")
         val running = existing.exists(_.status == TournamentStatus.Running)
         val s0 = existing.map(_.settings).getOrElse(TournamentSettings())
@@ -2601,8 +2619,12 @@ object Tournaments {
         val perMatch = Var(s0.playersPerMatch.orElse(game.fewestPlayers).fold("")(_.toString))
         val name = Var(existing.map(_.name).getOrElse(""))
         val description = Var(existing.map(_.description).getOrElse(""))
+        // A new competition's, those of the classification its button was named after.
         val models: Signal[Seq[TournamentModel]] =
-            Store.tournamentModelsByGame.signal.map(_.getOrElse(game.gameId, Seq.empty))
+            Store.tournamentModelsByGame.signal.map(
+              _.getOrElse(game.gameId, Seq.empty)
+                  .filter(m => newKind.forall(k => m.classification.contains(k.classification)))
+            )
         // The model chosen, by id; none until the models have come, for a new tournament.
         val modelId: Var[Option[TournamentModelId]] = Var(existing.map(_.tournamentModelId))
         val poolSize = Var(existing.flatMap(_.defaultPoolSize).fold("")(_.toString))
@@ -2708,10 +2730,10 @@ object Tournaments {
                 filledEntrants = Option.when(m.hasPoolOfEveryone)(math.max(r, 2).toString)
                 maxEntrants.set(filledEntrants.getOrElse(""))
             }
-            // A new competition of one match starts when its seats are filled unless the creator unticks it; one of
-            // another format starts unticked. Left alone once the creator has ticked or unticked it themselves.
+            // A new competition starts when its seats are filled as its format says, unless the creator says otherwise.
+            // Left alone once the creator has ticked or unticked it themselves.
             if (existing.isEmpty && autoStart.now() == filledAutoStart) {
-                filledAutoStart = m.isOneMatch || fresh.isAutoStarted
+                filledAutoStart = m.isAutoStarted
                 autoStart.set(filledAutoStart)
             }
         }
@@ -2799,8 +2821,11 @@ object Tournaments {
             default = chosen.now().fold(fresh.hasRoleChoice)(_.hasRoleChoice)
           ),
           maxEntrants = maxEntrantsAsked,
-          isAutoStarted =
-              unlessLeftOut(key = "competition.autoStart", value = autoStart.now(), default = fresh.isAutoStarted),
+          isAutoStarted = unlessLeftOut(
+            key = "competition.autoStart",
+            value = autoStart.now(),
+            default = chosen.now().fold(fresh.isAutoStarted)(_.isAutoStarted)
+          ),
           playersPerMatch = playersPerMatch
         )
         /* "A number of players" with no number is not "everyone in the pool", though both leave `playersPerMatch`
@@ -3032,7 +3057,7 @@ object Tournaments {
           headingId.fold(emptyNode)(id =>
               h3(
                 idAttr := id,
-                if (isChallenge) Headings.tournaments.issueChallenge else Headings.tournaments.createTournament
+                Headings.tournaments.create(classification = newKind.fold("")(_.classification))
               )
           ),
           // The models as they come: an existing tournament's is found among them, and a new one starts on the first.
@@ -3284,8 +3309,7 @@ object Tournaments {
             busyButton(
               label =
                   if (existing.isDefined) Buttons.tournaments.save
-                  else if (isChallenge) Buttons.tournaments.issueChallenge
-                  else Buttons.tournaments.createTournament,
+                  else Buttons.tournaments.create(classification = newKind.fold("")(_.classification)),
               busy = savingBusy(game.gameId, existing)
             )(busy =>
                 hasTriedSaving.set(true)

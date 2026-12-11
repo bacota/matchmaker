@@ -4,10 +4,10 @@ package standard
 object BrazilianRepechage
     extends StandardModel(
       id = "brazilian-repechage",
-      version = 1,
+      version = 2,
       name = "Brazilian Repechage",
       description = "Single elimination down to eight, then modified double elimination.",
-      classification = Some("Elimination")
+      classification = Some("Tournament")
     ) {
 
     /** One match, and the loser drops a stratum. It is played in a pool of two, so it may not be drawn. */

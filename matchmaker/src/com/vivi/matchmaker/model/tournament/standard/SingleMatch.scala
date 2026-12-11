@@ -9,10 +9,11 @@ package standard
 object SingleMatch
     extends StandardModel(
       id = "SM",
-      version = 1,
+      version = 2,
       name = "Single Match",
       description = "",
-      classification = None,
+      classification = Some(Classification.challenge),
+      isAutoStarted = true,
       hasLateEntries = false,
       isOneMatch = true,
       formOverrides = Map(

@@ -4,10 +4,10 @@ package standard
 object ModifiedDoubleElimination
     extends StandardModel(
       id = "modified-double-elimination",
-      version = 1,
+      version = 2,
       name = "Modified Double Elimination",
       description = "Lose twice and you are out, until a winner of each bracket is left to meet.",
-      classification = Some("Elimination")
+      classification = Some("Tournament")
     ) {
 
     /** One match, and the loser drops a stratum. It is played in a pool of two, so it may not be drawn. */

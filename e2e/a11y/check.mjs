@@ -328,8 +328,10 @@ try {
     psql(`UPDATE player SET is_admin = true WHERE player_id = ${aliceId}`);
     await call("POST", `${MM}/tournament-models/sync`, {}, alice);
     await call("PUT", `${MM}/games/${gameId}/tournament-models/RR`, {}, alice);
+    // So that the game screen has both its Create Challenge and its Create Tournament.
+    await call("PUT", `${MM}/games/${gameId}/tournament-models/SM`, {}, alice);
 
-    // A one-match competition of the round robin format, as the Issue Challenge or Create Tournament dialog makes one: created with its
+    // A one-match competition of the round robin format, as a Create dialog makes one: created with its
     // owner entered, and its invitations sent.
     async function challenge({ poolSize, isAutoStarted = false, isOpen, isPublic = false, invitations = [] }, sub = alice) {
         const t = (await call("POST", `${MM}/games/${gameId}/tournaments`, {
@@ -422,7 +424,7 @@ try {
             await settle();
         }],
         // Each button opens its own dialog, with fields of its own, so each is checked.
-        ...["Issue Challenge", "Create Tournament"].map(caption => [`${caption} dialog`, alice, async (page, settle) => {
+        ...["Create Challenge", "Create Tournament"].map(caption => [`${caption} dialog`, alice, async (page, settle) => {
             await game(page, settle);
             await page.getByRole("button", { name: caption, exact: true }).click();
             await page.getByRole("dialog").waitFor();
