@@ -54,7 +54,7 @@ object TournamentFixtures {
               version = 1,
               name = "Round robin",
               description = "",
-              classification = None,
+              category = None,
               poolSize = None,
               hasLateEntries = false,
               TournamentDesign(List(StageDesign(hasBrackets = false, demote = None)))

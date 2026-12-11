@@ -21,8 +21,8 @@ import com.vivi.matchmaker.persistence._
   */
 class TournamentModelService[T](sessionPool: SessionPool)(using codec: TextCodec[T]) {
 
-    /** The models the game offers -- those its admins chose that are still active -- by classification and then name.
-      * Any registered player may look.
+    /** The models the game offers -- those its admins chose that are still active -- by category and then name. Any
+      * registered player may look.
       */
     def list(gameId: GameId, callerExternalId: String): IO[List[TournamentModel]] =
         sessionPool.use { session =>
@@ -30,7 +30,7 @@ class TournamentModelService[T](sessionPool: SessionPool)(using codec: TextCodec
             requireCaller(repos, callerExternalId) *> repos.tournamentModels.listOffered(gameId)
         }
 
-    /** Every model a game could offer, by classification and then name. Any registered player may look. */
+    /** Every model a game could offer, by category and then name. Any registered player may look. */
     def listAll(callerExternalId: String): IO[List[TournamentModel]] =
         sessionPool.use { session =>
             val repos = Repos(session)

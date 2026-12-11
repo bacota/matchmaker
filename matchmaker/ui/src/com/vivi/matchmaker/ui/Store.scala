@@ -9,17 +9,17 @@ import org.scalajs.dom
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.api.{Acted, Json, ListedAnswer, Read, TournamentJson}
 
-/** Which of the game screen's Create buttons was pressed: one per `classification` of the formats the game offers, each
-  * opening the form with that classification's formats. A challenge is made to be played in, so its creator enters it
-  * without being asked; any other is made for others, so its creator enters it only by ticking "You will participate".
+/** Which of the game screen's Create buttons was pressed: one per `category` of the formats the game offers, each
+  * opening the form with that category's formats. A challenge is made to be played in, so its creator enters it without
+  * being asked; any other is made for others, so its creator enters it only by ticking "You will participate".
   */
-case class NewCompetition(classification: String) {
-    def isChallenge: Boolean = classification == com.vivi.matchmaker.model.tournament.standard.Classification.challenge
+case class NewCompetition(category: String) {
+    def isChallenge: Boolean = category == com.vivi.matchmaker.model.tournament.standard.Category.challenge
 }
 
 object NewCompetition {
     val Challenge: NewCompetition = NewCompetition(
-      com.vivi.matchmaker.model.tournament.standard.Classification.challenge
+      com.vivi.matchmaker.model.tournament.standard.Category.challenge
     )
 }
 
@@ -1007,7 +1007,7 @@ object Store {
       */
     val editingGame: Var[Option[GameId]] = Var(None)
 
-    /** Which of the game screen's new competition dialogs is open, by the classification it offers, if any. */
+    /** Which of the game screen's new competition dialogs is open, by the category it offers, if any. */
     val showTournamentForm: Var[Option[NewCompetition]] = Var(None)
 
     /** How many finished matches the home screen shows at once. The whole history belongs to the game it was played in;

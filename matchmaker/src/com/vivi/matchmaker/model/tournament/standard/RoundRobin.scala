@@ -11,7 +11,7 @@ object RoundRobin
       version = 9,
       name = "Round Robin",
       description = "",
-      classification = Some("Tournament"),
+      category = Some("Tournament"),
       hasRoleChoice = true,
       hasLateEntries = false,
       hasPoolOfEveryone = true,

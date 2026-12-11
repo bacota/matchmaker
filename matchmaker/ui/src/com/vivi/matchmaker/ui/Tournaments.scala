@@ -38,8 +38,7 @@ object Tournaments {
 
     /** A game's open competitions that the caller could enter, each with its Join button -- their own, then everybody
       * else's -- its challenges under one heading and its tournaments under another, with the buttons that open the New
-      * Competition dialogs: Create Challenge, Create Tournament, one for each classification of the formats the game
-      * offers.
+      * Competition dialogs: Create Challenge, Create Tournament, one for each category of the formats the game offers.
       */
     def gameSection(game: Game): HtmlElement =
         div(
@@ -69,8 +68,8 @@ object Tournaments {
           // Above the open competitions rather than under their heading: making one is not part of that list.
           div(
             cls := "new-competition",
-            children <-- classificationsOffered(game.gameId).split(identity)((classification, _, _) =>
-                newCompetitionButton(NewCompetition(classification))
+            children <-- categoriesOffered(game.gameId).split(identity)((category, _, _) =>
+                newCompetitionButton(NewCompetition(category))
             )
           ),
           openSection(
@@ -124,26 +123,26 @@ object Tournaments {
     /* The buttons the new competition dialogs are opened from, so closing one can put focus back on its own. */
     private var newCompetitionTriggers: Map[NewCompetition, dom.html.Element] = Map.empty
 
-    /* The classifications of the formats the game offers, each the name of a Create button: Challenge first, as the one
+    /* The categories of the formats the game offers, each the name of a Create button: Challenge first, as the one
      * most people come for, then the rest alphabetically. A format without one is offered under none. */
-    private def classificationsOffered(gameId: GameId): Signal[List[String]] =
+    private def categoriesOffered(gameId: GameId): Signal[List[String]] =
         Store.tournamentModelsByGame.signal
             .map(
               _.getOrElse(gameId, Seq.empty)
-                  .flatMap(_.classification)
+                  .flatMap(_.category)
                   .distinct
                   .sortBy(c => (!NewCompetition(c).isChallenge, c.toLowerCase))
                   .toList
             )
             .distinct
 
-    /* Create Challenge, Create Tournament: each opens the form as its own dialog, with its classification's formats. */
+    /* Create Challenge, Create Tournament: each opens the form as its own dialog, with its category's formats. */
     private def newCompetitionButton(kind: NewCompetition): HtmlElement =
         button(
           tpe := "button",
           htmlAttr("aria-haspopup", com.raquo.laminar.codecs.StringAsIsCodec) := "dialog",
           aria.expanded <-- Store.showTournamentForm.signal.map(_.contains(kind)),
-          Buttons.tournaments.create(classification = kind.classification),
+          Buttons.tournaments.create(category = kind.category),
           onMountCallback(context => newCompetitionTriggers += kind -> context.thisNode.ref),
           onUnmountCallback(_ => newCompetitionTriggers -= kind),
           onClick --> (_ => Store.showTournamentForm.set(Some(kind)))
@@ -2571,7 +2570,7 @@ object Tournaments {
 
     // ---- creating and editing ---------------------------------------------------------------
 
-    /** The models offered for a game, grouped by classification, as a select's options: those with none first, under no
+    /** The models offered for a game, grouped by category, as a select's options: those with none first, under no
       * heading. `current` is drawn chosen: the options can arrive after the select's value was set, and a value set
       * before its option exists is lost, leaving the first shown as chosen.
       */
@@ -2585,13 +2584,13 @@ object Tournaments {
                       m.name
                     )
                 )
-        val (classified, unclassified) = models.partition(_.classification.isDefined)
-        options(unclassified) ++
-            classified
-                .groupBy(_.classification.get)
+        val (categorized, uncategorized) = models.partition(_.category.isDefined)
+        options(uncategorized) ++
+            categorized
+                .groupBy(_.category.get)
                 .toSeq
                 .sortBy(_._1)
-                .map((classification, inGroup) => optGroup(labelAttr := classification, options(inGroup)))
+                .map((category, inGroup) => optGroup(labelAttr := category, options(inGroup)))
     }
 
     /* The units a match time limit is given in, and how many minutes each is. */
@@ -2614,10 +2613,9 @@ object Tournaments {
       * `entered` entries so far — offers the pool size that puts everyone entered in one pool. `headingId` heads it
       * Create Challenge, Create Tournament or the like, under that id, for the dialog it is shown in.
       *
-      * A new one is made from the Create button `newKind`, and offers only the formats of its classification. One made
-      * as a challenge enters its creator without asking; any other asks, unticked. Each format chosen ticks starting
-      * when the seats are filled as the format says (`isAutoStarted`), until the creator ticks or unticks it
-      * themselves.
+      * A new one is made from the Create button `newKind`, and offers only the formats of its category. One made as a
+      * challenge enters its creator without asking; any other asks, unticked. Each format chosen ticks starting when
+      * the seats are filled as the format says (`isAutoStarted`), until the creator ticks or unticks it themselves.
       */
     def form(
         game: Game,
@@ -2636,11 +2634,11 @@ object Tournaments {
         val perMatch = Var(s0.playersPerMatch.orElse(game.fewestPlayers).fold("")(_.toString))
         val name = Var(existing.map(_.name).getOrElse(""))
         val description = Var(existing.map(_.description).getOrElse(""))
-        // A new competition's, those of the classification its button was named after.
+        // A new competition's, those of the category its button was named after.
         val models: Signal[Seq[TournamentModel]] =
             Store.tournamentModelsByGame.signal.map(
               _.getOrElse(game.gameId, Seq.empty)
-                  .filter(m => newKind.forall(k => m.classification.contains(k.classification)))
+                  .filter(m => newKind.forall(k => m.category.contains(k.category)))
             )
         // The model chosen, by id; none until the models have come, for a new tournament.
         val modelId: Var[Option[TournamentModelId]] = Var(existing.map(_.tournamentModelId))
@@ -3074,7 +3072,7 @@ object Tournaments {
           headingId.fold(emptyNode)(id =>
               h3(
                 idAttr := id,
-                Headings.tournaments.create(classification = newKind.fold("")(_.classification))
+                Headings.tournaments.create(category = newKind.fold("")(_.category))
               )
           ),
           // The models as they come: an existing tournament's is found among them, and a new one starts on the first.
@@ -3326,7 +3324,7 @@ object Tournaments {
             busyButton(
               label =
                   if (existing.isDefined) Buttons.tournaments.save
-                  else Buttons.tournaments.create(classification = newKind.fold("")(_.classification)),
+                  else Buttons.tournaments.create(category = newKind.fold("")(_.category)),
               busy = savingBusy(game.gameId, existing)
             )(busy =>
                 hasTriedSaving.set(true)
@@ -3492,7 +3490,7 @@ object Tournaments {
                         ),
                         m.name
                       ),
-                      m.classification.fold(emptyNode)(c => span(cls := "detail", s" — $c")),
+                      m.category.fold(emptyNode)(c => span(cls := "detail", s" — $c")),
                       unplayable.fold(emptyNode)(problem =>
                           p(cls := "detail", ErrorText.competitionForm.unplayable(problem.describe))
                       )

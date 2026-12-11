@@ -26,7 +26,7 @@ object TestMatches {
       version = 1,
       name = "Match holder",
       description = "",
-      classification = None,
+      category = None,
       poolSize = None,
       hasLateEntries = false,
       TournamentDesign(List(StageDesign(hasBrackets = false, demote = None)))

@@ -41,7 +41,7 @@ class TournamentSchemaSpec extends FunSuite with QuietTests {
             gameType = if (game.gameType == GameType.Character) "C" else "P"
             player = owner.value
             role = game.roles.head.gameRoleId.value
-            // A model of its own, unclassified so that no spec's sync takes it for one the code dropped.
+            // A model of its own, with no category, so that no spec's sync takes it for one the code dropped.
             model = s"'test-schema-${java.util.UUID.randomUUID()}'"
             _ <- exec(
               session,

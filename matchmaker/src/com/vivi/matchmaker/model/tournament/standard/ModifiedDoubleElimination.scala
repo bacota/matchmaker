@@ -7,7 +7,7 @@ object ModifiedDoubleElimination
       version = 2,
       name = "Modified Double Elimination",
       description = "Lose twice and you are out, until a winner of each bracket is left to meet.",
-      classification = Some("Tournament")
+      category = Some("Tournament")
     ) {
 
     /** One match, and the loser drops a stratum. It is played in a pool of two, so it may not be drawn. */

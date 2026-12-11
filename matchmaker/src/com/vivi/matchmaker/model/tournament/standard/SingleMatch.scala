@@ -12,7 +12,7 @@ object SingleMatch
       version = 2,
       name = "Single Match",
       description = "",
-      classification = Some(Classification.challenge),
+      category = Some(Category.challenge),
       isAutoStarted = true,
       hasLateEntries = false,
       isOneMatch = true,

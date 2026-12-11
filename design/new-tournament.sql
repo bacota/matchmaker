@@ -9,7 +9,7 @@ create table tournament_model(
     version            INT NOT NULL DEFAULT 1 CHECK (version > 0),
     name               TEXT   NOT NULL,
     description        TEXT   NOT NULL DEFAULT '',
-    classification     TEXT,
+    category           TEXT,
     -- The default pool size the create form suggests, which the creator may change. NULL suggests the
     -- game's R.
     pool_size          int CHECK (pool_size > 0),

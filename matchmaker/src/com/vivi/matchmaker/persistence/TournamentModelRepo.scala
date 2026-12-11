@@ -93,7 +93,7 @@ class TournamentModelRepo(session: Session[IO]) {
                       version,
                       name,
                       description,
-                      classification,
+                      category,
                       poolSize,
                       late,
                       _,
@@ -110,7 +110,7 @@ class TournamentModelRepo(session: Session[IO]) {
                       version = version,
                       name = name,
                       description = description,
-                      classification = classification,
+                      category = category,
                       poolSize = poolSize,
                       hasLateEntries = late,
                       design = designOf(id, 0),
@@ -126,9 +126,9 @@ class TournamentModelRepo(session: Session[IO]) {
         }
 
     private def listed(models: List[TournamentModel]): List[TournamentModel] =
-        models.filter(_.isRoot).sortBy(m => (m.classification, m.name.toLowerCase))
+        models.filter(_.isRoot).sortBy(m => (m.category, m.name.toLowerCase))
 
-    /** Every model a game could offer -- the roots that are active -- by classification and then name. */
+    /** Every model a game could offer -- the roots that are active -- by category and then name. */
     def listActive: IO[List[TournamentModel]] = all.map(ms => listed(ms.filter(_.isActive)))
 
     /** Every root model, deactivated or not: what a sync compares with the code. */
@@ -210,7 +210,7 @@ class TournamentModelRepo(session: Session[IO]) {
           m.version,
           m.name,
           m.description,
-          m.classification,
+          m.category,
           m.poolSize,
           m.hasLateEntries,
           m.hasRoleChoice,

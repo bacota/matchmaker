@@ -7,7 +7,7 @@ object Ladder
       version = 2,
       name = "Ladder",
       description = "Play repeatedly; win to climb a rung, lose to drop one. Runs until stopped.",
-      classification = Some("Ladder")
+      category = Some("Ladder")
     ) {
     val design: TournamentDesign = TournamentDesign(
       List(

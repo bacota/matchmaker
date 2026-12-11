@@ -161,7 +161,7 @@ class WireFormatSpec extends FunSuite {
           version = 3,
           name = "Heats",
           description = "",
-          classification = None,
+          category = None,
           poolSize = None,
           hasLateEntries = false,
           design = com.vivi.matchmaker.model.tournament.TournamentDesign(Nil),

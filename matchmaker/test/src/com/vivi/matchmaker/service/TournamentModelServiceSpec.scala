@@ -187,7 +187,7 @@ class TournamentModelServiceSpec extends FunSuite with QuietTests {
           version = 1,
           name = "Dropped",
           description = "",
-          classification = Some("Round robin"),
+          category = Some("Round robin"),
           poolSize = None,
           hasLateEntries = false,
           design = TournamentDesign(List(StageDesign(hasBrackets = false, demote = None))),

@@ -7,7 +7,7 @@ object DoubleElimination
       version = 2,
       name = "Double Elimination",
       description = "Lose twice and you are out; the two brackets' winners meet in a final.",
-      classification = Some("Tournament")
+      category = Some("Tournament")
     ) {
 
     /** One match, and the loser drops a stratum. It is played in a pool of two, so it may not be drawn. */

@@ -10,7 +10,7 @@ be rewritten in place rather than followed by a corrective migration.
 ## What changes
 
 1. **Designs become rows.** `tournament_model` and `stage_model` hold the designs a player chooses from, and
-   `classification` groups them in the create form's drop-down. Creating a tournament copies a model into
+   `category` groups them in the create form's drop-down. Creating a tournament copies a model into
    `tournament` and `stage`. Today a design is JSON in `tournament.design`, built from the standard models in `standard/` by key.
 2. **Running state becomes rows.** `pool`, `pool_member`, `round` and the new columns on `match` and `participant`
    replace `tournament.state` (JSONB), `tournament_match` and `tournament_seat`.
@@ -373,7 +373,7 @@ give another.
 `TournamentModelServiceSpec`.
 
 **UI.**
-- The create form chooses a format from the game's models, grouped by classification. Choosing one fills in its
+- The create form chooses a format from the game's models, grouped by category. Choosing one fills in its
   suggested pool size and late entries. Concurrent rounds and Public are added to the settings.
 - The game's screen has a Tournament Formats section for its admins: each format with Edit and Remove, Add a
   Format (name, kind, suggested pool size, late entries, and the stage editor), and Add the Standard Formats. Every
@@ -541,7 +541,7 @@ whether the game offers it; a format the game can't play may be unticked but not
 also see Sync Formats, which reports what it did in a live region.
 
 **Tests.** The specs share every game's models with each other, so a model a spec makes up has an id of its own and
-no classification (so a sync never removes it). `TournamentFixtures.model` adds a missing standard model under the
+no category (so a sync never removes it). `TournamentFixtures.model` adds a missing standard model under the
 sync's lock and offers it in the game.
 
 ## How this splits into PRs

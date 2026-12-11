@@ -7,7 +7,7 @@ object BrazilianRepechage
       version = 2,
       name = "Brazilian Repechage",
       description = "Single elimination down to eight, then modified double elimination.",
-      classification = Some("Tournament")
+      category = Some("Tournament")
     ) {
 
     /** One match, and the loser drops a stratum. It is played in a pool of two, so it may not be drawn. */

@@ -7,7 +7,7 @@ object SingleEliminationConsolation
       version = 2,
       name = "Single Elimination with Consolation",
       description = "Single elimination, with a match for third place.",
-      classification = Some("Tournament")
+      category = Some("Tournament")
     ) {
 
     /** One match, and the loser drops a stratum. It is played in a pool of two, so it may not be drawn. */

@@ -187,7 +187,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
           version = 1,
           name = "Rotating round robin",
           description = "",
-          classification = None,
+          category = None,
           poolSize = None,
           hasLateEntries = false,
           isRoot = true,

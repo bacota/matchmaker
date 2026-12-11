@@ -64,8 +64,8 @@ case class TournamentSettings(
 /** A design every game may offer, which a tournament is made from by copying its stages: one of the standard formats
   * the code defines ([[com.vivi.matchmaker.model.tournament.standard.StandardModels]]), as a site admin's sync last
   * wrote it, at `version`. `isRoot` is whether a tournament can be made from it; a model that is not is never listed or
-  * offered, being the inner design of another's nesting stage. `classification` names the game screen's Create button
-  * it is offered under, if any. `poolSize` is the default pool size to suggest, `None` for the game's R -- or, with
+  * offered, being the inner design of another's nesting stage. `category` names the game screen's Create button it is
+  * offered under, if any. `poolSize` is the default pool size to suggest, `None` for the game's R -- or, with
   * `hasPoolOfEveryone`, for one pool of everyone entered when the tournament starts. `hasRoleChoice` is what a
   * tournament made from it starts with: every match's seats choose their roles. A model that is not `isActive` is one
   * the code no longer defines, kept for the tournaments made from it. `formOverrides` is the model's own wording of the
@@ -79,7 +79,7 @@ case class TournamentModel(
     version: Int,
     name: String,
     description: String,
-    classification: Option[String],
+    category: Option[String],
     poolSize: Option[Int],
     hasLateEntries: Boolean,
     design: TournamentDesign,
