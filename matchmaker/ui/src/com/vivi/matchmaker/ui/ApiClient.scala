@@ -64,10 +64,11 @@ object ApiClient {
       *
       * Nothing is sent but the token: the server reads the address from the token's verified `email` claim, so the
       * request has to carry a token issued after any change, which is why its callers send it at sign-in and after a
-      * reissue. See `Store.syncEmail`.
+      * reissue. See `Store.syncEmail`. Its answer carries the notification settings when `include` names them: a
+      * suppression is held against the address replaced.
       */
-    def updateEmail(): Future[Player] =
-        send[Player](method = HttpMethod.PUT, path = "/me/email", body = None)
+    def updateEmail(include: Seq[Listed]): Future[Acted[Player]] =
+        acting[Player](method = HttpMethod.PUT, path = "/me/email", body = None, include = include)
 
     def dueMatches(): Future[Seq[MatchSummary]] = get[Seq[MatchSummary]]("/me/matches/due")
 
@@ -162,16 +163,19 @@ object ApiClient {
 
     /** Saves the caller's defaults. `applyToGames` copies them into every game they have answered separately;
       * `applyToMatches` carries the result into the matches they are still playing. Both are the offers the form makes
-      * beside the save button, and both default to off — saving a level changes that level and nothing else.
+      * beside the save button, and both default to off — saving a level changes that level and nothing else. Its answer
+      * carries the settings when `include` names them, every game's merged as the server merges them.
       */
     def updateNotifications(
         preferences: NotificationPreferences,
-        applyToGames: Boolean = false,
-        applyToMatches: Boolean = false
-    ): Future[Unit] =
-        sendUnit(
+        applyToGames: Boolean,
+        applyToMatches: Boolean,
+        include: Seq[Listed]
+    ): Future[Acted[Unit]] =
+        acting[Unit](
           method = HttpMethod.PUT,
           path = "/me/notifications",
+          include = include,
           body = Some(
             write(
               Json.PreferencesRequest(
@@ -317,9 +321,11 @@ object ApiClient {
     private def roleQuery(role: Option[GameRoleId], first: Boolean): String =
         role.fold("")(r => s"${if (first) "?" else "&"}role=${r.value}")
 
-    /** A page of a game's leaderboard, or of one role's, from page 0, best first: anybody may see it. */
-    def leaderboard(gameId: GameId, page: Int, role: Option[GameRoleId] = None): Future[Leaderboard] =
-        get[Leaderboard](s"/games/${gameId.value}/ratings?page=$page${roleQuery(role, first = false)}")
+    /** A page of a game's leaderboard, or of one role's, from page 0, best first, with the caller's own standing on it:
+      * anybody may see it.
+      */
+    def rankings(gameId: GameId, page: Int, role: Option[GameRoleId] = None): Future[Rankings] =
+        get[Rankings](s"/games/${gameId.value}/ratings?page=$page${roleQuery(role, first = false)}")
 
     /** A page of a game's public matches, running and finished, from page 0, the one that last moved first: anybody may
       * see them.
@@ -334,12 +340,6 @@ object ApiClient {
         get[Leaderboard](
           s"/games/${gameId.value}/ratings?prefix=${js.URIUtils.encodeURIComponent(prefix)}${roleQuery(role, first = false)}"
         )
-
-    /** One player's standing in a game, overall or in a role: their place, the rating it was worked out from, and their
-      * rating now. A 404 if they have no rating in it.
-      */
-    def standing(gameId: GameId, playerId: PlayerId, role: Option[GameRoleId] = None): Future[EloRating] =
-        get[EloRating](s"/games/${gameId.value}/ratings/${playerId.value}${roleQuery(role, first = true)}")
 
     /** Sets a player's Elo rating in a game outright — a game's admin's to do. */
     def setRating(gameId: GameId, playerId: PlayerId, rating: Int): Future[EloRating] =

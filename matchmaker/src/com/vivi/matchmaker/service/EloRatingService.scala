@@ -15,7 +15,8 @@ import com.vivi.matchmaker.model.{
     MatchRecord,
     ParticipantId,
     Player,
-    PlayerId
+    PlayerId,
+    Rankings
 }
 import com.vivi.matchmaker.persistence.EloRatingRepo.RatingKey
 import com.vivi.matchmaker.persistence.{EloRatingRepo, ParticipantRepo, Repos, TextCodec}
@@ -44,26 +45,48 @@ class EloRatingService[T](sessionPool: SessionPool, endings: MatchEndings = Matc
     ): IO[Leaderboard] =
         sessionPool.use { session =>
             val repos = Repos(session)
-            for {
-                // Capped so that the last place a page covers is still a number.
-                _ <- IO.raiseWhen(page < 0 || page >= Int.MaxValue / Leaderboard.pageSize)(
-                  ValidationError(ErrorText.rating.noSuchPage(page.toString))
-                )
-                _ <- requireCaller(repos.players.readByExternalId(callerExternalId), callerExternalId)
-                // Read plainly: nothing is written.
-                board <- repos.eloRatings
-                    .leaderboard(
-                      game = gameId,
-                      first = page * Leaderboard.pageSize + 1,
-                      last = (page + 1) * Leaderboard.pageSize,
-                      role = role
-                    )
-                    .flatMap {
-                        case Some(board) => IO.pure(board)
-                        case None        => IO.raiseError(noBoard(gameId, role))
-                    }
-            } yield board
+            requireCaller(repos.players.readByExternalId(callerExternalId), callerExternalId) *>
+                boardPage(repos = repos, gameId = gameId, page = page, role = role)
         }
+
+    /** [[leaderboard]]'s page with the caller's own place on that board beside it, as [[standing]] reads it, or `None`
+      * when they have no rating there: what the rankings section shows, in one request.
+      */
+    def rankings(
+        gameId: GameId,
+        page: Int,
+        callerExternalId: String,
+        role: Option[GameRoleId] = None
+    ): IO[Rankings] =
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            for {
+                caller <- requireCaller(repos.players.readByExternalId(callerExternalId), callerExternalId)
+                board <- boardPage(repos = repos, gameId = gameId, page = page, role = role)
+                // Read plainly: nothing is written. The board read above has found the game, and the role in it.
+                mine <- repos.eloRatings.readRated(game = gameId, player = caller.playerId, role = role)
+            } yield Rankings(board = board, standing = mine)
+        }
+
+    /* A page of a board, read plainly: nothing is written. Not there if the game, or the role in it, is not. */
+    private def boardPage(repos: Repos, gameId: GameId, page: Int, role: Option[GameRoleId]): IO[Leaderboard] =
+        for {
+            // Capped so that the last place a page covers is still a number.
+            _ <- IO.raiseWhen(page < 0 || page >= Int.MaxValue / Leaderboard.pageSize)(
+              ValidationError(ErrorText.rating.noSuchPage(page.toString))
+            )
+            board <- repos.eloRatings
+                .leaderboard(
+                  game = gameId,
+                  first = page * Leaderboard.pageSize + 1,
+                  last = (page + 1) * Leaderboard.pageSize,
+                  role = role
+                )
+                .flatMap {
+                    case Some(board) => IO.pure(board)
+                    case None        => IO.raiseError(noBoard(gameId, role))
+                }
+        } yield board
 
     /** The game's rated players, overall or in `role`, whose nickname begins with `prefix`, compared as the player
       * search compares — case and spacing aside — with their places and ratings: at most [[PlayerService.searchLimit]]

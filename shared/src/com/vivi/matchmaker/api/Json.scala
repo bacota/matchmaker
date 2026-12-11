@@ -94,6 +94,7 @@ object Json {
     given ReadWriter[MatchRecord] = macroRW
     given ReadWriter[EloRating] = macroRW
     given ReadWriter[Leaderboard] = macroRW
+    given ReadWriter[Rankings] = macroRW
     given ReadWriter[RoleRecord] = macroRW
     given ReadWriter[GameRecord] = macroRW
     given ReadWriter[GameMatch] = macroRW

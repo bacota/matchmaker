@@ -14,8 +14,11 @@ enum Listed {
       */
     case Home(query: Option[CompletedQuery], endedFrame: CompletedFrame, isWithGames: Boolean)
 
-    /** `/games/{g}/screen`'s answer, its completed list the first window of `frame`. */
-    case GameScreen(gameId: GameId, frame: CompletedFrame)
+    /** `/games/{g}/screen`'s answer, its completed list the first window of `frame`. `None` is the game the request
+      * saved, allowed only on `POST /games`, which is how a new game's screen comes back with its making: the answer
+      * names the game it read, so that the caller, who could not name it, knows whose screen it is.
+      */
+    case GameScreen(gameId: Option[GameId], frame: CompletedFrame)
 
     /** `/games/{g}/tournaments/{t}/screen`'s answer. `None` is the competition the request made, allowed only on `POST
       * /games/{g}/tournaments`.

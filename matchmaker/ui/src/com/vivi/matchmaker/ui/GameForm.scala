@@ -630,10 +630,14 @@ object GameForm {
     private[ui] def savingBusy(existing: Option[Game]): Var[Boolean] =
         heldBusy(existing.fold("create game")(g => s"save game ${g.gameId.value}"))
 
+    /** `opensMade`, asked as a new game's save answers, says whether to go on to that game's screen, which then comes
+      * back with the save (`Listed.GameScreen` with no game) rather than in a request of its own.
+      */
     private[ui] def gameForm(
         existing: Option[Game],
         heading: Option[(String, String)] = None,
-        onSaved: Game => Unit = _ => ()
+        onSaved: Game => Unit = _ => (),
+        opensMade: () => Boolean = () => false
     ): HtmlElement = {
         val name = Var(existing.map(_.name).getOrElse(""))
         val displayName = Var(existing.map(_.displayName).getOrElse(""))
@@ -1024,7 +1028,17 @@ object GameForm {
                         Store
                             .act(
                               action = ApiClient.createGame(game, Option(apiKey.now().trim).filter(_.nonEmpty), _),
-                              kind = ActionKind.SaveGame
+                              kind = ActionKind.SaveGame,
+                              extra =
+                                  if (existing.isEmpty)
+                                      Seq(Listed.GameScreen(gameId = None, frame = Store.completedFrame.now()))
+                                  else Nil,
+                              // The game is put in the store before its screen is shown, so that the screen finds it
+                              // there rather than looking it up; the answer below puts it there again, harmlessly.
+                              goTo = _.filter(_ => existing.isEmpty && opensMade()).map { saved =>
+                                  Store.gameSaved(saved)
+                                  Store.Page.OneGame(saved.gameId)
+                              }
                             )
                             .collect { case Some(saved) => saved },
                         busy

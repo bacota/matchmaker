@@ -151,10 +151,16 @@ object Games {
         headingId: String,
         title: String,
         close: () => Unit,
-        onSaved: Game => Unit = _ => ()
+        onSaved: Game => Unit = _ => (),
+        opensMade: () => Boolean = () => false
     ): HtmlElement =
         Modal.dialog(
-          content = GameForm.gameForm(existing = existing, heading = Some(headingId -> title), onSaved = onSaved),
+          content = GameForm.gameForm(
+            existing = existing,
+            heading = Some(headingId -> title),
+            onSaved = onSaved,
+            opensMade = opensMade
+          ),
           labelledBy = headingId,
           close = close,
           saving = GameForm.savingBusy(existing).signal
@@ -225,7 +231,8 @@ object Games {
         div(
           onUnmountCallback(_ => opening += 1),
           h2(Headings.games.add),
-          child <-- currentPlayer.map {
+          // Not remounted by a rename, which would close the dialog and fetch the disabled games again.
+          child <-- Store.currentPlayerRole.map {
               case Some(player) if player.isAdmin =>
                   div(
                     button(
@@ -240,13 +247,13 @@ object Games {
                         if (open) {
                             val mine = opening
                             // Straight to the game that was just created: it is now in the menu, and its own
-                            // screen is where anything else is done with it.
+                            // screen is where anything else is done with it. Its screen comes back with the save.
                             gameDialog(
                               existing = None,
                               headingId = "add-game-heading",
                               title = Headings.games.add,
                               close = close,
-                              onSaved = saved => if (opening == mine) Store.show(Store.Page.OneGame(saved.gameId))
+                              opensMade = () => opening == mine
                             )
                         } else emptyNode
                     },

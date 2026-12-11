@@ -10,6 +10,8 @@ package com.vivi.matchmaker.model
 enum ActionKind {
     case Register
     case RetryNotifications
+    case SaveNotifications
+    case RecordEmail
     case CheckOwedMatches
     case SaveGame
     case RestrictEngine
@@ -93,6 +95,11 @@ object ActionEffects {
         case ActionKind.Register =>
             Set(Due, Running, History, MyTournaments, MyEndedTournaments, TournamentChoices, TournamentStandings, Games)
         case ActionKind.RetryNotifications => Set(NotificationSettings)
+        // Saved for every game, the caller's own answers are merged into each game's they have answered separately,
+        // by a rule the settings read back rather than the screen restating it.
+        case ActionKind.SaveNotifications => Set(NotificationSettings)
+        // A suppression is held against an address, so a new one leaves the old one's behind.
+        case ActionKind.RecordEmail => Set(NotificationSettings)
         // The engines may say a running match has ended, or send a finished one's results.
         case ActionKind.CheckOwedMatches => matchEnding
         case ActionKind.SaveGame         => Set(Games)

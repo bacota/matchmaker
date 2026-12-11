@@ -92,13 +92,13 @@ class IncludesSpec extends FunSuite {
           Includes.withExtra(included, Seq(page)),
           Seq(Listed.MyTournaments, Listed.Tournaments(game), page)
         )
-        val screen = Listed.GameScreen(game, CompletedFrame.Day)
+        val screen = Listed.GameScreen(Some(game), CompletedFrame.Day)
         assertEquals(
           Includes.withExtra(included, Seq(screen)),
           Seq(Listed.OneTournament(game, cup), Listed.MyTournaments, screen)
         )
         // Another game's screen carries none of this one's.
-        val elsewhere = Listed.GameScreen(GameId(5), CompletedFrame.Day)
+        val elsewhere = Listed.GameScreen(Some(GameId(5)), CompletedFrame.Day)
         assertEquals(Includes.withExtra(included, Seq(elsewhere)), included :+ elsewhere)
     }
 

@@ -126,7 +126,8 @@ object ListsJson {
                   "endedFrame" -> writeJs(endedFrame),
                   "isWithGames" -> ujson.Bool(isWithGames)
                 )
-            case Listed.GameScreen(gameId, frame) => Seq("gameId" -> writeJs(gameId), "frame" -> writeJs(frame))
+            case Listed.GameScreen(gameId, frame) =>
+                gameId.map(g => "gameId" -> writeJs(g)).toSeq :+ ("frame" -> writeJs(frame))
             case Listed.TournamentScreen(gameId, tournamentId) =>
                 Seq("gameId" -> writeJs(gameId)) ++ tournamentId.map(t => "tournamentId" -> writeJs(t))
             case Listed.History(query)            => Seq("query" -> writeJs(query))
@@ -157,7 +158,7 @@ object ListsJson {
                   endedFrame = frame("endedFrame"),
                   isWithGames = field[Boolean]("isWithGames")
                 )
-            case "gameScreen" => Listed.GameScreen(gameId = field[GameId]("gameId"), frame = frame("frame"))
+            case "gameScreen" => Listed.GameScreen(gameId = optional[GameId]("gameId"), frame = frame("frame"))
             case "tournamentScreen" =>
                 Listed.TournamentScreen(
                   gameId = field[GameId]("gameId"),

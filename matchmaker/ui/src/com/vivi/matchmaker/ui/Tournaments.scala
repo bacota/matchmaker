@@ -1330,7 +1330,7 @@ object Tournaments {
                     stopButton(
                       label = Buttons.tournaments.cancel,
                       question = "Cancel this competition? It will be deleted, with its entries.",
-                      extra = Seq(Listed.GameScreen(gameId = t.gameId, frame = Store.completedFrame.now())),
+                      extra = Seq(Listed.GameScreen(gameId = Some(t.gameId), frame = Store.completedFrame.now())),
                       goTo = Some(Store.Page.OneGame(t.gameId))
                     )(_ => ()).amend(aria.label := Buttons.tournaments.cancelNamed(competition = t.name))
                 case TournamentStatus.Running if !t.isStopped =>
@@ -2169,7 +2169,7 @@ object Tournaments {
                         },
                         gameId = Some(t.gameId),
                         tournamentId = Some(t.tournamentId),
-                        extra = Seq(Listed.GameScreen(gameId = t.gameId, frame = Store.completedFrame.now())),
+                        extra = Seq(Listed.GameScreen(gameId = Some(t.gameId), frame = Store.completedFrame.now())),
                         goTo = _ => Some(gamePage),
                         // Told after the move to the game's page, so a save that took the player there readies no focus
                         // for a form no longer on screen.

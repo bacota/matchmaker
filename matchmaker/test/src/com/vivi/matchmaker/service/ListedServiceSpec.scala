@@ -38,13 +38,18 @@ class ListedServiceSpec extends FunSuite {
         second <- Challenges.create(tournaments = services.tournaments, game = game, owner = player)
     } yield Fixture(game = game, player = player, first = first, second = second))
 
-    private def read(wanted: Seq[Listed], made: Option[TournamentId] = None): Seq[ListedRead[String]] =
+    private def read(
+        wanted: Seq[Listed],
+        made: Option[TournamentId] = None,
+        madeGame: Option[GameId] = None
+    ): Seq[ListedRead[String]] =
         run(
           services.listed.read(
             callerExternalId = fixture.player.externalId,
             scope = GameScope.All,
             wanted = wanted,
-            made = made
+            made = made,
+            madeGame = madeGame
           )
         )
 
@@ -61,7 +66,7 @@ class ListedServiceSpec extends FunSuite {
         val query = CompletedQuery(asOf = asOf)
         val wanted = Seq(
           Listed.Home(query = Some(query), endedFrame = CompletedFrame.Week, isWithGames = true),
-          Listed.GameScreen(gameId = f.game.gameId, frame = CompletedFrame.Day),
+          Listed.GameScreen(gameId = Some(f.game.gameId), frame = CompletedFrame.Day),
           Listed.TournamentScreen(gameId = f.game.gameId, tournamentId = Some(f.first.tournamentId)),
           Listed.Due,
           Listed.Running,
@@ -199,6 +204,24 @@ class ListedServiceSpec extends FunSuite {
         }
         read(Seq(Listed.TournamentScreen(gameId = f.game.gameId, tournamentId = None))).toList match {
             case List(ListedRead.TournamentScreen(_, screen)) =>
+                assert(screen.failed.toOption.exists(_.isInstanceOf[ValidationError]), screen)
+            case other => fail(s"not the screen: $other")
+        }
+    }
+
+    test("the game an action saved is the one its screen is read for, and the answer names it") {
+        val f = fixture
+        read(
+          Seq(Listed.GameScreen(gameId = None, frame = CompletedFrame.Day)),
+          madeGame = Some(f.game.gameId)
+        ).toList match {
+            case List(ListedRead.GameScreen(asked, screen)) =>
+                assertEquals(asked, Listed.GameScreen(gameId = Some(f.game.gameId), frame = CompletedFrame.Day))
+                assert(screen.isSuccess, screen)
+            case other => fail(s"not the screen: $other")
+        }
+        read(Seq(Listed.GameScreen(gameId = None, frame = CompletedFrame.Day))).toList match {
+            case List(ListedRead.GameScreen(_, screen)) =>
                 assert(screen.failed.toOption.exists(_.isInstanceOf[ValidationError]), screen)
             case other => fail(s"not the screen: $other")
         }

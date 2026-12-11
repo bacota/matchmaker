@@ -651,7 +651,8 @@ object Views {
         if (!busy.now()) {
             busy.set(true)
             Store.show(Store.Page.OneGame(gameId), isAsked = true)
-            val listed = Store.reloadListed(Seq(Listed.GameScreen(gameId = gameId, frame = Store.completedFrame.now())))
+            val listed =
+                Store.reloadListed(Seq(Listed.GameScreen(gameId = Some(gameId), frame = Store.completedFrame.now())))
             listed.onComplete(_ => busy.set(false))
             refresh(MatchSections.refreshingCompleted, () => listed)
             refresh(MatchSections.refreshingDue, () => listed)

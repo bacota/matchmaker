@@ -449,7 +449,8 @@ class GameScopeSpec extends FunSuite {
             case ListedRead.Games(r) => assert(r.get.forall(_.gameId == f.first.gameId))
             case other               => fail(s"not the games: $other")
         }
-        val screen = run(one(Listed.GameScreen(gameId = f.second.gameId, frame = CompletedFrame.Day))(f.onlyFirst))
+        val screen =
+            run(one(Listed.GameScreen(gameId = Some(f.second.gameId), frame = CompletedFrame.Day))(f.onlyFirst))
         screen match {
             case ListedRead.GameScreen(_, r) =>
                 assertEquals(r.get.history.page.matches.toList, Nil)

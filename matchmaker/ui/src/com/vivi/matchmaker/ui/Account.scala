@@ -231,12 +231,11 @@ object Account {
     private def adoptNewEmail(): Unit =
         Auth.reissuedEmail().onComplete {
             case Success(Some(claimed)) =>
-                // Then the settings again, because one of them is about the address that has just been
-                // replaced: a suppression is held against an address, so moving to a new one leaves the
+                // The settings come back with the write, because one of them is about the address it
+                // replaces: a suppression is held against an address, so moving to a new one leaves the
                 // banner above describing mail nobody is holding back any more. Asked rather than
-                // cleared here -- `retryButton` gives the reason -- and only after the write has landed,
-                // or it would be answered from the address this is replacing.
-                Store.adoptEmail(claimed).foreach(_ => Store.reloadNotifications())
+                // cleared here -- `retryButton` gives the reason.
+                Store.adoptEmail(claimed)
             // No session left, or a token carrying no address at all — the local development case, where
             // there is no Cognito identity behind the header. Neither says the stored address is wrong.
             case Success(None) => ()
@@ -587,36 +586,28 @@ object Account {
               // it goes away -- but read independently, because what the request means is what it says
               // and not what the form happened to be showing.
               val matches = allMatches.chosen.now()
-              // Taken before the request and checked before the store is written, as `saveNickname`
-              // does and for the reason `Store.currentSignIn` gives. Signing out empties
-              // `notificationSettings`, and the `_.map` below cannot refill a `None` -- but the next
-              // player may have opened this panel and fetched their own answers by the time this lands,
-              // and then it would overwrite theirs with these. `loadNotifications` holds what it has, so
-              // nothing would ever correct it and they could save it back as their own.
-              val signIn = Store.currentSignIn
-              ApiClient
-                  .updateNotifications(preferences = preferences, applyToGames = games, applyToMatches = matches)
-                  .flatMap { _ =>
-                      if (games)
-                          // The cascade rewrote the per-game rows this panel holds copies of, and only
-                          // for the questions this save changed -- so what those rows now say is not
-                          // this form's answers, but this form's answers merged into each of them. That
-                          // is the server's rule, and a screen that restates it is a screen that will
-                          // one day restate it wrongly. Asked rather than guessed.
-                          //
-                          // `reloadNotifications` carries the sign-in guard itself, so this branch
-                          // needs none of its own.
-                          //
-                          // The reseed is what keeps the map right: writing the store does not rebuild
-                          // this element (see `notificationForms`).
-                          Store.reloadNotifications().map(_ => perGame.set(heldPerGame))
-                      else {
-                          // Nothing below this level was touched, so there is nothing to ask about and
-                          // the one field that changed can be written here.
-                          if (Store.isStillSignedInAs(signIn))
-                              Store.notificationSettings.update(_.map(_.copy(player = preferences)))
-                          Future.unit
-                      }
+              // An action, through `Store.act`, whose answer carries the settings as the server left them. With
+              // the box above checked the cascade rewrote the per-game rows this panel holds copies of, and only
+              // for the questions this save changed -- so what those rows now say is not this form's answers, but
+              // this form's answers merged into each of them. That is the server's rule, and a screen that
+              // restates it is a screen that will one day restate it wrongly. `act` commits nothing for a session
+              // that has ended meanwhile, for the reason `Store.currentSignIn` gives.
+              Store
+                  .act(
+                    action = include =>
+                        ApiClient.updateNotifications(
+                          preferences = preferences,
+                          applyToGames = games,
+                          applyToMatches = matches,
+                          include = include
+                        ),
+                    kind = ActionKind.SaveNotifications
+                  )
+                  .map { _ =>
+                      // The reseed is what keeps the map right: writing the store does not rebuild this element
+                      // (see `notificationForms`). Only after a cascade, which is what rewrote the games' rows: a
+                      // game's form being filled in meanwhile keeps what it holds otherwise.
+                      if (games) perGame.set(heldPerGame)
                   }
           }
         )

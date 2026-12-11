@@ -893,11 +893,16 @@ class RouterSpec extends FunSuite {
     private class Acting {
         @volatile var ran: List[String] = Nil
         @volatile var listsRead: Option[(Seq[Listed], Option[TournamentId])] = None
+        @volatile var gameMade: Option[GameId] = None
 
         val services: Services[String] = RouterSpec.this.services.copy(
           engineAccess = new EngineAccessService[String](unusablePool) {
               override def redeem(code: String, callerExternalId: String): IO[RedeemedAccess] =
                   IO { ran = "redeem" :: ran; RedeemedAccess(List("Chess")) }
+          },
+          games = new GameService[String](unusablePool) {
+              override def createOrUpdate(externalUserId: String, game: Game, apiKey: Option[String]): IO[Game] =
+                  IO { ran = "save game" :: ran; game.copy(gameId = GameId(7)) }
           },
           registration = new RegistrationService(unusablePool) {
               override def register(nickname: String, externalId: String, email: Option[String]): IO[Player] =
@@ -951,12 +956,16 @@ class RouterSpec extends FunSuite {
                   callerExternalId: String,
                   scope: GameScope,
                   wanted: Seq[Listed],
-                  made: Option[TournamentId]
+                  made: Option[TournamentId],
+                  madeGame: Option[GameId]
               ): IO[Seq[ListedRead[String]]] = IO {
                   listsRead = Some((wanted, made))
+                  gameMade = madeGame
                   wanted.map {
                       case Listed.BarredGames => ListedRead.BarredGames[String](scala.util.Success(List(GameId(3))))
                       case asked: Listed.Home => ListedRead.Home[String](asked, scala.util.Success(emptyHome))
+                      case asked: Listed.GameScreen =>
+                          ListedRead.GameScreen[String](asked, scala.util.Failure(NotFoundError("no screen here")))
                       case Listed.Due => ListedRead.Due[String](scala.util.Failure(new IllegalStateException("down")))
                       case other      => fail(s"not stubbed: $other")
                   }
@@ -1078,6 +1087,20 @@ class RouterSpec extends FunSuite {
         assertEquals(response.statusCode, 400)
         assertEquals(response.body, Errors.badRequest(ErrorText.request.includeMadeElsewhere).body)
         assertEquals(acting.ran, Nil)
+    }
+
+    test("only the route that saves a game may include the screen of the game it saved, which it is read for") {
+        val acting = Acting()
+        val gameScreen = """include=[{"list":"gameScreen","frame":"day"}]"""
+        val elsewhere = acting.answer("POST", s"/games/1/tournaments/2/invitations?$gameScreen", """{"playerId":3}""")
+        assertEquals(elsewhere.statusCode, 400)
+        assertEquals(elsewhere.body, Errors.badRequest(ErrorText.request.includeGameMadeElsewhere).body)
+        assertEquals(acting.ran, Nil)
+
+        // Read by the stub, which has no game screen: what matters is the game it was told to read it for.
+        assertEquals(acting.answer("POST", s"/games?$gameScreen", gameBody).statusCode, 200)
+        assertEquals(acting.ran, List("save game"))
+        assertEquals(acting.gameMade, Some(GameId(7)))
     }
 
     test("a refused action carries its lists in the error body") {

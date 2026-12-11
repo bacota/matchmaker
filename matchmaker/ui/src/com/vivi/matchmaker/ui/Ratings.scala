@@ -11,7 +11,7 @@ import com.vivi.matchmaker.model._
 /** A game's ratings and rankings, and an admin's list of a player's matches with the ratings they can set. */
 object Ratings {
 
-    import Views.{currentPlayer, refreshableSection, scopeAttr}
+    import Views.{refreshableSection, scopeAttr}
 
     /** `player`'s matches in the game, for an admin of it looking at that player's page: where they say whether each is
       * friendly. Every match the player has a seat in, public or not — an admin manages them all — and nothing at all
@@ -22,7 +22,8 @@ object Ratings {
       */
     private[ui] def adminMatchesSection(game: Game, player: PublicPlayer): HtmlElement =
         div(
-          child <-- currentPlayer.map(
+          // Not remounted by a rename: an open game row fetches its matches as it mounts.
+          child <-- Store.currentPlayerRole.map(
             _.fold(emptyNode)(reader => adminMatches(game = game, player = player, reader = reader))
           )
         )
@@ -174,7 +175,8 @@ object Ratings {
       */
     private[ui] def ratingsSection(game: Game): HtmlElement =
         div(
-          child <-- currentPlayer.map(
+          // Not remounted by a rename: a role's board fetches as it mounts.
+          child <-- Store.currentPlayerRole.map(
             _.fold(emptyNode)(player =>
                 div(ratingsList(game = game, player = player, role = None), roleRankings(game, player))
             )
@@ -258,7 +260,7 @@ object Ratings {
         /* The overall board's first page, as the store holds it from the game screen's request. Not while a
          * page of the section's own is on its way, or another page is shown: what the section asked for is
          * newer, or is what the reader moved to. */
-        def seed(held: Store.Rankings): Unit =
+        def seed(held: Rankings): Unit =
             if (page.now() == 0 && !busy.now()) {
                 loadError.set(None)
                 board.set(Some(held.board))
@@ -269,11 +271,12 @@ object Ratings {
         /* The section's own request, for a refresh, Previous and Next, and a role's board; the overall
          * board's first page comes from the store, as the screen opens. Dropped if a newer request, mount
          * or save has overtaken it, or it belongs to another sign-in -- its failure as well as its answer:
-         * the section is the next session's by then. Asks for the player's own standing alongside the
-         * page, so that a refresh refreshes both; and an overall first page goes through the store
-         * (`Store.refreshedRankings`), which writes it back so that the section built again shows it rather
-         * than the older one, and stamps it so that the screen's request asked before it cannot then seed
-         * the section with the older page. */
+         * the section is the next session's by then. The page comes with the player's own standing on it,
+         * one request, so that a refresh refreshes both; the standing is written under its own counter, as a
+         * save of the player's own row overtakes it but a save of somebody else's does not. An overall first
+         * page goes through the store (`Store.refreshedRankings`), which writes it back so that the section
+         * built again shows it rather than the older one, and stamps it so that the screen's request asked
+         * before it cannot then seed the section with the older page. */
         def fetch(at: Int = page.now()): Future[Unit] = {
             request += 1
             val asked = request
@@ -283,37 +286,29 @@ object Ratings {
             val askedMine = mineRequest
             def currentMine = askedMine == mineRequest && Store.isStillSignedInAs(signIn)
             busy.set(true)
-            val standing: Future[Try[Option[EloRating]]] = ApiClient
-                .standing(gameId = game.gameId, playerId = player.playerId, role = roleId)
-                .map(found => Success(Some(found)))
-                .recover {
-                    case ApiError(404, _) => Success(None)
-                    case error            => Failure(error)
-                }
-            standing.foreach(answer => if (currentMine) mine.set(Some(standingSaid(answer))))
-            val asking = ApiClient.leaderboard(gameId = game.gameId, page = at, role = roleId)
+            val asking = ApiClient.rankings(gameId = game.gameId, page = at, role = roleId)
             if (role.isEmpty && at == 0)
                 Store.refreshedRankings(
                   game.gameId,
-                  // Not written back without the standing, or with one a save has since overtaken: failed instead,
-                  // which leaves the store's page to whichever request it was waiting on before.
-                  asking.zip(standing).flatMap {
-                      case (found, Success(held)) if current && currentMine =>
-                          Future.successful(Store.Rankings(board = found, standing = held))
-                      case (_, Failure(error)) => Future.failed(error)
-                      case _                   => Future.failed(new IllegalStateException("overtaken"))
-                  }
+                  // Not written back once a newer request or a save has overtaken it: failed instead, which leaves
+                  // the store's page to whichever request it was waiting on before.
+                  asking.flatMap(found =>
+                      if (current && currentMine) Future.successful(found)
+                      else Future.failed(new IllegalStateException("overtaken"))
+                  )
                 )
             asking
                 .map { found =>
+                    if (currentMine) mine.set(Some(standingSaid(Success(found.standing))))
                     if (current) {
                         loadError.set(None)
                         // The page first: what is said about the rows is worked out as the rows arrive.
                         page.set(at)
-                        board.set(Some(found))
+                        board.set(Some(found.board))
                     }
                 }
                 .recover { case error =>
+                    if (currentMine) mine.set(Some(standingSaid(Failure(error))))
                     if (current) {
                         // "Refreshed" when an older page is still on screen: it is still there, and
                         // still what it was.

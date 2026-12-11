@@ -86,10 +86,11 @@ private[ui] object Includes {
             }
         case (Listed.GameScreen(g, _), _) =>
             listed match {
-                case Listed.Tournaments(h)      => h == g
-                case Listed.TournamentModels(h) => h == g
+                // Nothing for the game a save makes, whose lists nothing holds before it is made.
+                case Listed.Tournaments(h)      => g.contains(h)
+                case Listed.TournamentModels(h) => g.contains(h)
                 case Listed.BarredGames         => true
-                case Listed.History(q)          => q.gameId.contains(g)
+                case Listed.History(q)          => g.exists(q.gameId.contains)
                 case _                          => false
             }
         case (Listed.TournamentScreen(g, t), _) =>

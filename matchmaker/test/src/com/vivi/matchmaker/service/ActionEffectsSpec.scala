@@ -440,6 +440,42 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
         check(w, ActionKind.RetryNotifications, p, Scope(game = game))(w.services.suppression.retryMine(p.externalId))
     }
 
+    cases("SaveNotifications: the caller's own settings saved, for every game too") {
+        val w = world()
+        val p = run(register(w, "settings"))
+        val game = run(newGame())
+        check(w, ActionKind.SaveNotifications, p, Scope(game = game))(
+          w.services.notifications.updateMine(
+            callerExternalId = p.externalId,
+            preferences = NotificationPreferences(isNotifiedOfMatchEnded = Some(false)),
+            applyToGames = true
+          )
+        )
+    }
+
+    cases("RecordEmail: a new address, leaving a bounced one's suppression behind") {
+        val w = world()
+        val address = s"${unique("bounced")}@example.com"
+        val p = run(register(w, "moving", email = Some(address)))
+        val game = run(newGame())
+        run(
+          TestSession.resource.use(
+            new SuppressionRepo(_).record(
+              EmailSuppression.Event(
+                eventId = unique("event"),
+                email = address,
+                reason = SuppressionReason.Bounce,
+                isPermanent = true,
+                diagnostic = None
+              )
+            )
+          )
+        )
+        check(w, ActionKind.RecordEmail, p, Scope(game = game))(
+          w.services.players.updateEmail(p.externalId, s"${unique("moved")}@example.com")
+        )
+    }
+
     cases("SaveGame: a site admin adds a game") {
         val w = world()
         val admin = run(register(w, "admin"))

@@ -58,17 +58,26 @@ class ListedService[T](
 
     /** Every list `wanted` names, for the caller in the games `scope` allows, in the order asked. `made` is the
       * competition the action made, for a `TournamentScreen` with no competition of its own; with none, that list fails
-      * as a request that names no competition would.
+      * as a request that names no competition would. `madeGame` is the game the action saved, for a `GameScreen` with
+      * no game of its own, and the answer names it.
       */
     def read(
         callerExternalId: String,
         scope: GameScope,
         wanted: Seq[Listed],
-        made: Option[TournamentId]
+        made: Option[TournamentId],
+        madeGame: Option[GameId] = None
     ): IO[Seq[ListedRead[T]]] =
-        wanted.toList.traverse(one(callerExternalId = callerExternalId, scope = scope, made = made))
+        wanted.toList.traverse(
+          one(callerExternalId = callerExternalId, scope = scope, made = made, madeGame = madeGame)
+        )
 
-    private def one(callerExternalId: String, scope: GameScope, made: Option[TournamentId])(
+    private def one(
+        callerExternalId: String,
+        scope: GameScope,
+        made: Option[TournamentId],
+        madeGame: Option[GameId]
+    )(
         listed: Listed
     ): IO[ListedRead[T]] = {
         def attempt[A](io: IO[A]): IO[Try[A]] = io.attempt.map(_.toTry)
@@ -84,14 +93,23 @@ class ListedService[T](
                   )
                 ).map(ListedRead.Home(asked, _))
             case asked: Listed.GameScreen =>
-                attempt(
-                  gameScreen.screen(
-                    gameId = asked.gameId,
-                    callerExternalId = callerExternalId,
-                    games = scope,
-                    query = CompletedQuery(frame = asked.frame)
-                  )
-                ).map(ListedRead.GameScreen(asked, _))
+                asked.gameId.orElse(madeGame) match {
+                    case Some(id) =>
+                        attempt(
+                          gameScreen.screen(
+                            gameId = id,
+                            callerExternalId = callerExternalId,
+                            games = scope,
+                            query = CompletedQuery(frame = asked.frame)
+                          )
+                        ).map(ListedRead.GameScreen(asked.copy(gameId = Some(id)), _))
+                    case None =>
+                        attempt(
+                          IO.raiseError(
+                            ValidationError(com.vivi.matchmaker.ErrorText.request.includeGameMadeElsewhere)
+                          )
+                        ).map(ListedRead.GameScreen(asked, _))
+                }
             case asked: Listed.TournamentScreen =>
                 attempt(
                   asked.tournamentId.orElse(made) match {

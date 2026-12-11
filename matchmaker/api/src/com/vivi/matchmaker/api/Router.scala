@@ -165,8 +165,9 @@ object Router {
             // what happened elsewhere.
             case ("PUT", "me" :: "email" :: Nil) =>
                 verifiedEmail match {
-                    case Some(address) => ok(services.players.updateEmail(caller, address))
-                    case None          => IO.raiseError(ValidationError(ErrorText.email.unverified))
+                    case Some(address) =>
+                        acting(asker, ActionKind.RecordEmail, 200)(services.players.updateEmail(caller, address))
+                    case None => IO.raiseError(ValidationError(ErrorText.email.unverified))
                 }
 
             // What the caller wants to be told about, and the two levels of it that are theirs alone:
@@ -193,7 +194,7 @@ object Router {
 
             case ("PUT", "me" :: "notifications" :: Nil) =>
                 body[Json.PreferencesRequest](request).flatMap(r =>
-                    noContent(
+                    acting(asker, ActionKind.SaveNotifications, 204)(
                       services.notifications.updateMine(
                         callerExternalId = caller,
                         preferences = r.preferences,
@@ -366,7 +367,13 @@ object Router {
                 // The engine's API key travels in the same object as the game, and is read apart from
                 // it so that the game itself never holds one.
                 (body[Game](request), body[Json.GameApiKeyField](request)).tupled.flatMap((game, key) =>
-                    acting(asker, ActionKind.SaveGame, 200)(
+                    acting[Game](
+                      asker,
+                      ActionKind.SaveGame,
+                      200,
+                      madeGame = saved => Some(saved.gameId),
+                      isMakingGame = true
+                    )(
                       services.games.createOrUpdate(externalUserId = caller, game = game, apiKey = key.apiKey)
                     )
                 )
@@ -499,7 +506,8 @@ object Router {
                 gameScope(services, request, sites).flatMap(games => ok(services.engineAccess.barred(caller, games)))
 
             /* Players' Elo ratings in a game: anybody registered may see its leaderboard, a page
-             * at a time from `page` 0, and any one player's standing on it; an admin, or an admin of this game, may set one. A PUT, because
+             * at a time from `page` 0 with the caller's own place on it beside the page, and any one player's standing on it;
+             * an admin, or an admin of this game, may set one. A PUT, because
              * what is sent is the rating, not a change to it. `?role=` asks about one role's ratings
              * instead of the overall ones. */
             case ("GET", "games" :: gameId :: "ratings" :: Nil) =>
@@ -519,13 +527,13 @@ object Router {
                             case (None, None) =>
                                 ok(
                                   services.ratings
-                                      .leaderboard(gameId = id, page = 0, callerExternalId = caller, role = role)
+                                      .rankings(gameId = id, page = 0, callerExternalId = caller, role = role)
                                 )
                             case (None, Some(raw)) =>
                                 raw.toIntOption.filter(_ >= 0) match {
                                     case Some(page) =>
                                         ok(
-                                          services.ratings.leaderboard(
+                                          services.ratings.rankings(
                                             gameId = id,
                                             page = page,
                                             callerExternalId = caller,
@@ -1259,10 +1267,10 @@ object Router {
     /** The lists a request names in `include` (design/one-request-per-action-plan.md): `None` with no `include`, and a
       * 400 before anything runs for one that is not a JSON array of `Listed`, that names a kind of list more than once,
       * whatever its parameters -- each entry is read in turn, so this keeps a request to one read of each kind -- or
-      * that asks for the competition the request made on a route that makes none (`isMaking`), or for a completed
-      * window out of range.
+      * that asks for the competition the request made on a route that makes none (`isMaking`), or the screen of the
+      * game it saved on a route that saves none (`isMakingGame`), or for a completed window out of range.
       */
-    private def withIncluded(request: Request, isMaking: Boolean = false)(
+    private def withIncluded(request: Request, isMaking: Boolean = false, isMakingGame: Boolean = false)(
         f: Option[Seq[Listed]] => IO[Response]
     ): IO[Response] =
         request.query.get("include") match {
@@ -1282,6 +1290,13 @@ object Router {
                         )
                             IO.pure(Errors.badRequest(ErrorText.request.includeMadeElsewhere))
                         else if (
+                          !isMakingGame && wanted.exists {
+                              case Listed.GameScreen(None, _) => true
+                              case _                          => false
+                          }
+                        )
+                            IO.pure(Errors.badRequest(ErrorText.request.includeGameMadeElsewhere))
+                        else if (
                           wanted.exists {
                               case Listed.Home(Some(query), _, _) => !query.isInRange(now)
                               case Listed.History(query)          => !query.isInRange(now)
@@ -1298,7 +1313,8 @@ object Router {
       * With no `include`, the response the route has always given: `status` and the result, or an empty 204. With one,
       * the action runs, and once it has committed the lists it names are read for the caller by `ListedService`,
       * outside its transaction; the answer is `Acted`, with the route's status, 200 for a route that answers 204
-      * without it. `made` is the competition the action made, for a `TournamentScreen` with none of its own.
+      * without it. `made` is the competition the action made, for a `TournamentScreen` with none of its own, and
+      * `madeGame` the game it saved, for a `GameScreen` with none.
       *
       * A refusal -- 403, 404, 409 or 410, when nothing was written -- reads the lists too, and adds them to the error
       * body as `lists`, so the caller redraws what it was refused over without asking again. Any other failure is
@@ -1314,12 +1330,14 @@ object Router {
         status: Int,
         made: A => Option[TournamentId] = (_: A) => None,
         isUnstored: Boolean = false,
-        isMaking: Boolean = false
+        isMaking: Boolean = false,
+        madeGame: A => Option[GameId] = (_: A) => None,
+        isMakingGame: Boolean = false
     )(action: IO[A]): IO[Response] = {
         val headers = if (isUnstored) Map("cache-control" -> "no-store") else Map.empty[String, String]
         asker.onAction(kind)
         val where = s"${asker.request.method} ${asker.request.path} ($kind)"
-        withIncluded(asker.request, isMaking)(_ match {
+        withIncluded(request = asker.request, isMaking = isMaking, isMakingGame = isMakingGame)(_ match {
             case None =>
                 action.map(value =>
                     if (status == 204) Response(204, "", headers) else Response(status, write(value), headers)
@@ -1327,13 +1345,14 @@ object Router {
             case Some(wanted) =>
                 action.attempt.flatMap {
                     case Right(value) =>
-                        readLists(asker = asker, wanted = wanted, made = made(value)).map(lists =>
-                            Response(
-                              if (status == 204) 200 else status,
-                              write(Acted(result = Option.when(status != 204)(value), lists = lists)),
-                              headers
+                        readLists(asker = asker, wanted = wanted, made = made(value), madeGame = madeGame(value))
+                            .map(lists =>
+                                Response(
+                                  if (status == 204) 200 else status,
+                                  write(Acted(result = Option.when(status != 204)(value), lists = lists)),
+                                  headers
+                                )
                             )
-                        )
                     case Left(error) if isRefusal(error) =>
                         readLists(asker = asker, wanted = wanted, made = None).map(lists =>
                             Response(
@@ -1350,10 +1369,15 @@ object Router {
     private def isRefusal(error: Throwable): Boolean =
         error.isInstanceOf[ServiceError] && Set(403, 404, 409, 410).contains(Errors.statusFor(error))
 
-    private def readLists(asker: Asker, wanted: Seq[Listed], made: Option[TournamentId]): IO[Seq[ListedAnswer]] =
+    private def readLists(
+        asker: Asker,
+        wanted: Seq[Listed],
+        made: Option[TournamentId],
+        madeGame: Option[GameId] = None
+    ): IO[Seq[ListedAnswer]] =
         gameScope(asker.services, asker.request, asker.sites).flatMap(scope =>
             asker.services.listed
-                .read(callerExternalId = asker.caller, scope = scope, wanted = wanted, made = made)
+                .read(callerExternalId = asker.caller, scope = scope, wanted = wanted, made = made, madeGame = madeGame)
                 .map(_.map(answerOf(_, where = s"${asker.request.method} ${asker.request.path} include")))
         )
 

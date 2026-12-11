@@ -60,6 +60,13 @@ game on the player page once sent about sixteen `GET /games/{id}/challenges` a s
   (`POST /me/matches/check`): sent by `reloadEachAs` at most once per answer, only for what the sections it committed
   report as owed (`Section.owed`), and never from a follow-up's own answer. A new list whose answer reports matches an
   engine should be asked about gives its section an `owed`; nothing else sends a request from an answer.
+- Two more exceptions are accepted rather than fixed, both rare and each costing a new route to remove:
+  - A sign-in whose token carries an address other than the stored one writes it (`syncEmail`, `PUT /me/email`)
+    between `GET /me` and the main page's request: three requests, once after the address changed somewhere this tab
+    did not see. Folding it in would take a sign-in route that both answers the player and writes.
+  - Two format toggles whose requests overlap are followed by one `GET /games/{g}/tournament-models`
+    (`changingFormats`): the server may apply them in either order, so the last answer is not necessarily the last
+    write. Removing it would take versioned answers, or one change of the whole offered set.
 
 ## Captions sit beside their fields
 

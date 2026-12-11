@@ -527,7 +527,7 @@ class JsonSpec extends FunSuite {
         val listed = Seq[Listed](
           home,
           home.copy(query = None, isWithGames = true),
-          Listed.GameScreen(gameId = GameId(1), frame = CompletedFrame.Year),
+          Listed.GameScreen(gameId = Some(GameId(1)), frame = CompletedFrame.Year),
           Listed.TournamentScreen(gameId = GameId(1), tournamentId = Some(TournamentId(2))),
           Listed.TournamentScreen(gameId = GameId(1), tournamentId = None),
           Listed.Due,
@@ -586,7 +586,7 @@ class JsonSpec extends FunSuite {
               )
             )
           ),
-          ListedAnswer.GameScreen(Listed.GameScreen(gameId = GameId(1), frame = CompletedFrame.Day), failed),
+          ListedAnswer.GameScreen(Listed.GameScreen(gameId = Some(GameId(1)), frame = CompletedFrame.Day), failed),
           ListedAnswer.TournamentScreen(Listed.TournamentScreen(GameId(1), None), failed),
           ListedAnswer.Due(Read.Got(Seq.empty)),
           ListedAnswer.Running(Read.Got(RunningMatches.empty)),

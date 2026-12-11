@@ -68,6 +68,12 @@ case class RoleRecord(roleId: GameRoleId, record: MatchRecord)
   */
 case class Leaderboard(ratings: List[EloRating], hasMore: Boolean)
 
+/** A page of a leaderboard and the caller's own place on it, which the rankings section shows under the page: one
+  * answer, so that a refresh or a turn of the page is one request. `standing` is `None` when the caller has no rating
+  * on that board.
+  */
+case class Rankings(board: Leaderboard, standing: Option[EloRating])
+
 object Leaderboard {
 
     /** How many places a page of it covers: more players than this when some of them share a place. */

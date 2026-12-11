@@ -338,6 +338,36 @@ class EloRatingServiceSpec extends PropertySuite {
         )
     }
 
+    test("rankings are the leaderboard's page with the caller's own standing, and none for a caller with no rating") {
+        val result = for {
+            f <- fixture()
+            matchId <- started(f = f, friendly = false)
+            _ <- finish(f = f, matchId = matchId, winner = f.second)
+            _ <- services.ending.settle(f.game.gameId, matchId)
+            rankings <- services.ratings.rankings(
+              gameId = f.game.gameId,
+              page = 0,
+              callerExternalId = f.first.externalId
+            )
+            board <- services.ratings.leaderboard(
+              gameId = f.game.gameId,
+              page = 0,
+              callerExternalId = f.first.externalId
+            )
+            standing <- services.ratings.standing(
+              gameId = f.game.gameId,
+              playerId = f.first.playerId,
+              callerExternalId = f.first.externalId
+            )
+            unrated <- services.ratings.rankings(gameId = f.game.gameId, page = 0, callerExternalId = f.host.externalId)
+        } yield (rankings, board, standing, unrated)
+        val (rankings, board, standing, unrated) = result.timeout(caseTimeout).unsafeRunSync()
+        assertEquals(rankings.board, board)
+        assertEquals(rankings.standing, Some(standing))
+        assertEquals(unrated.board, board)
+        assertEquals(unrated.standing, None)
+    }
+
     test("a player's standing is their place, the rating it was worked out from, and their rating now") {
         // Ended with nothing settling it in the background, which would place the moved rating whenever it ran: the
         // listener is this test's to run.
