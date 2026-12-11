@@ -1834,7 +1834,7 @@ object Tournaments {
                               case _ => chooser(t = t, m = m, game = game)
                           }
                       ),
-                      if (d.summary.isOwner && m.status != TournamentMatchStatus.Done)
+                      if (isDecideByHandShown && d.summary.isOwner && m.status != TournamentMatchStatus.Done)
                           decider(t = t, m = m, names = names, d = d)
                       else emptyNode
                     )
@@ -2391,6 +2391,11 @@ object Tournaments {
             case _ => ""
         }.distinct
     }
+
+    /** Whether a competition's owner is offered "Decide by hand" on its unfinished matches. Hidden for now; the
+      * server's route and this form are kept, so turning it back on is this one value.
+      */
+    private val isDecideByHandShown = false
 
     /** The owner deciding a match by hand: a rank for each seat. */
     private def decider(
