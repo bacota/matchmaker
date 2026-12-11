@@ -761,6 +761,7 @@ object Views {
 
     /** The look of a tab from [[openBlankTab]], which has no stylesheet of its own: the figure and its words centred,
       * in the reader's light or dark. The foot taps on its heel, and stays down for a reader who asks for less motion.
+      * The figure's rules are those of `.waiting` in `app.css`, which the welcome's copy uses: change both together.
       */
     private val blankTabStyle =
         """:root { color-scheme: light dark; }
@@ -773,10 +774,10 @@ object Views {
           |@media (prefers-reduced-motion: reduce) { .waiting .foot { animation: none; } }
           |""".stripMargin
 
-    /** A figure with its hands on its hips, tapping a foot: the tab is waiting for the match. Decoration only, hidden
-      * from a screen reader, which has the status line.
+    /** A figure with its hands on its hips, tapping a foot: waiting for the match, in Join's tab and in the welcome.
+      * Decoration only, hidden from a screen reader, which has the status line beside it.
       */
-    private val waitingFigure =
+    private[ui] val waitingFigure =
         """<svg viewBox="0 0 120 160" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
           |  stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
           |<circle cx="60" cy="28" r="14"/>

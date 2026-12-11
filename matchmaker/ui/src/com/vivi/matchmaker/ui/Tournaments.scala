@@ -408,6 +408,18 @@ object Tournaments {
                   case _                   => Headings.tournaments.welcomeWaiting
               }
             ),
+            // Tapping its foot while the match is still to come; gone once it has started or will not.
+            {
+                val figure = div(
+                  cls := "waiting",
+                  hidden <-- progress.map {
+                      case Progress.Waiting(_, _) => false
+                      case _                      => true
+                  }
+                )
+                figure.ref.innerHTML = Views.waitingFigure
+                figure
+            },
             p(
               idAttr := welcomeStatusId,
               role := "status",

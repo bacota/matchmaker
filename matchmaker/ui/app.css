@@ -2004,3 +2004,42 @@ label.field > textarea {
   color: var(--muted);
   min-height: 1.2rem;
 }
+
+/* The figure tapping its foot while the welcome waits for the match: `Views.waitingFigure`. Join's tab has its own
+   copy of these rules, in `Views.blankTabStyle`: change both together. It stands still for a reader who asks for less
+   motion. */
+.waiting {
+  display: flex;
+  justify-content: center;
+}
+
+.waiting[hidden] {
+  display: none;
+}
+
+.waiting svg {
+  width: 5rem;
+  height: auto;
+}
+
+.waiting .foot {
+  transform-box: view-box;
+  transform-origin: 72px 140px;
+  animation: tap 0.6s ease-in-out infinite;
+}
+
+@keyframes tap {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-24deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting .foot {
+    animation: none;
+  }
+}
