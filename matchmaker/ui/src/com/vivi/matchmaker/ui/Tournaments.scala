@@ -2717,9 +2717,13 @@ object Tournaments {
         }
 
         def int(v: Var[String]) = v.now().trim.toIntOption
-        /* Whether the match and turn time limits have to be given: in a competition of one match they may be left
-         * blank for none, there being no rounds to keep to time; in any other they are asked for. */
-        val isTimeLimitRequired: Signal[Boolean] = chosen.signal.map(!_.exists(_.isOneMatch)).distinct
+        /* Whether the match time limit has to be given: blank is none, a round then lasting until its matches are
+         * played, except in a live competition, whose matches the engine plays against that clock. */
+        val isTimeLimitRequired: Signal[Boolean] = live.signal.distinct
+        /* Whether the turn time limit has to be given: once the match is timed, since a game whose players move at
+         * once is clocked by the turn. */
+        val isTurnLimitRequired: Signal[Boolean] =
+            live.signal.combineWithFn(timeLimit.signal)((isLive, typed) => isLive || typed.trim.nonEmpty).distinct
         // Typed, but not a positive number: what `durationOf` reads as none.
         def isBadLimit(typed: String): Boolean = typed.trim.nonEmpty && !typed.trim.toDoubleOption.exists(_ > 0)
         def durationOf(limit: Var[String], unit: Var[String]): Option[java.time.Duration] =
@@ -3239,7 +3243,7 @@ object Tournaments {
                 unitKey = "competition.turnUnit",
                 unitCaption = Labels.competition.turnUnit,
                 unit = turnUnit,
-                isRequired = isTimeLimitRequired
+                isRequired = isTurnLimitRequired
               )
           else emptyNode,
           number(
@@ -3287,15 +3291,11 @@ object Tournaments {
                 hasTriedSaving.set(true)
                 check()
                 val errors = problems.now().filterNot(_.isWarning)
-                // Asked for where it is shown; a format that leaves it out saves the default. A blank name is
-                // the server's to fill in: the creator's nickname and the day.
-                val isOneMatch = chosen.now().exists(_.isOneMatch)
+                // A blank name is the server's to fill in: the creator's nickname and the day.
                 val isTurnLimitShown = isSimultaneous && !isLeftOut("competition.turnLimit")
-                if (duration.isEmpty && !isLeftOut("competition.timeLimit") && !isOneMatch)
-                    raiseNotice(ErrorText.competitionForm.noTimeLimit)
-                // One match may be played without a time limit, but not a mistyped one, nor live, which the engine
-                // plays against the clock.
-                else if (
+                // A competition may be played without a time limit, but not a mistyped one, nor live, which the
+                // engine plays against the clock.
+                if (
                   !isLeftOut("competition.timeLimit") && isBadLimit(timeLimit.now()) ||
                   isTurnLimitShown && isBadLimit(turnLimit.now())
                 )
