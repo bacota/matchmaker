@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Formats the staged .scala files with scalafmt and .scalafmt.conf before each commit.
+#
+# Turned on per clone with: git config core.hooksPath .githooks
+# Skipped for one commit with: git commit --no-verify
+#
+# Only .scala files are formatted, so build.mill is never touched. What gets committed is the
+# staged version of each file, formatted: a file with unstaged changes as well has only its
+# staged content formatted into the commit, and its unstaged changes stay unstaged.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -d '' staged < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.scala')
+[ ${#staged[@]} -eq 0 ] && exit 0
+
+if ! command -v scalafmt >/dev/null 2>&1; then
+    echo "pre-commit: scalafmt is not on the PATH (install it with: cs install scalafmt)." >&2
+    echo "pre-commit: commit with --no-verify to skip formatting." >&2
+    exit 1
+fi
+
+whole=()
+partial=()
+for f in "${staged[@]}"; do
+    if git diff --quiet -- "$f"; then whole+=("$f"); else partial+=("$f"); fi
+done
+
+# Files staged as they stand: format them in place in one run, and stage the result.
+if [ ${#whole[@]} -gt 0 ]; then
+    scalafmt --config .scalafmt.conf --quiet --non-interactive -- "${whole[@]}"
+    git add -- "${whole[@]}"
+fi
+
+# Files with unstaged changes too: format the staged content and put it straight into the index,
+# then format the working copy so the two do not differ by layout alone.
+for f in "${partial[@]}"; do
+    mode=$(git ls-files --stage -- "$f" | cut -d' ' -f1)
+    blob=$(git show ":$f" | scalafmt --config .scalafmt.conf --quiet --non-interactive --stdin --assume-filename "$f" \
+        | git hash-object -w --stdin)
+    git update-index --cacheinfo "$mode,$blob,$f"
+    scalafmt --config .scalafmt.conf --quiet --non-interactive -- "$f"
+done
+
+if [ -z "$(git diff --cached --name-only)" ]; then
+    echo "pre-commit: nothing left to commit once the staged files were formatted." >&2
+    exit 1
+fi
