@@ -710,9 +710,10 @@ object Views {
         sendSignedIn(tab = openBlankTab(Headings.app.opening), url = url, gameId = gameId, isTrusted = isTrusted)
 
     /** A blank tab of this origin, opened at once, within the click a browser requires a popup to come from, and saying
-      * `status` until it is sent somewhere: see [[openSignedIn]]. `None` when the browser refuses it.
+      * `status` until it is sent somewhere: see [[openSignedIn]]. With [[waitingFigure]] above the words while
+      * `isWaiting`. `None` when the browser refuses it.
       */
-    private[ui] def openBlankTab(status: String): Option[dom.Window] = {
+    private[ui] def openBlankTab(status: String, isWaiting: Boolean = false): Option[dom.Window] = {
         val tab = Option(dom.window.open("", "_blank"))
         tab.foreach { t =>
             t.asInstanceOf[scala.scalajs.js.Dynamic].opener = null
@@ -721,6 +722,14 @@ object Views {
             try {
                 Option(dom.document.documentElement.getAttribute("lang"))
                     .foreach(t.document.documentElement.setAttribute("lang", _))
+                val style = t.document.createElement("style")
+                style.textContent = blankTabStyle
+                t.document.head.appendChild(style)
+                val figure = t.document.createElement("div")
+                figure.setAttribute("class", "waiting")
+                figure.innerHTML = waitingFigure
+                showWaiting(figure, isWaiting)
+                t.document.body.appendChild(figure)
                 val line = t.document.createElement("p")
                 line.setAttribute("role", "status")
                 t.document.body.appendChild(line)
@@ -737,12 +746,45 @@ object Views {
         tab
     }
 
-    /** What a tab from [[openBlankTab]] says, in its title and its status line, while it waits. */
-    private[ui] def tabStatus(tab: dom.Window, status: String): Unit =
+    /** What a tab from [[openBlankTab]] says, in its title and its status line, while it waits; with the
+      * [[waitingFigure]] shown only while `isWaiting`, so a tab that has stopped waiting stops tapping.
+      */
+    private[ui] def tabStatus(tab: dom.Window, status: String, isWaiting: Boolean = false): Unit =
         try {
             tab.document.title = status
             Option(tab.document.querySelector("[role=status]")).foreach(_.textContent = status)
+            Option(tab.document.querySelector(".waiting")).foreach(showWaiting(_, isWaiting))
         } catch { case scala.util.control.NonFatal(_) => () }
+
+    private def showWaiting(figure: dom.Element, isWaiting: Boolean): Unit =
+        if (isWaiting) figure.removeAttribute("hidden") else figure.setAttribute("hidden", "")
+
+    /** The look of a tab from [[openBlankTab]], which has no stylesheet of its own: the figure and its words centred,
+      * in the reader's light or dark. The foot taps on its heel, and stays down for a reader who asks for less motion.
+      */
+    private val blankTabStyle =
+        """:root { color-scheme: light dark; }
+          |body { font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center;
+          |  justify-content: center; min-height: 90vh; margin: 0 1rem; text-align: center; }
+          |.waiting svg { width: 7rem; height: auto; }
+          |.waiting[hidden] { display: none; }
+          |.waiting .foot { transform-box: view-box; transform-origin: 72px 140px; animation: tap 0.6s ease-in-out infinite; }
+          |@keyframes tap { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-24deg); } }
+          |@media (prefers-reduced-motion: reduce) { .waiting .foot { animation: none; } }
+          |""".stripMargin
+
+    /** A figure with its hands on its hips, tapping a foot: the tab is waiting for the match. Decoration only, hidden
+      * from a screen reader, which has the status line.
+      */
+    private val waitingFigure =
+        """<svg viewBox="0 0 120 160" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
+          |  stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+          |<circle cx="60" cy="28" r="14"/>
+          |<path d="M60 42 V95"/>
+          |<path d="M60 52 L32 66 L56 92 M60 52 L88 66 L64 92"/>
+          |<path d="M60 95 L48 140 L36 140 M60 95 L72 140"/>
+          |<path class="foot" d="M72 140 L86 140"/>
+          |</svg>""".stripMargin
 
     /** Sends `tab`, from [[openBlankTab]], to the engine's page at `url`, signed in as the player signed in here; or,
       * where the browser refused the tab, opens the page in a new one.

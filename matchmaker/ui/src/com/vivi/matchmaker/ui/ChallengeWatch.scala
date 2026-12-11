@@ -52,7 +52,7 @@ object ChallengeWatch {
     /** The tab the match will open in, opened now, within the click. `None` when the browser refuses it: the player
       * then finds the match under their matches on the main page, as anyone does.
       */
-    def opened(): Option[dom.Window] = Views.openBlankTab(Headings.app.waitingForMatch)
+    def opened(): Option[dom.Window] = Views.openBlankTab(Headings.app.waitingForMatch, isWaiting = true)
 
     /** The join was refused: the tab has nothing to wait for. */
     def abandoned(tab: Option[dom.Window]): Unit = tab.foreach(_.close())
@@ -144,7 +144,11 @@ object ChallengeWatch {
         tab.foreach { opened =>
             follow(t = t, isMine = isEntryOf(player, characterId), isStopped = () => opened.closed) {
                 case Progress.Waiting(_, isChoosing) =>
-                    Views.tabStatus(opened, if (isChoosing) Headings.app.chooseSide else Headings.app.waitingForMatch)
+                    Views.tabStatus(
+                      tab = opened,
+                      status = if (isChoosing) Headings.app.chooseSide else Headings.app.waitingForMatch,
+                      isWaiting = true
+                    )
                 case Progress.Started(url) =>
                     Views.sendSignedIn(
                       tab = Some(opened),
