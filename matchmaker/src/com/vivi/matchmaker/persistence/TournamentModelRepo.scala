@@ -55,7 +55,7 @@ class TournamentModelRepo(session: Session[IO]) {
             bool *: bool *: bool
 
     private val modelColumns =
-        "tournament_model_id, version, name, description, classification, pool_size, has_late_entries, " +
+        "tournament_model_id, version, name, description, category, pool_size, has_late_entries, " +
             "first_stage_model_id, is_active, has_role_choice, is_root, form_overrides, has_pool_of_everyone, " +
             "is_one_match, is_auto_started"
 
@@ -222,7 +222,7 @@ class TournamentModelRepo(session: Session[IO]) {
         )
 
     private val insertModel: Command[TournamentModelId *: Properties] =
-        sql"""INSERT INTO tournament_model (tournament_model_id, version, name, description, classification, pool_size,
+        sql"""INSERT INTO tournament_model (tournament_model_id, version, name, description, category, pool_size,
                                             has_late_entries, has_role_choice, is_root, form_overrides,
                                             has_pool_of_everyone, is_one_match, is_auto_started,
                                             first_stage_model_id)
@@ -231,7 +231,7 @@ class TournamentModelRepo(session: Session[IO]) {
 
     private val updateModel: Command[Tuple.Concat[Properties, TournamentModelId *: EmptyTuple]] =
         sql"""UPDATE tournament_model SET version = $int4, name = $text, description = $text,
-                 classification = ${text.opt}, pool_size = ${int4.opt}, has_late_entries = $bool, has_role_choice = $bool,
+                 category = ${text.opt}, pool_size = ${int4.opt}, has_late_entries = $bool, has_role_choice = $bool,
                  is_root = $bool, form_overrides = $overrides, has_pool_of_everyone = $bool, is_one_match = $bool,
                  is_auto_started = $bool, is_active = true
           WHERE tournament_model_id = $modelId""".command
