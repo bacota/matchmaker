@@ -46,14 +46,14 @@ slow run into a flaky failure. `MatchStartedNotificationSpec.caseTimeout` is the
 
 ## Formatting
 
-`.scalafmt.conf` is committed and is the only authority on layout.
-Run `scalafmt` rather than matching surrounding style by eye — running
-it with the defaults instead of this config reformats the entire
-repository. Never pass `build.mill` to it: it reformats the whole file.
+`.scalafmt.conf` is committed and is the only authority on layout. Do not run `scalafmt` yourself, and do
+not spend effort matching layout by eye: the pre-commit hook in `.githooks/pre-commit` formats the staged
+`.scala` files (never `build.mill`) and stages the result on every commit. A file with unstaged changes too
+has only its staged content formatted into the commit. A clone turns the hook on with
+`git config core.hooksPath .githooks`.
 
-The pre-commit hook in `.githooks/pre-commit` formats the staged `.scala` files (never `build.mill`) and
-stages the result; a file with unstaged changes too has only its staged content formatted into the commit.
-A clone turns it on with `git config core.hooksPath .githooks`.
+If scalafmt is ever run by hand, pass `--config .scalafmt.conf` (the defaults reformat the entire repository)
+and never pass `build.mill` (it reformats the whole file).
 
 ## Arguments are passed by name
 
