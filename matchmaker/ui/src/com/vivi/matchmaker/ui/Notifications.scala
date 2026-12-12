@@ -1,7 +1,9 @@
 package com.vivi.matchmaker.ui
 
 import scala.concurrent.Future
+import com.raquo.airstream.state.StrictSignal
 import com.raquo.laminar.api.L.{*, given}
+import com.vivi.matchmaker.ErrorText
 import org.scalajs.dom
 import com.vivi.matchmaker.model._
 
@@ -154,6 +156,10 @@ object Notifications {
       */
     private[ui] case class Outcome(isFailed: Boolean, message: String)
 
+    /** What a save pressed while `blocked` says: not a failure, since nothing was tried, so said without interrupting.
+      */
+    private[ui] val waiting: Outcome = Outcome(isFailed = false, message = ErrorText.notifications.otherSaveOut)
+
     /* Says how a save went, out loud as well as on screen. The live region is on the container, not
      * on the message: a region added to the document with its text already in it has not changed and
      * is announced by nobody. Failures interrupt, confirmations wait for a pause. */
@@ -183,6 +189,11 @@ object Notifications {
       * `busy` and `outcome` are for a form that can be drawn again while its save is out -- one in a row that a reload
       * rebuilds -- so that the new form's button is busy too and cannot send the save twice, and the new form is the
       * one that says how the save went, a failure included. Held by the caller, outside the form.
+      *
+      * `blocked` is for a form whose save must not overlap another one that writes the same settings: true while that
+      * other save is out, which the server could apply before or after this one. Its button is held as a busy one is,
+      * but without the spinner, which belongs to the button whose save is actually out; and a press meanwhile says why
+      * nothing was sent rather than doing nothing. The message goes once the other save has answered.
       */
     def form(
         heading: String,
@@ -195,7 +206,8 @@ object Notifications {
         captionOf: NotificationType => String = _.label,
         deferred: Option[Deferred] = None,
         busy: Var[Boolean] = Var(false),
-        outcome: Var[Option[Outcome]] = Var(None)
+        outcome: Var[Option[Outcome]] = Var(None),
+        blocked: StrictSignal[Boolean] = Val(false)
     )(save: NotificationPreferences => Future[Unit]): HtmlElement = {
 
         /* Whether the dialog is up. Only ever true when `deferred` is set, and the same `Var` is what
@@ -209,7 +221,8 @@ object Notifications {
         var trigger: Option[dom.html.Element] = None
 
         def perform(): Unit =
-            if (!busy.now()) {
+            if (blocked.now()) outcome.set(Some(waiting))
+            else if (!busy.now()) {
                 busy.set(true)
                 outcome.set(None)
                 save(preferences.now()).onComplete { result =>
@@ -227,12 +240,14 @@ object Notifications {
             trigger.foreach(_.focus())
         }
 
+        /* The button that opens the dialog is held only by this form's own save: the dialog it opens
+         * is where the save another form has out was pressed, and is still worth showing. */
         def saveButton(press: () => Unit, isTrigger: Boolean): HtmlElement =
             button(
               tpe := "button",
               // The request holds it with `aria-disabled` rather than `disabled`, which would drop the
-              // keyboard's focus while the save is out; a press meanwhile is refused below.
-              aria.disabled <-- busy.signal,
+              // keyboard's focus while the save is out; a press meanwhile is refused below, or by `perform`.
+              aria.disabled <-- (if (isTrigger) busy.signal else busy.signal.combineWithFn(blocked)(_ || _)),
               child <-- busy.signal.map(if (_) span(cls := "spinner", aria.hidden := true) else emptyNode),
               saveLabel,
               if (isTrigger) onMountCallback(context => trigger = Some(context.thisNode.ref)) else emptyMod,
@@ -295,6 +310,10 @@ object Notifications {
 
         div(
           cls := "account-section",
+          // The wait is over, so the message asking for it is out of date. Any other message stays.
+          blocked.changes.filterNot(identity) --> (_ =>
+              outcome.update(said => if (said.contains(waiting)) None else said)
+          ),
           h3(heading),
           p(cls := "detail", explanation),
           editor(preferences = preferences, fallback = fallback, kinds = kinds, captionOf = captionOf),

@@ -4,6 +4,7 @@ import com.vivi.matchmaker.ErrorText
 import scala.concurrent.Future
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.util.{Failure, Success}
+import com.raquo.airstream.state.StrictSignal
 import com.raquo.laminar.api.L.{*, given}
 import org.scalajs.dom
 import com.vivi.matchmaker.model.{
@@ -58,6 +59,10 @@ object Account {
     private[ui] def forget(): Unit = {
         open.set(false)
         reset(keepPendingEmail = false)
+        // Not in `reset`, which closing the panel also runs: a save still out when the panel closes is still out
+        // when it opens again. A sign-out is where it stops being this player's. Its answer, when it comes, finds
+        // no claim to release, and its outcome is kept against the session that asked, which nothing reads again.
+        settingsWrites.forgetAll()
     }
 
     private def reset(keepPendingEmail: Boolean): Unit = {
@@ -93,6 +98,41 @@ object Account {
     private val passwordOutcome: Var[Option[Outcome]] = Var(None)
 
     private val nickname: Var[String] = Var("")
+
+    /** The three things that write the player's notification settings from this panel. */
+    private enum SettingsWrite {
+        case Defaults
+        case ForGame(gameId: GameId)
+
+        /** The bounce notice's retry, whose answer carries the settings as well. */
+        case Retry
+    }
+
+    /** One of them, by the session that started it, so an answer to a save made before a sign-out is never taken for
+      * one made after it.
+      */
+    private case class Writing(signIn: Int, write: SettingsWrite)
+
+    /** The writes to the notification settings, one at a time, and how each last went.
+      *
+      * One at a time because the defaults save can rewrite every game's answers, a game's save rewrites one game's, and
+      * the retry's answer carries all of them: two out at once may be applied by the server in either order, while the
+      * store keeps the answer to the one asked last, and the forms are seeded from the store -- so they would offer the
+      * player answers the server no longer holds, to save back over the newer ones.
+      *
+      * Out here rather than in the panel, which is built again each time it opens: a flag built with it was not busy in
+      * a panel closed and reopened while a save was out, and let a second save overlap the first.
+      */
+    private val settingsWrites: ExclusiveWrites[Writing] = ExclusiveWrites()
+
+    private def writing(write: SettingsWrite): Writing = Writing(signIn = Store.currentSignIn, write = write)
+
+    private def busyFor(write: SettingsWrite): Var[Boolean] = settingsWrites.busyFor(writing(write))
+
+    private def blockedFor(write: SettingsWrite): StrictSignal[Boolean] = settingsWrites.blockedFor(writing(write))
+
+    private def outcomeFor(write: SettingsWrite): Var[Option[Notifications.Outcome]] =
+        settingsWrites.outcomeFor(writing(write))
 
     /** The address the player signs in with, as the form shows it back to them.
       *
@@ -435,7 +475,12 @@ object Account {
       */
     private def notificationForms: HtmlElement =
         div(
-          onMountCallback(_ => Store.loadNotifications()),
+          onMountCallback { _ =>
+              // A panel opened afresh says nothing about saves that finished before -- except the one still out,
+              // whose answer it is now the place to report.
+              settingsWrites.forgetFinished()
+              Store.loadNotifications()
+          },
           // Built once the settings are here, and not again on each write to them. A save writes the store, and
           // rebuilding on that closed the save's own dialog, dropped the focus to the top of the page and threw away
           // the "Saved." it had to say. The forms go on showing what was saved because it is what they hold.
@@ -457,16 +502,11 @@ object Account {
     /* Built from the settings as fetched, so every control starts on what the server holds.
      *
      * The `Var`s are local to this element, which is rebuilt each time the panel opens -- so closing
-     * the panel on a half-changed form discards it, which is what closing a panel should do. */
+     * the panel on a half-changed form discards it, which is what closing a panel should do. Whether
+     * a save is out, and how the last went, are not: see `settingsWrites`. */
     private def notificationSections(settings: NotificationSettings): HtmlElement = {
         val overall = Var(settings.player)
         val chosen: Var[Option[GameId]] = Var(None)
-
-        /* Held by both forms, so only one of their saves is ever out. The defaults save can rewrite
-         * every game's answers and a game's save rewrites one of them; overlapping, the server may apply
-         * them in either order, while the store keeps the answer to the one asked last -- and the forms,
-         * seeded from the store, would then offer answers the server no longer holds. */
-        val saving = Var(false)
 
         /* The two offers on the defaults form, in the order they depend on each other. A player who
          * has left one game answering differently on purpose has not asked for their defaults to
@@ -526,13 +566,31 @@ object Account {
                   case None => emptyNode
                   case Some(gameId) =>
                       val forGame = Var(heldForGame(Store.notificationSettings.now(), gameId))
+                      val write = SettingsWrite.ForGame(gameId)
+                      val said = outcomeFor(write)
                       // What the store holds for this game, each time it changes: after this form's own save, and
                       // after a defaults save that cascaded to every game. Left alone otherwise, so the form keeps
                       // what the player is filling in while some other part of the settings is written. Without it
                       // the form went on showing the answers it last sent -- the server's or not -- and its next
                       // save wrote them back over the newer ones.
+                      //
+                      // Said when it changes what is on screen, since the boxes change under the player's hands --
+                      // a cascade from the form above, typically. Not after this form's own save, whose answer is
+                      // what it sent and changes nothing; "Saved." follows that one.
                       val heldChanges =
                           Store.notificationSettings.signal.map(heldForGame(_, gameId)).distinct.changes
+                      def follow(held: NotificationPreferences): Unit =
+                          if (held != forGame.now()) {
+                              forGame.set(held)
+                              said.set(
+                                Some(
+                                  Notifications.Outcome(
+                                    isFailed = false,
+                                    message = "These answers were changed to what is now saved for this game."
+                                  )
+                                )
+                              )
+                          }
                       val alsoMatches = Notifications.Cascade(
                         label = "Use the answers I change here in the matches of this game I am playing now",
                         detail = "Only the questions you change. Matches you have already finished are left alone."
@@ -553,7 +611,9 @@ object Account {
                             ),
                             saveLabel = Buttons.account.saveForGame,
                             cascades = Seq(alsoMatches),
-                            busy = saving
+                            busy = busyFor(write),
+                            outcome = said,
+                            blocked = blockedFor(write)
                           ) { preferences =>
                               // An action, through `Store.act`, as the defaults save is: its answer carries the settings as
                               // the server left them. Patching this game's row in by hand left it unstamped, so a defaults
@@ -581,48 +641,62 @@ object Account {
                                           forGame.set(heldForGame(Store.notificationSettings.now(), gameId))
                                   }
                           }
-                          .amend(heldChanges --> forGame.writer)
+                          .amend(heldChanges --> (held => follow(held)))
               }
             )
 
         div(
           suppressionNotice(Store.notificationSettings.signal.map(_.flatMap(_.suppressed)).distinct),
-          Notifications.form(
-            heading = Headings.account.notifications,
-            explanation = "What we email you about, unless you say otherwise for a particular game or match.",
-            preferences = overall,
-            saveLabel = Buttons.account.saveNotifications,
-            cascades = Seq(allGames, allMatches),
-            deferred = Some(Notifications.Deferred("Saving your notification preferences", Seq(oneGame))),
-            busy = saving
-          ) { preferences =>
-              val games = allGames.chosen.now()
-              // Only ever true while the box above it is checked -- `Cascade.shown` unchecks it when
-              // it goes away -- but read independently, because what the request means is what it says
-              // and not what the form happened to be showing.
-              val matches = allMatches.chosen.now()
-              // An action, through `Store.act`, whose answer carries the settings as the server left them. With
-              // the box above checked the cascade rewrote the per-game rows this panel holds copies of, and only
-              // for the questions this save changed -- so what those rows now say is not this form's answers, but
-              // this form's answers merged into each of them. That is the server's rule, and a screen that
-              // restates it is a screen that will one day restate it wrongly. `act` commits nothing for a session
-              // that has ended meanwhile, for the reason `Store.currentSignIn` gives.
-              Store
-                  .act(
-                    action = include =>
-                        ApiClient.updateNotifications(
-                          preferences = preferences,
-                          applyToGames = games,
-                          applyToMatches = matches,
-                          include = include
-                        ),
-                    kind = ActionKind.SaveNotifications
-                  )
-                  // Nothing to copy back: writing the store does not rebuild this element (see `notificationForms`),
-                  // and an open game form follows its own game's row in the store (`heldChanges`), so a cascade that
-                  // rewrote it is shown there.
-                  .map(_ => ())
-          }
+          Notifications
+              .form(
+                heading = Headings.account.notifications,
+                explanation = "What we email you about, unless you say otherwise for a particular game or match.",
+                preferences = overall,
+                saveLabel = Buttons.account.saveNotifications,
+                cascades = Seq(allGames, allMatches),
+                deferred = Some(Notifications.Deferred("Saving your notification preferences", Seq(oneGame))),
+                busy = busyFor(SettingsWrite.Defaults),
+                outcome = outcomeFor(SettingsWrite.Defaults),
+                blocked = blockedFor(SettingsWrite.Defaults)
+              ) { preferences =>
+                  val games = allGames.chosen.now()
+                  // Only ever true while the box above it is checked -- `Cascade.shown` unchecks it when
+                  // it goes away -- but read independently, because what the request means is what it says
+                  // and not what the form happened to be showing.
+                  val matches = allMatches.chosen.now()
+                  // An action, through `Store.act`, whose answer carries the settings as the server left them. With
+                  // the box above checked the cascade rewrote the per-game rows this panel holds copies of, and only
+                  // for the questions this save changed -- so what those rows now say is not this form's answers, but
+                  // this form's answers merged into each of them. That is the server's rule, and a screen that
+                  // restates it is a screen that will one day restate it wrongly. `act` commits nothing for a session
+                  // that has ended meanwhile, for the reason `Store.currentSignIn` gives.
+                  val signIn = Store.currentSignIn
+                  Store
+                      .act(
+                        action = include =>
+                            ApiClient.updateNotifications(
+                              preferences = preferences,
+                              applyToGames = games,
+                              applyToMatches = matches,
+                              include = include
+                            ),
+                        kind = ActionKind.SaveNotifications
+                      )
+                      // What the store now holds, not what was sent: the same for an answer that was committed, and for
+                      // one that was not, the form would otherwise go on offering what it sent. An open game form follows
+                      // its own game's row (`heldChanges`), so a cascade that rewrote it is shown there.
+                      .map { _ =>
+                          if (Store.isStillSignedInAs(signIn))
+                              Store.notificationSettings.now().foreach(held => overall.set(held.player))
+                      }
+              }
+              .amend(
+                // Followed rather than read once, as the game form's answers are: a panel reopened while this form's save
+                // was out was built from the settings as they were before it answered, and offered those to save.
+                Store.notificationSettings.signal.map(_.map(_.player)).distinct.changes.collect { case Some(held) =>
+                    held
+                } --> overall.writer
+              )
         )
     }
 
@@ -865,25 +939,35 @@ object Account {
      * anything is the server's to say, and a screen that cleared its own banner would claim success
      * for a release that found nothing to release. */
     private def retryButton(notice: EmailSuppression.Notice): HtmlElement = {
-        val busy = Var(false)
+        // One of the writes `settingsWrites` keeps to one at a time: its answer carries every game's answers, so out
+        // alongside a defaults save that rewrites them it could put back the rows that save replaced.
+        val busy = busyFor(SettingsWrite.Retry)
+        val blocked = blockedFor(SettingsWrite.Retry)
+        val said = outcomeFor(SettingsWrite.Retry)
 
-        button(
-          tpe := "button",
-          // Not disabled while it is out, which would drop the keyboard's focus; the handler refuses a
-          // second press instead.
-          aria.disabled <-- busy.signal,
-          child <-- busy.signal.map(if (_) span(cls := "spinner", aria.hidden := true) else emptyNode),
-          Buttons.account.retryAddress,
-          onClick --> { _ =>
-              if (!busy.now()) {
-                  busy.set(true)
-                  // The settings come back with it, the suppression it cleared gone from them.
-                  Store.run(
-                    Store.act(action = ApiClient.retryNotifications(_), kind = ActionKind.RetryNotifications),
-                    busy
-                  )(_ => ())
-              }
-          }
+        div(
+          // As `Notifications.form` does: the wait is over, so the message asking for it is out of date.
+          blocked.changes.filterNot(identity) --> (_ => said.set(None)),
+          button(
+            tpe := "button",
+            // Not disabled while it is out, which would drop the keyboard's focus; the handler refuses a
+            // second press instead. Held without the spinner while another write is out, which is not this one.
+            aria.disabled <-- busy.signal.combineWithFn(blocked)(_ || _),
+            child <-- busy.signal.map(if (_) span(cls := "spinner", aria.hidden := true) else emptyNode),
+            Buttons.account.retryAddress,
+            onClick --> { _ =>
+                if (blocked.now()) said.set(Some(Notifications.waiting))
+                else if (!busy.now()) {
+                    // The settings come back with it, the suppression it cleared gone from them.
+                    Store.run(
+                      Store.act(action = ApiClient.retryNotifications(_), kind = ActionKind.RetryNotifications),
+                      busy
+                    )(_ => ())
+                }
+            }
+          ),
+          // Inside the notice's live region, which is what reads it out.
+          child.maybe <-- said.signal.map(_.map(outcome => p(cls := "notice", outcome.message)))
         )
     }
 
