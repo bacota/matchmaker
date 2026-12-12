@@ -162,7 +162,12 @@ object Tournaments {
             issuingFrom = None
             Store.invitee.set(None)
             Store.showTournamentForm.set(None)
-            open.flatMap(newCompetitionTriggers.get).foreach(_.focus())
+            // Its own button, or -- when a reload of the game's formats took that category away while the dialog was
+            // open -- another Create button still on the screen, rather than letting the focus fall to `<body>`.
+            open
+                .flatMap(newCompetitionTriggers.get)
+                .orElse(newCompetitionTriggers.values.find(_.isConnected))
+                .foreach(_.focus())
         }
 
     /* The form's save, busy for as long as it is out, whatever is drawn again or closed meanwhile. */

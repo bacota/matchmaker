@@ -564,8 +564,14 @@ object Account {
                                 kind = ActionKind.SaveGameNotifications
                               )
                               .map { _ =>
-                                  // What this form now holds, for the picker coming back to this game.
-                                  if (Store.isStillSignedInAs(signIn)) perGame.update(_.updated(gameId, preferences))
+                                  // What the store now holds for this game, for the picker coming back to it -- not
+                                  // what was sent. An answer overtaken by a later save (a defaults save cascading to
+                                  // every game) is not committed, and copying the sent answers here regardless offered
+                                  // the player answers the server no longer held, to save back over the newer ones.
+                                  if (Store.isStillSignedInAs(signIn))
+                                      perGame.update(held =>
+                                          heldPerGame.get(gameId).fold(held - gameId)(held.updated(gameId, _))
+                                      )
                               }
                       }
               }
