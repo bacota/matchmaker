@@ -445,28 +445,28 @@ object Account {
           }
         )
 
+    /* One game's answers as the store holds them, or none answered.
+     *
+     * Read from the store each time rather than from a copy kept in step with it by hand. A copy that
+     * drifts is what made the cascade show answers the server had not stored -- and the game form below
+     * is seeded from this, so a wrong answer here is not merely displayed, it is one the player can save
+     * back. */
+    private def heldForGame(settings: Option[NotificationSettings], gameId: GameId): NotificationPreferences =
+        settings.toSeq.flatMap(_.games).find(_.gameId == gameId).fold(NotificationPreferences.unset)(_.preferences)
+
     /* Built from the settings as fetched, so every control starts on what the server holds.
      *
-     * The three `Var`s are local to this element, which is rebuilt each time the panel opens -- so
-     * closing the panel on a half-changed form discards it, which is what closing a panel should do.
-     * `perGame` is kept and updated on save because the game picker comes back to games it has
-     * already saved, and a map that was not updated would show them the values it was opened with. */
-    /* The per-game answers as held, keyed for the picker.
-     *
-     * Derived from the store rather than kept in step with it by hand. A copy that drifts is what made
-     * the cascade show answers the server had not stored -- and the game form below is seeded from
-     * this map, so a wrong answer here is not merely displayed, it is one the player can save back.
-     *
-     * Equal to `settings` at the point `notificationSections` is called, because that is the value the
-     * `child <--` above is rendering; it is read from the store so that it is still right after a
-     * reload has replaced it. */
-    private def heldPerGame: Map[GameId, NotificationPreferences] =
-        Store.notificationSettings.now().toSeq.flatMap(_.games).map(g => g.gameId -> g.preferences).toMap
-
+     * The `Var`s are local to this element, which is rebuilt each time the panel opens -- so closing
+     * the panel on a half-changed form discards it, which is what closing a panel should do. */
     private def notificationSections(settings: NotificationSettings): HtmlElement = {
         val overall = Var(settings.player)
-        val perGame = Var(heldPerGame)
         val chosen: Var[Option[GameId]] = Var(None)
+
+        /* Held by both forms, so only one of their saves is ever out. The defaults save can rewrite
+         * every game's answers and a game's save rewrites one of them; overlapping, the server may apply
+         * them in either order, while the store keeps the answer to the one asked last -- and the forms,
+         * seeded from the store, would then offer answers the server no longer holds. */
+        val saving = Var(false)
 
         /* The two offers on the defaults form, in the order they depend on each other. A player who
          * has left one game answering differently on purpose has not asked for their defaults to
@@ -494,7 +494,7 @@ object Account {
          * question form underneath the first, and the panel is not a page.
          *
          * Built out here, so picking a game and saving for it does not depend on the dialog staying
-         * open -- `chosen` and `perGame` are this element's, not the dialog's. */
+         * open -- `chosen` is this element's, not the dialog's. */
         val oneGame: HtmlElement =
             div(
               cls := "account-section",
@@ -525,55 +525,63 @@ object Account {
               child <-- chosen.signal.map {
                   case None => emptyNode
                   case Some(gameId) =>
-                      val forGame = Var(perGame.now().getOrElse(gameId, NotificationPreferences.unset))
+                      val forGame = Var(heldForGame(Store.notificationSettings.now(), gameId))
+                      // What the store holds for this game, each time it changes: after this form's own save, and
+                      // after a defaults save that cascaded to every game. Left alone otherwise, so the form keeps
+                      // what the player is filling in while some other part of the settings is written. Without it
+                      // the form went on showing the answers it last sent -- the server's or not -- and its next
+                      // save wrote them back over the newer ones.
+                      val heldChanges =
+                          Store.notificationSettings.signal.map(heldForGame(_, gameId)).distinct.changes
                       val alsoMatches = Notifications.Cascade(
                         label = "Use the answers I change here in the matches of this game I am playing now",
                         detail = "Only the questions you change. Matches you have already finished are left alone."
                       )
-                      Notifications.form(
-                        heading = Store.games
-                            .now()
-                            .find(_.gameId == gameId)
-                            .map(_.displayName)
-                            .getOrElse(Headings.account.thisGame),
-                        explanation = "A question you leave alone follows your settings above.",
-                        preferences = forGame,
-                        // What an unanswered question here falls back to: the saved answer above, or sent. Followed
-                        // rather than read once, so a save of the form above redraws what this one shows.
-                        fallback = Store.notificationSettings.signal.map(settings =>
-                            kind => settings.flatMap(_.player(kind)).getOrElse(true)
-                        ),
-                        saveLabel = Buttons.account.saveForGame,
-                        cascades = Seq(alsoMatches)
-                      ) { preferences =>
-                          // An action, through `Store.act`, as the defaults save is: its answer carries the settings as
-                          // the server left them. Patching this game's row in by hand left it unstamped, so a defaults
-                          // save asked before it but answered after it put back the settings it had read, without this
-                          // game's answers -- and the form, seeded from the store, offered the old answers to save.
-                          // `act` commits nothing for a session that has ended meanwhile.
-                          val signIn = Store.currentSignIn
-                          Store
-                              .act(
-                                action = include =>
-                                    ApiClient.updateGameNotifications(
-                                      gameId = gameId,
-                                      preferences = preferences,
-                                      applyToMatches = alsoMatches.chosen.now(),
-                                      include = include
-                                    ),
-                                kind = ActionKind.SaveGameNotifications
-                              )
-                              .map { _ =>
-                                  // What the store now holds for this game, for the picker coming back to it -- not
-                                  // what was sent. An answer overtaken by a later save (a defaults save cascading to
-                                  // every game) is not committed, and copying the sent answers here regardless offered
-                                  // the player answers the server no longer held, to save back over the newer ones.
-                                  if (Store.isStillSignedInAs(signIn))
-                                      perGame.update(held =>
-                                          heldPerGame.get(gameId).fold(held - gameId)(held.updated(gameId, _))
-                                      )
-                              }
-                      }
+                      Notifications
+                          .form(
+                            heading = Store.games
+                                .now()
+                                .find(_.gameId == gameId)
+                                .map(_.displayName)
+                                .getOrElse(Headings.account.thisGame),
+                            explanation = "A question you leave alone follows your settings above.",
+                            preferences = forGame,
+                            // What an unanswered question here falls back to: the saved answer above, or sent. Followed
+                            // rather than read once, so a save of the form above redraws what this one shows.
+                            fallback = Store.notificationSettings.signal.map(settings =>
+                                kind => settings.flatMap(_.player(kind)).getOrElse(true)
+                            ),
+                            saveLabel = Buttons.account.saveForGame,
+                            cascades = Seq(alsoMatches),
+                            busy = saving
+                          ) { preferences =>
+                              // An action, through `Store.act`, as the defaults save is: its answer carries the settings as
+                              // the server left them. Patching this game's row in by hand left it unstamped, so a defaults
+                              // save asked before it but answered after it put back the settings it had read, without this
+                              // game's answers -- and the form, seeded from the store, offered the old answers to save.
+                              // `act` commits nothing for a session that has ended meanwhile.
+                              val signIn = Store.currentSignIn
+                              Store
+                                  .act(
+                                    action = include =>
+                                        ApiClient.updateGameNotifications(
+                                          gameId = gameId,
+                                          preferences = preferences,
+                                          applyToMatches = alsoMatches.chosen.now(),
+                                          include = include
+                                        ),
+                                    kind = ActionKind.SaveGameNotifications
+                                  )
+                                  .map { _ =>
+                                      // What the store now holds for this game -- not what was sent. `heldChanges` covers
+                                      // an answer that changed the store; this covers one that did not, an answer not
+                                      // committed included, after which the form would otherwise go on offering what it
+                                      // sent.
+                                      if (Store.isStillSignedInAs(signIn))
+                                          forGame.set(heldForGame(Store.notificationSettings.now(), gameId))
+                                  }
+                          }
+                          .amend(heldChanges --> forGame.writer)
               }
             )
 
@@ -585,7 +593,8 @@ object Account {
             preferences = overall,
             saveLabel = Buttons.account.saveNotifications,
             cascades = Seq(allGames, allMatches),
-            deferred = Some(Notifications.Deferred("Saving your notification preferences", Seq(oneGame)))
+            deferred = Some(Notifications.Deferred("Saving your notification preferences", Seq(oneGame))),
+            busy = saving
           ) { preferences =>
               val games = allGames.chosen.now()
               // Only ever true while the box above it is checked -- `Cascade.shown` unchecks it when
@@ -609,12 +618,10 @@ object Account {
                         ),
                     kind = ActionKind.SaveNotifications
                   )
-                  .map { _ =>
-                      // The reseed is what keeps the map right: writing the store does not rebuild this element
-                      // (see `notificationForms`). Only after a cascade, which is what rewrote the games' rows: a
-                      // game's form being filled in meanwhile keeps what it holds otherwise.
-                      if (games) perGame.set(heldPerGame)
-                  }
+                  // Nothing to copy back: writing the store does not rebuild this element (see `notificationForms`),
+                  // and an open game form follows its own game's row in the store (`heldChanges`), so a cascade that
+                  // rewrote it is shown there.
+                  .map(_ => ())
           }
         )
     }
