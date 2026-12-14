@@ -1122,6 +1122,36 @@ button:not(.link, .toggle, .refresh, .menu-item, .tip-toggle):is(:disabled, [ari
   box-shadow: none;
 }
 
+/* Play: the one button a player comes to the site to press, so it is green and filled where every
+   other button is grey, and found at a glance in a busy row. White on every green here is at least
+   4.7:1, past AA for its text. Each rule is at least as specific as the grey one it replaces, and
+   comes after it. */
+button.play {
+  color: #fff;
+  background: linear-gradient(#26843f, #1f7a36);
+  border-color: #1f7a36 #1f7a36 #145226;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 1px 2px rgba(0, 0, 0, 0.2);
+  font-weight: 600;
+}
+
+button.play:hover:not(:disabled) {
+  color: #fff;
+  border-color: #145226;
+  background: linear-gradient(#1f7537, #19652c);
+}
+
+button.play:not(.link):active:not(:disabled, [aria-disabled="true"]) {
+  background: linear-gradient(#19652c, #1f7a36);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+button.play:not(.link):is(:disabled, [aria-disabled="true"]) {
+  background: #1f7a36;
+  box-shadow: none;
+}
+
 /* The spinner a button shows while its request is in flight. Inline rather than an overlay so
    that a button in a row keeps its place, and sized in `em` so it matches whatever text it sits
    beside — the row links are smaller than the form buttons. */

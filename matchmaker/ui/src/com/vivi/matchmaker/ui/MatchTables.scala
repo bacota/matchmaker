@@ -443,7 +443,7 @@ object MatchTables {
       */
     private[ui] def playButton(summary: MatchSummary, named: Option[String] = None): HtmlElement =
         if (summary.hasPlayUrl)
-            busyButton(label = Buttons.matches.play) { busy =>
+            busyButton(label = Buttons.matches.play, classes = Some("play")) { busy =>
                 Store.runSignedIn(ApiClient.matchDetail(summary.gameId, summary.matchId), busy) { m =>
                     m.playUrl match {
                         case Some(url) =>

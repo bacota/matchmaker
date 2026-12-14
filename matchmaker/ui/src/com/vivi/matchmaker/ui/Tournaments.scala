@@ -446,6 +446,7 @@ object Tournaments {
                 case Progress.Started(url) =>
                     button(
                       tpe := "button",
+                      cls := "play",
                       Buttons.matches.play,
                       // The one thing to do now, and what the player has been waiting for.
                       onMountCallback(context => context.thisNode.ref.focus()),
