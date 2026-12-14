@@ -53,7 +53,7 @@ object Tournaments {
                       existing = None,
                       onSaved = saved => {
                           Store.showTournamentForm.set(None)
-                          savedNew(saved)
+                          savedNew(game = game, saved = saved)
                       },
                       headingId = Some("new-competition-heading"),
                       newKind = Some(kind)
@@ -213,13 +213,13 @@ object Tournaments {
         /** What the player could do: play their matches, join a challenge, or issue one. */
         case Offer
 
-        /** The challenge `t`, issued from the welcome in a game whose sides are bid for, and entered with `characterId`
-          * in a character game: the player states their preferences for the sides before it is waited on, since its one
+        /** The challenge `t`, just issued in a game whose sides are bid for, and entered with `characterId` in a
+          * character game: the player states their preferences for the sides before it is waited on, since its one
           * other entry may fill it and settle the sides then and there.
           */
         case Stating(t: Tournament, characterId: Option[CharacterId], bids: RoleBids)
 
-        /** The challenge `t`, issued from the welcome, waited on for somebody to join it. */
+        /** The challenge `t`, just issued, waited on for somebody to join it. */
         case Waiting(t: Tournament)
     }
 
@@ -249,7 +249,8 @@ object Tournaments {
             }
 
     /** The welcome, wherever it is open: over the game's screen as it opens, and over the challenge's page once a
-      * challenge issued from it is waited on. Mounted with the app's screens rather than on one of them for that.
+      * challenge just issued, from it or from Create Challenge, is waited on. Mounted with the app's screens rather
+      * than on one of them for that.
       *
       * What it offers is the first of: Play for each match of the game the player is playing; Join for each open
       * challenge they could join; Issue a Challenge. Drawn once as it opens, so that a reload of the lists beneath does
@@ -375,25 +376,32 @@ object Tournaments {
         )
     }
 
-    /** A competition saved from the game screen's form: when it is a challenge the welcome's Issue a Challenge asked
-      * for, and the player entered it, the welcome opens again over its page -- first, in a game whose sides are bid
-      * for, for the player's preferences for them -- then waiting for somebody to join, asking after it until the
-      * player's match starts. A challenge the player did not enter has no match of theirs to wait for: its page is all
-      * there is to show.
+    /** A competition saved from the game screen's form, `game`'s: when it is a challenge the player entered -- from
+      * Create Challenge, or from the welcome's Issue a Challenge -- the welcome opens over its page -- first, in a game
+      * whose sides are bid for, for the player's preferences for them -- then waiting for somebody to join, asking
+      * after it until the player's match starts. A challenge the player did not enter has no match of theirs to wait
+      * for, and a competition of another format waits on more than one opponent: its page is all there is to show.
       */
-    private def savedNew(saved: Saved): Unit = {
+    private def savedNew(game: Game, saved: Saved): Unit = {
         val from = issuingFrom
         issuingFrom = None
         val player = Store.player.now() match {
             case Store.PlayerState.Registered(p) => Some(p.playerId)
             case _                               => None
         }
+        val t = saved.tournament
+        val welcome = from
+            .filter(w => Store.isStillSignedInAs(w.signIn))
+            .orElse(
+              Option.when(t.tournamentModelId == challengeModelId)(
+                Welcome(signIn = Store.currentSignIn, game = game, stage = WelcomeStage.Offer)
+              )
+            )
         for {
-            w <- from.filter(w => Store.isStillSignedInAs(w.signIn))
+            w <- welcome
             entry <- saved.entry
             p <- player
         } {
-            val t = saved.tournament
             w.game.roleBids match {
                 case Some(bids) =>
                     welcoming.set(
