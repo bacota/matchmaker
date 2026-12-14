@@ -213,6 +213,12 @@ object Tournaments {
         /** What the player could do: play their matches, join a challenge, or issue one. */
         case Offer
 
+        /** The challenge `t`, issued from the welcome in a game whose sides are bid for, and entered with `characterId`
+          * in a character game: the player states their preferences for the sides before it is waited on, since its one
+          * other entry may fill it and settle the sides then and there.
+          */
+        case Stating(t: Tournament, characterId: Option[CharacterId], bids: RoleBids)
+
         /** The challenge `t`, issued from the welcome, waited on for somebody to join it. */
         case Waiting(t: Tournament)
     }
@@ -257,7 +263,9 @@ object Tournaments {
                 case None => emptyNode
                 case Some(w) =>
                     w.stage match {
-                        case WelcomeStage.Offer      => offerDialog(w)
+                        case WelcomeStage.Offer => offerDialog(w)
+                        case WelcomeStage.Stating(t, characterId, bids) =>
+                            statingDialog(w = w, t = t, characterId = characterId, bids = bids)
                         case WelcomeStage.Waiting(t) => waitingDialog(game = w.game, t = t)
                     }
             }
@@ -368,9 +376,10 @@ object Tournaments {
     }
 
     /** A competition saved from the game screen's form: when it is a challenge the welcome's Issue a Challenge asked
-      * for, and the player entered it, the welcome opens again over its page, waiting for somebody to join, and asks
-      * after it until the player's match starts. A challenge the player did not enter has no match of theirs to wait
-      * for: its page is all there is to show.
+      * for, and the player entered it, the welcome opens again over its page -- first, in a game whose sides are bid
+      * for, for the player's preferences for them -- then waiting for somebody to join, asking after it until the
+      * player's match starts. A challenge the player did not enter has no match of theirs to wait for: its page is all
+      * there is to show.
       */
     private def savedNew(saved: Saved): Unit = {
         val from = issuingFrom
@@ -385,18 +394,76 @@ object Tournaments {
             p <- player
         } {
             val t = saved.tournament
-            val stage = WelcomeStage.Waiting(t)
-            waitProgress.set(ChallengeWatch.Progress.Waiting(isSeated = false, isChoosing = false))
-            welcoming.set(Some(w.copy(stage = stage)))
-            ChallengeWatch.follow(
-              t = t,
-              isMine = ChallengeWatch.isEntryOf(p, entry.characterId),
-              isStopped = () => !welcoming.now().exists(_.stage == stage)
-            ) {
-                case ChallengeWatch.Progress.Stopped => ()
-                case progress                        => waitProgress.set(progress)
+            w.game.roleBids match {
+                case Some(bids) =>
+                    welcoming.set(
+                      Some(w.copy(stage = WelcomeStage.Stating(t = t, characterId = entry.characterId, bids = bids)))
+                    )
+                case None => waitFor(w = w, t = t, player = p, characterId = entry.characterId)
             }
         }
+    }
+
+    /* Turns the welcome `w` to waiting on `t`, the challenge `player` issued and entered with `characterId`, and asks
+     * after it until their match starts or the welcome moves on. */
+    private def waitFor(w: Welcome, t: Tournament, player: PlayerId, characterId: Option[CharacterId]): Unit = {
+        val stage = WelcomeStage.Waiting(t)
+        waitProgress.set(ChallengeWatch.Progress.Waiting(isSeated = false, isChoosing = false))
+        welcoming.set(Some(w.copy(stage = stage)))
+        ChallengeWatch.follow(
+          t = t,
+          isMine = ChallengeWatch.isEntryOf(player, characterId),
+          isStopped = () => !welcoming.now().exists(_.stage == stage)
+        ) {
+            case ChallengeWatch.Progress.Stopped => ()
+            case progress                        => waitProgress.set(progress)
+        }
+    }
+
+    /* The welcome over the page of `t`, a challenge just issued in a game whose sides are bid for: the player's
+     * preferences for the sides, stated for their entry as on the page beneath, whose save turns the welcome to waiting
+     * for an opponent. The form comes once the page has the entry, and is drawn once, so a redraw of the page leaves
+     * what is being typed alone. Closed, it waits on nothing: the page still has the form, and the challenge is under
+     * the player's competitions. */
+    private def statingDialog(
+        w: Welcome,
+        t: Tournament,
+        characterId: Option[CharacterId],
+        bids: RoleBids
+    ): HtmlElement = {
+        val player = Store.player.now() match {
+            case Store.PlayerState.Registered(p) => Some(p.playerId)
+            case _                               => None
+        }
+        val entry: Signal[Option[Entrant]] = Store.tournament.signal
+            .map(
+              _.filter(_.summary.tournament.tournamentId == t.tournamentId)
+                  .flatMap(d => player.flatMap(p => d.entries.find(ChallengeWatch.isEntryOf(p, characterId))))
+            )
+            .distinctBy(_.map(_.entrantId))
+        Modal.dialog(
+          content = div(
+            cls := "card welcome",
+            h3(idAttr := welcomeHeadingId, Headings.tournaments.welcomeStating),
+            child <-- entry.map {
+                case None => p(role := "status", Headings.tournaments.welcomeStatingLoading)
+                case Some(e) =>
+                    preferencesForm(
+                      t = t,
+                      target = Preferring.ForEntry(e = e, name = None),
+                      game = w.game,
+                      bids = bids,
+                      saved = None,
+                      onSent = Some(() =>
+                          if (welcoming.now().exists(_.stage.isInstanceOf[WelcomeStage.Stating]))
+                              player.foreach(p => waitFor(w = w, t = t, player = p, characterId = characterId))
+                      )
+                    )
+            }
+          ),
+          labelledBy = welcomeHeadingId,
+          close = () => closeWelcome()
+        )
     }
 
     /* The welcome waiting on `t`: how it stands, said in a live region as it changes, and Play once its match starts. */
@@ -2069,14 +2136,16 @@ object Tournaments {
       * any role ranked. For a match (`Preferring.InMatch`), its roles, changeable until they are settled; for an entry
       * (`Preferring.ForEntry`), every role the game seats, which each match of the entry starts from. A save takes the
       * player to the game's page; back on the competition's, the form is filled in with what was sent (`saved`), so
-      * that it can be changed.
+      * that it can be changed. Given `onSent`, a save leaves the player where they are and calls it instead, once the
+      * preferences are in: the welcome's, which goes on to wait for an opponent.
       */
     private def preferencesForm(
         t: Tournament,
         target: Preferring,
         game: Game,
         bids: RoleBids,
-        saved: Option[List[RolePreference]]
+        saved: Option[List[RolePreference]],
+        onSent: Option[() => Unit] = None
     ): HtmlElement = {
         val seating = TournamentGame.of(game).seatingRoles
         val roles = (target match {
@@ -2096,10 +2165,12 @@ object Tournaments {
             case Preferring.Joining(_, _) => answerBusy(t)
             case _                        => heldBusy(s"state preferences in $key")
         }
-        val legendId = s"preferences-$key"
-        val tipId = s"preferences-tip-$key"
+        // The welcome's form is over the page's own for the same entry, which shares its draft but not its elements' ids.
+        val idKey = if (onSent.isDefined) s"welcome-$key" else key
+        val legendId = s"preferences-$idKey"
+        val tipId = s"preferences-tip-$idKey"
         def fieldId(index: Int, isRole: Boolean): String =
-            s"preferences-$key-$index-${if (isRole) "role" else "bid"}"
+            s"preferences-$idKey-$index-${if (isRole) "role" else "bid"}"
 
         /* The preferences the form holds, best first, or what is wrong with them: the problem, and the places of the
          * choices whose bid fields are wrong. */
@@ -2207,7 +2278,7 @@ object Tournaments {
                         gameId = Some(t.gameId),
                         tournamentId = Some(t.tournamentId),
                         extra = Seq(Listed.GameScreen(gameId = Some(t.gameId), frame = Store.completedFrame.now())),
-                        goTo = _ => Some(gamePage),
+                        goTo = _ => if (onSent.isDefined) None else Some(gamePage),
                         // Told after the move to the game's page, so a save that took the player there readies no focus
                         // for a form no longer on screen.
                         beforeCommit = {
@@ -2215,7 +2286,9 @@ object Tournaments {
                                 draft.sent(preferences, edits = asOf)
                                 // Not "Saved" over a change typed meanwhile, which is still to send.
                                 draft.isSaved.set(draft.isUnchangedSince(asOf))
-                                if (isStillHere) {
+                                // Not the welcome's: it goes on to waiting, and the page's copy beneath must not take
+                                // the focus from it.
+                                if (isStillHere && onSent.isEmpty) {
                                     draft.focusOnDrawUntil = focusDeadline
                                     matchOf.foreach(matchId =>
                                         focusRowOnDraw((Store.currentSignIn, matchId)) = focusDeadline
@@ -2246,9 +2319,14 @@ object Tournaments {
                           case _ => ()
                       }
                     ) { _ =>
-                        // Through the one announcer, which outlives the move to the game's page, and says the same
-                        // words again on each save. Not once the player has gone somewhere else meanwhile.
-                        if (Store.page.now() == gamePage && draft.isUnchangedSince(asOf)) Views.announce(note)
+                        onSent match {
+                            // The welcome goes on to waiting, whose own status line says what comes next.
+                            case Some(sent) => if (isStillHere) sent()
+                            // Through the one announcer, which outlives the move to the game's page, and says the same
+                            // words again on each save. Not once the player has gone somewhere else meanwhile.
+                            case None =>
+                                if (Store.page.now() == gamePage && draft.isUnchangedSince(asOf)) Views.announce(note)
+                        }
                     }
             }
 
