@@ -3,6 +3,17 @@ package build
 import mill._, scalalib._, scalajslib._
 import mill.scalalib.publish._
 
+/** A test module whose forked JVMs have a ceiling on their heap.
+  *
+  * Left to itself a JVM takes a quarter of the machine's memory as its maximum, and a run forks several at once, so a
+  * leak or a runaway property case could take the machine down before it failed. Capped, it fails in its own test as
+  * an `OutOfMemoryError`. Like the per-case timeouts, the cap is a ceiling for something gone wrong, not a budget:
+  * measured in December 2026, no test JVM kept more than 35 MB live, nor grew its heap past 270 MB.
+  */
+trait HeapCappedTests extends JavaModule {
+  override def forkArgs = Task { super.forkArgs() ++ Seq("-Xmx1g") }
+}
+
 /** Sources compiled for both the JVM API and the Scala.js UI.
   *
   * Two directories, neither of which may use anything outside the standard library and
@@ -206,7 +217,7 @@ object matchmaker extends ScalaModule {
       )
   )
 
-  object test extends ScalaTests with TestModule.Munit {
+  object test extends ScalaTests with TestModule.Munit with HeapCappedTests {
     def mvnDeps = Seq(
       mvn"org.scalameta::munit:1.0.4",
       mvn"org.scalameta::munit-scalacheck:1.0.0",
@@ -307,7 +318,7 @@ object matchmaker extends ScalaModule {
       */
     def assemblyRules = super.assemblyRules ++ Seq(Assembly.Rule.ExcludePattern(".*\\.tasty"))
 
-    object test extends ScalaTests with TestModule.Munit {
+    object test extends ScalaTests with TestModule.Munit with HeapCappedTests {
       def mvnDeps = Seq(
         mvn"org.scalameta::munit:1.0.4",
         mvn"org.typelevel::otel4s-core-trace:0.11.2",
@@ -416,7 +427,7 @@ object matchmaker extends ScalaModule {
 
     def assemblyRules = super.assemblyRules ++ Seq(Assembly.Rule.ExcludePattern(".*\\.tasty"))
 
-    object test extends ScalaTests with TestModule.Munit {
+    object test extends ScalaTests with TestModule.Munit with HeapCappedTests {
       def moduleDeps = super.moduleDeps ++ Seq(matchmaker)
       def mvnDeps = Seq(mvn"org.scalameta::munit:1.0.4")
     }
@@ -445,7 +456,7 @@ object matchmaker extends ScalaModule {
       * SeedAdmin runs the same way, on the same variables plus
       * ADMIN_EXTERNAL_ID, to give the admin Cognito user a player row.
       */
-    object test extends ScalaTests with TestModule.Munit {
+    object test extends ScalaTests with TestModule.Munit with HeapCappedTests {
       def mvnDeps = Seq(mvn"org.scalameta::munit::1.0.4")
 
       /* `SeedAdminSpec` writes to the test database, which `matchmaker.test` drops and
@@ -497,7 +508,7 @@ object engines extends Module {
       * the engine's, which is the check the restated wire types exist for: it fails when a field
       * is renamed on one side, and it is the reason the engine itself can stay independent.
       */
-    trait EngineTests extends ScalaTests with TestModule.Munit {
+    trait EngineTests extends ScalaTests with TestModule.Munit with HeapCappedTests {
       def moduleDeps = super.moduleDeps ++ Seq(matchmaker.api)
       def mvnDeps = Seq(
         mvn"org.scalameta::munit:1.0.4",
