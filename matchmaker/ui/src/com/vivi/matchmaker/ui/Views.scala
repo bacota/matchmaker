@@ -54,19 +54,47 @@ object Views {
       * through `Store.runSignedIn`, which drops it before it is said.
       */
     private[ui] def announce(text: String): Unit = {
-        if (pending.isEmpty) {
+        say(text)
+        ()
+    }
+
+    /** Says `text` out loud when the element it is on is mounted, as [[announce]] does, and takes it back if the
+      * element is gone before it has been said. For a line that stands only until something replaces it -- "Getting
+      * your challenge…" -- which, replaced within the turn before the region is set, would otherwise be read out over
+      * what replaced it.
+      */
+    private[ui] def announceWhileShown(text: String): Modifier[HtmlElement] = {
+        var said: Option[Pending] = None
+        onMountUnmountCallback(
+          mount = _ => said = Some(say(text)),
+          unmount = _ => {
+              said.foreach(p => pending = pending.filterNot(_ eq p))
+              said = None
+          }
+        )
+    }
+
+    private def say(text: String): Pending = {
+        if (!isWaiting) {
+            isWaiting = true
             announcement.set("")
             dom.window.setTimeout(() => sayPending(), 50)
         }
-        pending = pending :+ Pending(signIn = Store.currentSignIn, text = text)
+        val p = new Pending(signIn = Store.currentSignIn, text = text)
+        pending = pending :+ p
+        p
     }
 
     /* What has been said since the region was last cleared, waiting for the timeout that sets it. Two things said
-     * within those 50 ms are read out together, rather than the second replacing the first before anyone hears it. */
-    private case class Pending(signIn: Int, text: String)
+     * within those 50 ms are read out together, rather than the second replacing the first before anyone hears it.
+     * Told apart by identity, not text, so that taking back one of two identical lines leaves the other. `isWaiting`
+     * rather than an empty `pending` says a timeout is set, since a line taken back can empty it with one still set. */
+    private final class Pending(val signIn: Int, val text: String)
     private var pending = Vector.empty[Pending]
+    private var isWaiting = false
 
     private def sayPending(): Unit = {
+        isWaiting = false
         val said = pending.filter(p => Store.isStillSignedInAs(p.signIn)).map(_.text)
         pending = Vector.empty
         if (said.nonEmpty) announcement.set(said.mkString(" "))

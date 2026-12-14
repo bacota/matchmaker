@@ -455,11 +455,12 @@ object Tournaments {
             h3(idAttr := welcomeHeadingId, Headings.tournaments.welcomeStating),
             child <-- entry.map {
                 // Said through the dialog's own announcer, which is mounted before it is given the words, rather than
-                // a status region drawn with its text already in it, which a screen reader may not read out.
+                // a status region drawn with its text already in it, which a screen reader may not read out. Taken back
+                // if the form replaces it before it is said, so it is not read out over the form.
                 case None =>
                     p(
                       Headings.tournaments.welcomeStatingLoading,
-                      onMountCallback(_ => Views.announce(Headings.tournaments.welcomeStatingLoading))
+                      Views.announceWhileShown(Headings.tournaments.welcomeStatingLoading)
                     )
                 case Some(e) =>
                     preferencesForm(
