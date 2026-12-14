@@ -454,7 +454,13 @@ object Tournaments {
             cls := "card welcome",
             h3(idAttr := welcomeHeadingId, Headings.tournaments.welcomeStating),
             child <-- entry.map {
-                case None => p(role := "status", Headings.tournaments.welcomeStatingLoading)
+                // Said through the dialog's own announcer, which is mounted before it is given the words, rather than
+                // a status region drawn with its text already in it, which a screen reader may not read out.
+                case None =>
+                    p(
+                      Headings.tournaments.welcomeStatingLoading,
+                      onMountCallback(_ => Views.announce(Headings.tournaments.welcomeStatingLoading))
+                    )
                 case Some(e) =>
                     preferencesForm(
                       t = t,
@@ -2285,7 +2291,11 @@ object Tournaments {
                         },
                         gameId = Some(t.gameId),
                         tournamentId = Some(t.tournamentId),
-                        extra = Seq(Listed.GameScreen(gameId = Some(t.gameId), frame = Store.completedFrame.now())),
+                        // The welcome's save stays on the competition's page, which `includeFor` already refreshes: it
+                        // asks only for the game screen it goes to.
+                        extra =
+                            if (onSent.isDefined) Nil
+                            else Seq(Listed.GameScreen(gameId = Some(t.gameId), frame = Store.completedFrame.now())),
                         goTo = _ => if (onSent.isDefined) None else Some(gamePage),
                         // Told after the move to the game's page, so a save that took the player there readies no focus
                         // for a form no longer on screen.
