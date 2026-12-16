@@ -738,6 +738,19 @@ class TournamentService[T](
             _ <- IO.raiseWhen(t.settings.maxEntrants.exists(active >= _))(
               ConflictError(ErrorText.tournament.full(TournamentService.noun(t)))
             )
+            // A challenge whose sides are bid for opens only once every entry in it has stated its preferences --
+            // its maker's above all, made as it was issued: the entry that fills it seats its match from them, and one
+            // that has stated none would leave the joiner waiting on it. The open list leaves such a challenge out too
+            // (`TournamentRepo.canEnter`).
+            _ <- IO.whenA(TournamentService.isBidChallenge(t = t, game = game) && existing.exists(!_.isWithdrawn))(
+              repos.entrants
+                  .preferences(gameId, tournamentId)
+                  .flatMap(stated =>
+                      IO.raiseWhen(existing.exists(e => !e.isWithdrawn && !stated.contains(e.entrantId)))(
+                        ConflictError(ErrorText.tournament.sidesNotStated)
+                      )
+                  )
+            )
             // The entries the caller plays now, which in a character game are their characters' as they stand.
             mine = existing.filter(_.playerId.contains(caller.playerId))
             // Coming back: the withdrawn entry with this character, or with none in a plain game.
@@ -1303,6 +1316,12 @@ object TournamentService {
               if (model.isOneMatch) Some(TournamentGame.of(game, settings.playersPerMatch).poolSeats)
               else settings.maxEntrants
         )
+
+    /** Whether `t` is a challenge in `game` whose sides are bid for: one whose entries state their preferences for the
+      * sides before it may fill. A challenge never rotates its roles, being one match.
+      */
+    def isBidChallenge(t: Tournament, game: Game): Boolean =
+        t.tournamentModelId == SingleMatch.modelId && game.roleBids.isDefined
 
     /** What a tournament is called in a refusal: a challenge, or a tournament. */
     def noun(t: Tournament): String = if (t.tournamentModelId == SingleMatch.modelId) "challenge" else "tournament"

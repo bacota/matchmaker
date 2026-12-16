@@ -426,8 +426,11 @@ class TournamentRepo(session: Session[IO]) {
         )
     }
 
+    // A Single Match: a challenge.
+    private val singleMatch = com.vivi.matchmaker.model.tournament.standard.SingleMatch.id
+
     // Whether the viewer could enter one taking entries now, as `TournamentService.enterIn` decides it: not full, with an
-    // entry left to them, their rating in its range, and -- by invitation, unless it is theirs -- invited. In a
+    // entry left to them, not a challenge whose sides are bid for with an entry yet to state them, their rating in its range, and -- by invitation, unless it is theirs -- invited. In a
     // character game it is a character of theirs that enters, so one must be free to: not in already, and invited if
     // invitations decide. The viewer is bound once, as `v.id`, and their rating once, as `r.rating`.
     private val canEnter: Fragment[PlayerId] =
@@ -447,6 +450,11 @@ class TournamentRepo(session: Session[IO]) {
                   OR (SELECT count(*) FROM entrant n
                        WHERE n.game_id = t.game_id AND n.tournament_id = t.tournament_id AND n.withdrawn_at IS NULL)
                      < t.max_entrants)
+                -- A challenge whose sides are bid for opens once every entry in it has stated its preferences.
+                AND NOT (t.tournament_model_id = '#$singleMatch' AND g.bid_wins IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM entrant n
+                               WHERE n.game_id = t.game_id AND n.tournament_id = t.tournament_id
+                                 AND n.withdrawn_at IS NULL AND n.preferences_stated_at IS NULL))
                 AND (t.min_rating IS NULL OR r.rating >= t.min_rating)
                 AND (t.max_rating IS NULL OR r.rating <= t.max_rating)
                 AND (g.game_type = 'P'
@@ -536,7 +544,6 @@ class TournamentRepo(session: Session[IO]) {
     // Every entry a player plays now -- theirs, or a character's they own -- with its seed and stratum as its latest
     // SEED row in the tournament's root pool says, and how many are still in.
     // A Single Match is one match, with no seed or place to stand in: a player's standings leave it out.
-    private val singleMatch = com.vivi.matchmaker.model.tournament.standard.SingleMatch.id
 
     private val selectStandings: Query[(PlayerId, GameScope), TournamentStandingRow] =
         sql"""SELECT t.game_id, t.tournament_id, t.name, g.display_name, t.status, e.entrant_id, ch.name,

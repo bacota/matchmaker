@@ -1479,6 +1479,75 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         assertEquals((ownerSeat.gameRoleId, ownerSeat.bid), (Some(roles(1)), Some(0)))
     }
 
+    test(
+      "a challenge whose sides are bid for is not listed or joinable until its maker has stated a side, no preference included"
+          .tag(Quiet)
+    ) {
+        val (before, refused, entries, after, joined) = run(
+          for {
+              game <- TestSession.resource.use(
+                new GameRepo[String](_)
+                    .create(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids)))
+              )
+              w = world(FirstDraw)
+              owner <- w.services.registration
+                  .register(nickname = unique("o"), externalId = unique("sub"), email = None)
+              joiner <- w.services.registration
+                  .register(nickname = unique("j"), externalId = unique("sub"), email = None)
+              _ <- Challenges.offeredIn(game)
+              t <- Challenges.create(
+                tournaments = w.services.tournaments,
+                game = game,
+                owner = owner,
+                poolSize = Some(2),
+                isAutoStarted = true
+              )
+              before <- w.services.tournaments.listForGame(game.gameId, joiner.externalId)
+              refused <- w.services.tournaments
+                  .enter(
+                    gameId = game.gameId,
+                    tournamentId = t.tournamentId,
+                    characterId = None,
+                    callerExternalId = joiner.externalId,
+                    preferences = Some(Nil)
+                  )
+                  .attempt
+              entries <- TestSession.resource.use(
+                new com.vivi.matchmaker.persistence.EntrantRepo(_).list(game.gameId, t.tournamentId)
+              )
+              _ <- w.services.tournaments.stateEntryPreferences(
+                gameId = game.gameId,
+                tournamentId = t.tournamentId,
+                entrantId = entries.head.entrantId,
+                preferences = Nil,
+                callerExternalId = owner.externalId
+              )
+              after <- w.services.tournaments.listForGame(game.gameId, joiner.externalId)
+              joined <- w.services.tournaments
+                  .enter(
+                    gameId = game.gameId,
+                    tournamentId = t.tournamentId,
+                    characterId = None,
+                    callerExternalId = joiner.externalId,
+                    preferences = Some(Nil)
+                  )
+                  .attempt
+          } yield (
+            before.map(_.tournament.tournamentId),
+            refused.left.toOption.map(_.getMessage),
+            entries.size,
+            after.map(_.tournament.tournamentId) -> t.tournamentId,
+            joined.isRight
+          )
+        )
+        val (listed, id) = after
+        assertEquals(before, Nil)
+        assertEquals(refused, Some(ErrorText.tournament.sidesNotStated))
+        assertEquals(entries, 1)
+        assertEquals(listed, List(id))
+        assert(joined)
+    }
+
     test("preferences sent with an entry are refused in a game without bids, and the entry is not made".tag(Quiet)) {
         val (refused, entries) = run(for {
             game <- TestSession.resource.use(

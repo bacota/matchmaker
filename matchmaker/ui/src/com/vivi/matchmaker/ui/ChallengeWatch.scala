@@ -110,7 +110,12 @@ object ChallengeWatch {
                             case Some(m) if m.status == TournamentMatchStatus.Started =>
                                 ApiClient.matchDetail(t.gameId, m.matchId).map(_.playUrl)
                             case Some(m) =>
-                                val isChoosing = m.seats.exists(s => entries.contains(s.entrantId) && s.isChoosing)
+                                // Choosing only while the choice is still the player's to make: a seat that has
+                                // stated its preferences for sides bid for waits on the others, as the main page's
+                                // "Your turn" has it, and is told so rather than sent there to choose.
+                                val isChoosing = m.seats.exists(s =>
+                                    entries.contains(s.entrantId) && s.isChoosing && !s.hasStatedPreferences
+                                )
                                 if (!isOver) report(Progress.Waiting(isSeated = true, isChoosing = isChoosing))
                                 Future.successful(None)
                             case None =>

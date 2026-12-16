@@ -1541,6 +1541,14 @@ object Tournaments {
                     )
                 }
               ),
+          // A challenge opens to others only once its entries have stated their preferences for the sides: said to
+          // the player whose entry has not, above the form that states them.
+          Option
+              .when(
+                isChallenge(d.summary) && t.status == TournamentStatus.Open &&
+                    preferring.exists((_, _, e) => !d.myEntryPreferences.exists(_.entrantId == e.entrantId))
+              )(p(cls := "detail", Headings.tournaments.challengeOpensOnSides))
+              .getOrElse(emptyNode),
           preferring.map((g, b, e) =>
               preferencesForm(
                 t = t,
