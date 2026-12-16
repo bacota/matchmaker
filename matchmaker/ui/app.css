@@ -1255,7 +1255,7 @@ button.toggle {
   }
 }
 
-/* Everything that is not the primary action: the OTP route, reset, sign-up. Set apart and
+/* Everything that is not the primary action: the OTP route and reset. Set apart and
    below, so the password path stays the obvious one. */
 .sign-in .alternatives {
   display: flex;
