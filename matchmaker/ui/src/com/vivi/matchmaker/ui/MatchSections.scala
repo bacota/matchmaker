@@ -90,6 +90,7 @@ object MatchSections {
           // A match whose turn runs out leaves this list by itself.
           keepsFocus = true
         )(
+          announcingWaitChanges(game),
           // The challenges' matches not yet begun above the running ones, from the same answer: empty only when both
           // are. Redrawn only when either changes.
           child <-- Store.pendingMatches.signal
@@ -139,14 +140,7 @@ object MatchSections {
     private[ui] def pendingRow(m: PendingMatch, showGame: Boolean): HtmlElement = {
         val title = if (showGame) s"${m.challengeName} (${m.gameName})" else m.challengeName
         val against = if (m.opponents.isEmpty) None else Some(s"against ${inWords(m.opponents)}")
-        val waiting =
-            if (!m.isChoosingSides) "the match is being set up"
-            else
-                (if (m.isWaitingOnMe) "you" :: m.waitingOn else m.waitingOn) match {
-                    case Nil          => "the sides are being settled"
-                    case "you" :: Nil => "waiting for you to choose your side"
-                    case who          => s"waiting for ${inWords(who)} to choose a side"
-                }
+        val waiting = waitingOf(m)
         li(
           cls := "row",
           div(
@@ -162,6 +156,37 @@ object MatchSections {
           )
         )
     }
+
+    /* What a pending match waits on, as its row says it: sides still to be chosen, and by whom, or its engine making it. */
+    private def waitingOf(m: PendingMatch): String =
+        if (!m.isChoosingSides) "the match is being set up"
+        else
+            (if (m.isWaitingOnMe) "you" :: m.waitingOn else m.waitingOn) match {
+                case Nil          => "the sides are being settled"
+                case "you" :: Nil => "waiting for you to choose your side"
+                case who          => s"waiting for ${inWords(who)} to choose a side"
+            }
+
+    /* Says out loud when a pending match the list already showed changes what it waits on -- an opponent has chosen,
+     * or the sides are settled -- since its row's text changes with no reload to tell a screen-reader user. A match
+     * that appears or leaves is not said: appearing follows the player's own join, and leaving is its start, which the
+     * running table shows. What was shown is remembered from this mount on, so arriving at the page says nothing. */
+    private def announcingWaitChanges(game: Option[Game]): Modifier[HtmlElement] =
+        onMountBind { _ =>
+            var shown: Option[Map[MatchId, String]] = None
+            Store.pendingMatches.signal
+                .map(pendingIn(game))
+                .map(_.map(m => m.matchId -> waitingOf(m)).toMap)
+                .distinct --> { now =>
+                shown.foreach { before =>
+                    Store.pendingMatches.now().filter(m => now.contains(m.matchId)).foreach { m =>
+                        if (before.get(m.matchId).exists(_ != now(m.matchId)))
+                            Views.announce(s"${m.challengeName}: ${now(m.matchId)}.")
+                    }
+                }
+                shown = Some(now)
+            }
+        }
 
     /* Names as a sentence lists them: "a", "a and b", "a, b and c". */
     private[ui] def inWords(names: Seq[String]): String = names match {

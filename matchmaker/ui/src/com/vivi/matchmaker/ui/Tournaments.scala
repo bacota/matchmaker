@@ -1487,6 +1487,12 @@ object Tournaments {
                 )
             )
             .map(e => (g, b, e))).getOrElse(Nil)
+        def hasStated(e: Entrant): Boolean = d.myEntryPreferences.exists(_.entrantId == e.entrantId)
+        // The id of the line that says a challenge opens to others only once its entries have stated their preferences,
+        // while one of the caller's has not.
+        val opensNote = Option.when(
+          isChallenge(d.summary) && t.status == TournamentStatus.Open && preferring.exists((_, _, e) => !hasStated(e))
+        )(freshTipId("challenge-opens-note"))
         val characterGame = d.gameType == GameType.Character
         val chosen: Var[Option[CharacterId]] = Var(None)
         sectionTag(
@@ -1542,12 +1548,10 @@ object Tournaments {
                 }
               ),
           // A challenge opens to others only once its entries have stated their preferences for the sides: said to
-          // the player whose entry has not, above the form that states them.
-          Option
-              .when(
-                isChallenge(d.summary) && t.status == TournamentStatus.Open &&
-                    preferring.exists((_, _, e) => !d.myEntryPreferences.exists(_.entrantId == e.entrantId))
-              )(p(cls := "detail", Headings.tournaments.challengeOpensOnSides))
+          // the player whose entry has not, above the form that states them, and tied to the form so that it is read
+          // out with it.
+          opensNote
+              .map(note => p(cls := "detail", idAttr := note, Headings.tournaments.challengeOpensOnSides))
               .getOrElse(emptyNode),
           preferring.map((g, b, e) =>
               preferencesForm(
@@ -1557,7 +1561,7 @@ object Tournaments {
                 game = g,
                 bids = b,
                 saved = d.myEntryPreferences.find(_.entrantId == e.entrantId).map(_.preferences)
-              )
+              ).amend(opensNote.filter(_ => !hasStated(e)).fold(emptyMod)(note => aria.describedBy := note))
           ),
           // Offered while the caller has an entry left to make, or one withdrawn to take back up.
           if (
