@@ -7,9 +7,14 @@ package com.vivi.matchmaker.model
 case class OwedMatch(gameId: GameId, matchId: MatchId)
 
 /** The caller's running matches, `GET /me/matches`, and those of them that may have ended without matchmaker hearing,
-  * whose engines the caller may ask about with `POST /me/matches/check`.
+  * whose engines the caller may ask about with `POST /me/matches/check`; and `pending`, the challenges' matches they
+  * are seated in that have not begun, which are not running yet and have nothing to ask an engine about.
   */
-case class RunningMatches(matches: List[MatchSummary], mayHaveEnded: List[OwedMatch])
+case class RunningMatches(
+    matches: List[MatchSummary],
+    mayHaveEnded: List[OwedMatch],
+    pending: List[PendingMatch] = Nil
+)
 
 object RunningMatches {
     val empty: RunningMatches = RunningMatches(matches = Nil, mayHaveEnded = Nil)

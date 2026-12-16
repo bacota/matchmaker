@@ -90,25 +90,85 @@ object MatchSections {
           // A match whose turn runs out leaves this list by itself.
           keepsFocus = true
         )(
-          listing(Store.active.signal.map(matchesIn(game)), Store.loading(Store.Fetch.Active))(
-            p(
-              cls := "empty",
-              game.fold("You are not in any matches.")(g => s"You are not in any matches of ${g.displayName}.")
-            )
-          )(
-            MatchTables.matchTable(
-              _,
-              showGame = game.isEmpty,
-              showParameters = game.nonEmpty,
-              outcome = MatchTables.playingStatus,
-              view = MatchTables.playControls(MatchTables.MatchRowIn.CurrentMatches),
-              dates = Seq(MatchTables.DateColumn.started),
-              showResult = false,
-              // The main page lists every game's matches as a plain game's: who was played, not as what.
-              characterColumns = game.nonEmpty
-            )
+          // The challenges' matches not yet begun above the running ones, from the same answer: empty only when both
+          // are. Redrawn only when either changes.
+          child <-- Store.pendingMatches.signal
+              .map(pendingIn(game))
+              .combineWith(Store.active.signal.map(matchesIn(game)), Store.loading(Store.Fetch.Active))
+              .distinct
+              .map {
+                  case (Seq(), Seq(), true) => p(cls := "empty", "Loading…")
+                  case (Seq(), Seq(), false) =>
+                      p(
+                        cls := "empty",
+                        game.fold("You are not in any matches.")(g =>
+                            s"You are not in any matches of ${g.displayName}."
+                        )
+                      )
+                  case (pending, running, _) =>
+                      div(
+                        if (pending.isEmpty) emptyNode
+                        else ul(cls := "pending-matches", pending.map(pendingRow(_, showGame = game.isEmpty))),
+                        if (running.isEmpty) emptyNode else runningTable(running, game)
+                      )
+              }
+        )
+
+    /* The running matches' table, every game's or one's. */
+    private def runningTable(running: Seq[MatchSummary], game: Option[Game]): HtmlElement =
+        MatchTables.matchTable(
+          running,
+          showGame = game.isEmpty,
+          showParameters = game.nonEmpty,
+          outcome = MatchTables.playingStatus,
+          view = MatchTables.playControls(MatchTables.MatchRowIn.CurrentMatches),
+          dates = Seq(MatchTables.DateColumn.started),
+          showResult = false,
+          // The main page lists every game's matches as a plain game's: who was played, not as what.
+          characterColumns = game.nonEmpty
+        )
+
+    /* One game's pending matches, or all of them. */
+    private def pendingIn(game: Option[Game])(pending: Seq[PendingMatch]): Seq[PendingMatch] =
+        game.fold(pending)(g => pending.filter(_.gameId == g.gameId))
+
+    /** A challenge's match the caller is seated in that has not begun, as a row above the running matches: the
+      * challenge, who it is against, what it waits on -- sides still to be chosen, and by whom, or its engine making it
+      * -- and the way to the challenge's page. `showGame` names the game, for the main page's list of every game's.
+      */
+    private[ui] def pendingRow(m: PendingMatch, showGame: Boolean): HtmlElement = {
+        val title = if (showGame) s"${m.challengeName} (${m.gameName})" else m.challengeName
+        val against = if (m.opponents.isEmpty) None else Some(s"against ${inWords(m.opponents)}")
+        val waiting =
+            if (!m.isChoosingSides) "the match is being set up"
+            else
+                (if (m.isWaitingOnMe) "you" :: m.waitingOn else m.waitingOn) match {
+                    case Nil          => "the sides are being settled"
+                    case "you" :: Nil => "waiting for you to choose your side"
+                    case who          => s"waiting for ${inWords(who)} to choose a side"
+                }
+        li(
+          cls := "row",
+          div(
+            cls := "row-head",
+            div(cls := "title", title),
+            div(cls := "detail", (Seq("Not started yet") ++ against ++ Seq(waiting)).mkString(" · "))
+          ),
+          button(
+            tpe := "button",
+            Buttons.tournaments.openPending,
+            aria.label := Buttons.tournaments.openPendingNamed(competition = m.challengeName),
+            onClick --> (_ => Store.show(Store.Page.OneTournament(m.gameId, m.tournamentId)))
           )
         )
+    }
+
+    /* Names as a sentence lists them: "a", "a and b", "a, b and c". */
+    private[ui] def inWords(names: Seq[String]): String = names match {
+        case Seq()        => ""
+        case Seq(one)     => one
+        case init :+ last => s"${init.mkString(", ")} and $last"
+    }
 
     /** The caller's finished matches in every game, a window of time at a time. */
     private[ui] def recentlyCompletedSection: HtmlElement =

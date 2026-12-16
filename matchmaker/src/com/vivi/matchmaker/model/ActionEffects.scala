@@ -127,17 +127,22 @@ object ActionEffects {
         case ActionKind.StopRepeating | ActionKind.Invite | ActionKind.Uninvite | ActionKind.InviteCharacter |
             ActionKind.UninviteCharacter | ActionKind.StateEntryPreferences =>
             Set(Tournament)
-        // Its matches not yet begun are deleted, and it leaves the caller's standings; it ends after the round, on the
-        // queue.
-        case ActionKind.StopCompetition => Set(Tournament, MyTournaments, TournamentChoices, TournamentStandings)
+        // Its matches not yet begun are deleted -- a challenge's among the caller's running list's pending ones -- and it
+        // leaves the caller's standings; it ends after the round, on the queue.
+        case ActionKind.StopCompetition =>
+            Set(Running, Tournament, MyTournaments, TournamentChoices, TournamentStandings)
         // The game's competitions say which the caller is invited to or has entered.
         case ActionKind.Decline => Set(Tournament, MyTournaments, GameTournaments)
-        // And how many have entered; the caller's standings list the competitions they are in.
+        // And how many have entered; the caller's standings list the competitions they are in. The match of a
+        // challenge an entry fills is seated by its round, which is the queue's, after the answer: no `include` carries
+        // its pending row in the running list.
         case ActionKind.Enter | ActionKind.Withdraw =>
             Set(Tournament, MyTournaments, GameTournaments, TournamentStandings)
         // The caller's competitions say who their rounds wait on to choose (`TournamentSummary.waitingToChoose`), the
-        // caller among them until they have.
-        case ActionKind.ChooseRole | ActionKind.StatePreferences => Set(Tournament, MyTournaments, TournamentChoices)
+        // caller among them until they have; and so does a challenge's pending match in the running list
+        // (`PendingMatch.waitingOn`), which leaves it to be made once the last side is settled.
+        case ActionKind.ChooseRole | ActionKind.StatePreferences =>
+            Set(Running, Tournament, MyTournaments, TournamentChoices)
         // A decided match moves its seats' standings, one under way is called off as a cancel ends it, and deciding the
         // last match ends its competition there and then.
         case ActionKind.DecideMatch =>

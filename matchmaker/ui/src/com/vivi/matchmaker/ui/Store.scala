@@ -131,6 +131,7 @@ object Store {
         player.set(PlayerState.Loading)
         due.set(Seq.empty)
         active.set(Seq.empty)
+        pendingMatches.set(Seq.empty)
         completedView.set(None)
         completedAsked.set(None)
         completedLoading.set(Set.empty)
@@ -441,6 +442,17 @@ object Store {
       */
     val missingTournaments: Var[Set[TournamentId]] = Var(Set.empty)
     val active: Var[Seq[MatchSummary]] = Var(Seq.empty)
+
+    /** The challenges' matches the caller is seated in that have not begun, which "Current matches" lists above the
+      * running ones: committed with them, from the same answer.
+      */
+    val pendingMatches: Var[Seq[PendingMatch]] = Var(Seq.empty)
+
+    /* The caller's running matches, and the pending ones that come with them. */
+    private def setRunning(running: RunningMatches): Unit = {
+        active.set(running.matches)
+        pendingMatches.set(running.pending)
+    }
 
     /** Which completed list a window belongs to: the caller's own, in every game or in one. Each has its own oldest
       * match, so each has its own last window.
@@ -1416,7 +1428,7 @@ object Store {
           Section(fetch = Fetch.Due, commit = home => due.set(home.due)),
           Section(
             fetch = Fetch.Active,
-            commit = home => active.set(home.running.matches),
+            commit = home => setRunning(home.running),
             owed = home => Owed(running = home.running.mayHaveEnded)
           )
         ) ++ list.map(shown =>
@@ -2106,7 +2118,7 @@ object Store {
                   within(part { case ListedAnswer.Running(r) => r })(
                     Section[RunningMatches](
                       fetch = Fetch.Active,
-                      commit = running => active.set(running.matches),
+                      commit = running => setRunning(running),
                       owed = running => Owed(running = running.mayHaveEnded)
                     )
                   )
@@ -2200,7 +2212,7 @@ object Store {
           Section(fetch = Fetch.Due, commit = screen => due.set(screen.due)),
           Section(
             fetch = Fetch.Active,
-            commit = screen => active.set(screen.running.matches),
+            commit = screen => setRunning(screen.running),
             owed = screen => Owed(running = screen.running.mayHaveEnded)
           ),
           Section(fetch = Fetch.MyTournaments, commit = screen => myTournaments.set(screen.myTournaments)),
@@ -2303,7 +2315,7 @@ object Store {
       */
     def reloadActive(): Future[Unit] =
         reload(ApiClient.activeMatches(), Fetch.Active, owed = running => Owed(running = running.mayHaveEnded))(
-          running => active.set(running.matches)
+          setRunning
         )
 
     /** Asks again for the lists that show a match still being created -- listed, its engine not yet having answered
@@ -2312,15 +2324,20 @@ object Store {
       *
       * The engine is given 25 seconds to create a game, after which the match is put back to be created again and
       * leaves the list; [[creatingPolls]] asks are a minute and a half, past which something else is wrong and the
-      * section's ↻ is there. Each list asked through its own route, so it goes through the same `Coalescer` as its ↻,
-      * and only the list that holds such a match is asked for: in practice Current Matches alone, since a seat is not
-      * made pending until after the urls are written.
+      * section's ↻ is there. A challenge's pending match whose sides are settled (`pendingMatches`) is asked after the
+      * same way, since it is about to be made. Each list asked through its own route, so it goes through the same
+      * `Coalescer` as its ↻, and only the list that holds such a match is asked for: in practice Current Matches alone,
+      * since a seat is not made pending until after the urls are written.
       */
     def pollCreating: Binder[Element] = {
         def isCreating(list: Seq[MatchSummary]) = list.exists(!_.hasPlayUrl)
+        // A pending challenge match whose sides are settled is the engine's to make next, and moves to the running list
+        // as it begins: asked after as one being created is.
         val creating = active.signal
-            .combineWith(due.signal)
-            .map((running, owed) => (isCreating(running), isCreating(owed)))
+            .combineWith(due.signal, pendingMatches.signal)
+            .map((running, owed, pending) =>
+                (isCreating(running) || pending.exists(!_.isChoosingSides), isCreating(owed))
+            )
             .distinct
         creating.flatMapSwitch {
             case (false, false) => EventStream.empty

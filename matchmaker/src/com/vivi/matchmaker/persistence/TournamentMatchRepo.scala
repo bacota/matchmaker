@@ -403,6 +403,69 @@ class TournamentMatchRepo(session: Session[IO]) {
           JOIN participant p ON p.game_id = k.game_id AND p.match_id = k.match_id
           ORDER BY p.participant_id""".query(seatRow)
 
+    // A seat's name as a person reads it: its character's in a character game, its player's otherwise.
+    private val seatName =
+        """coalesce((SELECT c.name FROM character_participant cp
+                      JOIN "character" c ON c.game_id = cp.game_id AND c.character_id = cp.character_id
+                      WHERE cp.game_id = o.game_id AND cp.participant_id = o.participant_id),
+                    (SELECT pl.nickname FROM player pl WHERE pl.player_id = o.player_id), '')"""
+
+    // The seats whose turn it is to choose a role in `m`, as `selectChoosingFor` has them: the lowest choose order still
+    // without a role, and not yet answered. Given `o` for the seat, as `seatName` reads it.
+    private val isChoosingNow =
+        """m.status = 'C' AND o.game_role_id IS NULL AND NOT o.is_forfeit AND o.chosen_at IS NULL
+           AND o.choose_order = (SELECT min(x.choose_order) FROM participant x
+                                  WHERE x.game_id = m.game_id AND x.match_id = m.match_id
+                                    AND x.game_role_id IS NULL AND NOT x.is_forfeit)"""
+
+    // A challenge's match the player is seated in that has not begun: choosing sides, or due to be made. A match is
+    // given its start as it is claimed to be made (`TournamentRounds.createMatch`), and is a running match from then.
+    // The player's seats are a range of participant(player_id, ...); a challenge's match has a few seats at most.
+    private val selectPendingFor: Query[(PlayerId, GameScope), PendingRow] =
+        sql"""SELECT m.game_id, m.match_id, m.tournament_id, g.display_name, t.name, m.status = 'C',
+                 coalesce((SELECT array_agg(#$seatName ORDER BY o.participant_id) FROM participant o
+                            WHERE o.game_id = m.game_id AND o.match_id = m.match_id
+                              AND o.participant_id <> s.participant_id), '{}'),
+                 coalesce((SELECT array_agg(#$seatName ORDER BY o.participant_id) FROM participant o
+                            WHERE o.game_id = m.game_id AND o.match_id = m.match_id
+                              AND o.participant_id <> s.participant_id AND #$isChoosingNow), '{}'),
+                 EXISTS (SELECT 1 FROM participant o
+                          WHERE o.game_id = s.game_id AND o.participant_id = s.participant_id AND #$isChoosingNow)
+          FROM participant s
+          JOIN match m ON m.game_id = s.game_id AND m.match_id = s.match_id
+          JOIN tournament t ON t.game_id = m.game_id AND t.tournament_id = m.tournament_id
+          JOIN game g ON g.game_id = m.game_id
+          WHERE s.player_id = ${SkunkIdCodecs.playerId} AND NOT s.is_forfeit AND s.completed_at IS NULL
+            AND m.start IS NULL AND m.status IN ('C', 'D') AND NOT m.is_cancelled AND m.completed_at IS NULL
+            AND t.tournament_model_id = '#${com.vivi.matchmaker.model.tournament.standard.SingleMatch.id}'
+            AND ${SkunkCodecs.inGameScope("s.game_id")}
+          ORDER BY m.create_date, m.match_id""".query(
+          gameId *: matchId *: tournamentId *: text *: text *: bool *: _text *: _text *: bool
+        )
+
+    private type PendingRow =
+        (GameId, MatchId, TournamentId, String, String, Boolean, Arr[String], Arr[String], Boolean)
+
+    /** The challenges' matches `player` is seated in that have not begun, oldest first, in the games `games` allows:
+      * one query.
+      */
+    def pendingFor(player: PlayerId, games: GameScope): IO[List[PendingMatch]] =
+        session
+            .execute(selectPendingFor)((player, games))
+            .map(_.map { case (game, id, t, gameName, name, isChoosing, opponents, waiting, isMine) =>
+                PendingMatch(
+                  gameId = game,
+                  matchId = id,
+                  tournamentId = t,
+                  gameName = gameName,
+                  challengeName = name,
+                  opponents = opponents.flattenTo(List),
+                  isChoosingSides = isChoosing,
+                  waitingOn = waiting.flattenTo(List),
+                  isWaitingOnMe = isMine
+                )
+            })
+
     /** The tournament matches waiting on this player to choose a role, oldest first, with their seats: two queries,
       * however many there are.
       */

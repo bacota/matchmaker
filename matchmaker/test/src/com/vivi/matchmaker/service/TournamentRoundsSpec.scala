@@ -1548,6 +1548,85 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         assert(joined)
     }
 
+    test(
+      "a challenge's match waiting on sides is pending in both players' running lists, saying who it waits on, until it begins"
+    ) {
+        val (owner, joiner, t, ownerSees, joinerSees, ownerAfter, joinerAfter, running) = run(for {
+            game <- TestSession.resource.use(
+              new GameRepo[String](_)
+                  .create(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids)))
+            )
+            w = world(FirstDraw)
+            owner <- w.services.registration.register(nickname = unique("o"), externalId = unique("sub"), email = None)
+            joiner <- w.services.registration.register(nickname = unique("j"), externalId = unique("sub"), email = None)
+            _ <- Challenges.offeredIn(game)
+            t <- Challenges.create(
+              tournaments = w.services.tournaments,
+              game = game,
+              owner = owner,
+              poolSize = Some(2),
+              isAutoStarted = true
+            )
+            roles = game.roles.toList.map(_.gameRoleId).sortBy(_.value)
+            entries <- TestSession.resource.use(
+              new com.vivi.matchmaker.persistence.EntrantRepo(_).list(game.gameId, t.tournamentId)
+            )
+            _ <- w.services.tournaments.stateEntryPreferences(
+              gameId = game.gameId,
+              tournamentId = t.tournamentId,
+              entrantId = entries.head.entrantId,
+              preferences = List(RolePreference(gameRoleId = roles.head, bid = Some(2))),
+              callerExternalId = owner.externalId
+            )
+            // Joined without stating any: the match waits on the joiner.
+            _ <- w.services.tournaments.enter(
+              gameId = game.gameId,
+              tournamentId = t.tournamentId,
+              characterId = None,
+              callerExternalId = joiner.externalId
+            )
+            ownerSees <- w.services.matches.running(owner.externalId, GameScope.All)
+            joinerSees <- w.services.matches.running(joiner.externalId, GameScope.All)
+            m <- TestSession.resource.use(session =>
+                new TournamentMatchRepo(session).listUnfinished(game.gameId, t.tournamentId)
+            )
+            _ <- w.services.rounds.statePreferences(
+              gameId = game.gameId,
+              tournamentId = t.tournamentId,
+              matchId = m.head.matchId,
+              preferences = Nil,
+              callerExternalId = joiner.externalId
+            )
+            ownerAfter <- w.services.matches.running(owner.externalId, GameScope.All)
+            joinerAfter <- w.services.matches.running(joiner.externalId, GameScope.All)
+        } yield (owner, joiner, t, ownerSees, joinerSees, ownerAfter, joinerAfter, m.head.matchId))
+        assertEquals(
+          joinerSees.pending,
+          List(
+            PendingMatch(
+              gameId = t.gameId,
+              matchId = running,
+              tournamentId = t.tournamentId,
+              gameName = joinerSees.pending.head.gameName,
+              challengeName = t.name,
+              opponents = List(owner.nickname),
+              isChoosingSides = true,
+              waitingOn = Nil,
+              isWaitingOnMe = true
+            )
+          )
+        )
+        assertEquals(
+          ownerSees.pending.map(p => (p.opponents, p.waitingOn, p.isWaitingOnMe)),
+          List((List(joiner.nickname), List(joiner.nickname), false))
+        )
+        assertEquals(joinerSees.matches, Nil)
+        // Begun: running, and pending no more.
+        assertEquals(ownerAfter.pending, Nil)
+        assertEquals(joinerAfter.pending, Nil)
+        assertEquals(joinerAfter.matches.map(_.matchId).distinct, List(running))
+    }
+
     test("preferences sent with an entry are refused in a game without bids, and the entry is not made".tag(Quiet)) {
         val (refused, entries) = run(for {
             game <- TestSession.resource.use(

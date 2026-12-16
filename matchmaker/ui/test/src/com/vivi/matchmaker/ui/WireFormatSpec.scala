@@ -632,5 +632,22 @@ class FormatSpec extends FunSuite {
         assertEquals(read[OwedChecked](write(checked)), checked)
         val running = RunningMatches(matches = Nil, mayHaveEnded = owed.toList)
         assertEquals(read[RunningMatches](write(running)), running)
+        // With a challenge's match not yet begun, and as a server from before those were listed answers.
+        val pending = running.copy(pending =
+            List(
+              PendingMatch(
+                gameId = GameId(1),
+                matchId = MatchId(3),
+                tournamentId = TournamentId(4),
+                gameName = "Chess",
+                challengeName = "Friday game",
+                opponents = List("perch"),
+                isChoosingSides = true,
+                waitingOn = List("perch")
+              )
+            )
+        )
+        assertEquals(read[RunningMatches](write(pending)), pending)
+        assertEquals(read[RunningMatches]("{\"matches\":[],\"mayHaveEnded\":[]}"), RunningMatches.empty)
     }
 }

@@ -72,11 +72,17 @@ class MatchService(
       *
       * From the database only: no engine is asked, and nothing is written, so a list waits on nothing but its read.
       *
+      * With them, the challenges' matches the caller is seated in that have not begun (`RunningMatches.pending`): a
+      * player who has joined one sees it here while its sides are chosen and its engine makes it.
+      *
       * In the games `games` allows.
       */
     def running(callerExternalId: String, games: GameScope): IO[RunningMatches] =
-        forCaller(callerExternalId) { (repo, playerId) =>
+        sessionPool.use { session =>
+            val repos = Repos(session)
+            val repo = repos.matches
             for {
+                playerId <- resolveCaller(repos, callerExternalId).map(_.playerId)
                 rows <- repo.listActiveForPlayer(playerId = playerId, games = games)
                 summaries <- summarised(repo, rows)
                 // Asked for at all only when one of these matches is played under a chess clock, which most are not.
@@ -84,7 +90,8 @@ class MatchService(
                     if (summaries.exists(s => s.timeLimit.isDefined && s.timeLimitKind == TimeLimitKind.Total))
                         withClocks(repo, summaries)
                     else IO.pure(summaries)
-            } yield RunningMatches(matches = clocked, mayHaveEnded = owedEndings(rows).map(owedOf))
+                pending <- repos.tournamentMatches.pendingFor(player = playerId, games = games)
+            } yield RunningMatches(matches = clocked, mayHaveEnded = owedEndings(rows).map(owedOf), pending = pending)
         }
 
     /* The running matches that may have ended without matchmaker hearing, and whose engine may be asked: a live match,

@@ -971,6 +971,97 @@ class ActionEffectsSpec extends FunSuite with QuietTests {
         )
     }
 
+    /** A challenge of `game`'s, made and entered by a new owner, starting itself once a new player joins: the joiner as
+      * `p1`, and nobody as `p2`.
+      */
+    private def challenge(game: Game): IO[Open] = {
+        val w = world()
+        for {
+            _ <- Challenges.offeredIn(game)
+            owner <- register(w, "owner")
+            p1 <- register(w, "p1")
+            p2 <- register(w, "p2")
+            t <- Challenges.create(
+              tournaments = w.services.tournaments,
+              game = game,
+              owner = owner,
+              poolSize = Some(2),
+              isAutoStarted = true
+            )
+        } yield Open(w = w, game = game, owner = owner, p1 = p1, p2 = p2, t = t)
+    }
+
+    /** `o`'s one match, once the round the queue begins after the entry that filled it has seated it. */
+    private def seatedMatch(o: Open, tries: Int = 200): IO[TournamentMatchView] =
+        o.w.services.tournaments
+            .detail(gameId = o.game.gameId, tournamentId = o.t.tournamentId, callerExternalId = o.owner.externalId)
+            .flatMap(_.round.headOption match {
+                case Some(m)           => IO.pure(m)
+                case None if tries > 0 => IO.sleep(50.millis) *> seatedMatch(o, tries - 1)
+                case None              => IO.raiseError(new IllegalStateException("the challenge's round never began"))
+            })
+
+    // A challenge's match is in its players' running list as pending from the round that seats it until it begins.
+    cases("a challenge's match not yet begun: a side chosen, and the challenge stopped") {
+        val o = run(newGame().flatMap(challenge))
+        run(enter(o, o.p1))
+        val m = run(seatedMatch(o))
+        val chooser = run(
+          o.w.services.tournaments
+              .detail(gameId = o.game.gameId, tournamentId = o.t.tournamentId, callerExternalId = o.owner.externalId)
+        ).entries
+            .find(e => m.seats.find(_.isChoosing).exists(_.entrantId == e.entrantId))
+            .flatMap(_.playerId)
+            .get
+        val who = List(o.owner, o.p1).find(_.playerId == chooser).get
+        check(o.w, ActionKind.ChooseRole, who, o.scope)(
+          o.w.services.rounds.chooseRole(
+            gameId = o.game.gameId,
+            tournamentId = o.t.tournamentId,
+            matchId = m.matchId,
+            role = o.game.roles.head.gameRoleId,
+            callerExternalId = who.externalId
+          )
+        )
+        val stopped = run(newGame().flatMap(challenge))
+        run(enter(stopped, stopped.p1) *> seatedMatch(stopped))
+        check(stopped.w, ActionKind.StopCompetition, stopped.owner, stopped.scope)(
+          stopped.w.services.rounds.stop(
+            gameId = stopped.game.gameId,
+            tournamentId = stopped.t.tournamentId,
+            callerExternalId = stopped.owner.externalId
+          )
+        )
+    }
+
+    cases("a challenge's match whose sides are bid for, waiting on the joiner's preferences, which settle it") {
+        val o = run(
+          newGame(Generators.genGame(GameType.Plain).sample.get.copy(roleBids = Some(highBids))).flatMap(challenge)
+        )
+        val roles = o.game.roles.toList.map(_.gameRoleId).sortBy(_.value)
+        run(
+          entryOf(o, o.owner).flatMap(entry =>
+              o.w.services.tournaments.stateEntryPreferences(
+                gameId = o.game.gameId,
+                tournamentId = o.t.tournamentId,
+                entrantId = entry,
+                preferences = List(RolePreference(gameRoleId = roles.head, bid = Some(2))),
+                callerExternalId = o.owner.externalId
+              )
+          ) *> enter(o, o.p1)
+        )
+        val m = run(seatedMatch(o))
+        check(o.w, ActionKind.StatePreferences, o.p1, o.scope)(
+          o.w.services.rounds.statePreferences(
+            gameId = o.game.gameId,
+            tournamentId = o.t.tournamentId,
+            matchId = m.matchId,
+            preferences = List(RolePreference(gameRoleId = roles.head, bid = Some(5))),
+            callerExternalId = o.p1.externalId
+          )
+        )
+    }
+
     cases("a character invited to a competition, and the invitation taken back") {
         val w = world()
         val game = run(newGame(Generators.genGame(GameType.Character).sample.get))

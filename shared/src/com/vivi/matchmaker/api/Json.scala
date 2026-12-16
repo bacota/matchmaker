@@ -132,6 +132,7 @@ object Json {
         readwriter[String].bimap(_.code, code => CompletedFrame.fromCode(code).getOrElse(CompletedFrame.Day))
     given ReadWriter[CompletedPage] = macroRW
     given ReadWriter[OwedMatch] = macroRW
+    given ReadWriter[PendingMatch] = macroRW
     given ReadWriter[RunningMatches] = macroRW
     given ReadWriter[PublicMatches] = macroRW
     given ReadWriter[OwedChecked] = macroRW
