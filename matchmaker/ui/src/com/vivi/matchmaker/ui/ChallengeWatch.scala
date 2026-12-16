@@ -84,9 +84,24 @@ object ChallengeWatch {
         case Stopped
     }
 
+    /** Whether the ask that found `progress` reads the main page's own lists of the player's matches again,
+      * `hasRefreshed` saying whether an ask before it did: the first that finds the player seated, so that the match
+      * the join's round seated after the join answered is listed -- pending under Current Matches, and under Your Turn
+      * if the side is theirs to choose -- and the one that finds it started, so that it is listed as running. Once when
+      * the first seated answer is already the started one. Two requests at most, on those two changes and never on an
+      * ask that finds nothing new, so it cannot become a loop: the one exception to a request sent from an answer
+      * besides `Store.checkOwed`'s, written down in `.claude/rules/ui.md`.
+      */
+    private[ui] def isRefreshing(progress: Progress, hasRefreshed: Boolean): Boolean = progress match {
+        case Progress.Waiting(true, _) => !hasRefreshed
+        case Progress.Started(_)       => true
+        case _                         => false
+    }
+
     /** Asks after `t` until the match of the player's entry -- `isMine` -- has a play url, reporting each answer to
       * `report`, the first ask [[pollMs]] from now. Ends after reporting `Started`, `Gone`, `TimedOut` or, once
-      * `isStopped` or the player signs out, `Stopped`.
+      * `isStopped` or the player signs out, `Stopped`. Reads the player's running matches and choices again as
+      * [[isRefreshing]] says, in one request.
       */
     private[ui] def follow(t: Tournament, isMine: Entrant => Boolean, isStopped: () => Boolean)(
         report: Progress => Unit
@@ -95,6 +110,18 @@ object ChallengeWatch {
         val started = js.Date.now()
         def isOver: Boolean = isStopped() || !Store.isStillSignedInAs(signIn)
         var isSeated = false
+        var hasRefreshed = false
+
+        /* `progress` reported, the lists read again first where it calls for that. Only while the watch is not over:
+         * every caller checks that before saying anything. */
+        def say(progress: Progress): Unit = {
+            if (isRefreshing(progress = progress, hasRefreshed = hasRefreshed)) {
+                hasRefreshed = true
+                Store.reloadListed(Seq(Listed.Running, Listed.TournamentChoices))
+                ()
+            }
+            report(progress)
+        }
 
         def ask(waitedMs: Int): Unit =
             if (isOver) report(Progress.Stopped)
@@ -116,16 +143,16 @@ object ChallengeWatch {
                                 val isChoosing = m.seats.exists(s =>
                                     entries.contains(s.entrantId) && s.isChoosing && !s.hasStatedPreferences
                                 )
-                                if (!isOver) report(Progress.Waiting(isSeated = true, isChoosing = isChoosing))
+                                if (!isOver) say(Progress.Waiting(isSeated = true, isChoosing = isChoosing))
                                 Future.successful(None)
                             case None =>
-                                if (!isOver) report(Progress.Waiting(isSeated = false, isChoosing = false))
+                                if (!isOver) say(Progress.Waiting(isSeated = false, isChoosing = false))
                                 Future.successful(None)
                         }
                     }
                     .onComplete {
                         case _ if isOver                     => report(Progress.Stopped)
-                        case Success(Some(url))              => report(Progress.Started(url))
+                        case Success(Some(url))              => say(Progress.Started(url))
                         case Failure(ApiError(404 | 410, _)) => report(Progress.Gone)
                         // A request that failed: asked again, a failure as much as a wait, but less often.
                         case Failure(_) => later(nextWaitMs(waitedMs = waitedMs, isSeated = false))

@@ -59,7 +59,12 @@ game on the player page once sent about sixteen `GET /games/{id}/challenges` a s
 - The one request a list's answer may set off is the follow-up that asks the engines, `Store.checkOwed`
   (`POST /me/matches/check`): sent by `reloadEachAs` at most once per answer, only for what the sections it committed
   report as owed (`Section.owed`), and never from a follow-up's own answer. A new list whose answer reports matches an
-  engine should be asked about gives its section an `owed`; nothing else sends a request from an answer.
+  engine should be asked about gives its section an `owed`; nothing else sends a request from an answer, bar the
+  exceptions below.
+- A challenge's watch (`ChallengeWatch.follow`, after a join and in the welcome of one just issued) reads the running
+  matches and choices again (`GET /me/lists`) on the first ask that finds the player seated, and on the one that finds
+  the match started (`isRefreshing`): the match is seated by the queue after the join's answer, so no `include` carries
+  it, and the main page would not list it until a ↻. Two requests at most per watch, on those two changes only.
 - Two more exceptions are accepted rather than fixed, both rare and each costing a new route to remove:
   - A sign-in whose token carries an address other than the stored one writes it (`syncEmail`, `PUT /me/email`)
     between `GET /me` and the main page's request: three requests, once after the address changed somewhere this tab

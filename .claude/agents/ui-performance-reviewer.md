@@ -41,18 +41,22 @@ built on it (`loadGameScreen`, `loadHome`, `loadTournamentScreen`, the player an
 `reloadEachAs`, `gated` and `Coalescer`, and `checkOwed`, the follow-up `reloadEachAs` sends. `ApiClient.scala` lists
 every route the UI can ask for.
 
-### The two documented exceptions
+### The documented exceptions
 
-Two extra requests are part of the design (design/engine-checks-follow-up-plan.md). Report them as documented, not as
-faults:
+These extra requests are part of the design (design/engine-checks-follow-up-plan.md, and `.claude/rules/ui.md` for the
+third). Report them as documented, not as faults:
 
 - **`/me` before `/me/home` at a page load or sign-in.** Its 403 is how an unregistered player is recognised, so it
   stays its own request: a page load is two.
 - **The follow-up, `POST /me/matches/check`,** after an answer whose lists report a match an engine should be asked
   about (`mayHaveEnded` on the running list, `owedResults` on the caller's history). One, at most, per answer.
+- **`GET /me/lists` for the running matches and choices, from a challenge's watch** (`ChallengeWatch.follow`, after a
+  join and in the welcome of a challenge just issued): on the first ask that finds the player seated, and on the one
+  that finds the match started (`ChallengeWatch.isRefreshing`). Two at most per watch, once when the first seated
+  answer is already the started one.
 
 A follow-up sent when the answer before it reported nothing owed, a second follow-up from one answer, or a follow-up
-sent from a follow-up's own answer is a finding.
+sent from a follow-up's own answer is a finding; so is a watch that reads the lists on an ask that found nothing new.
 
 Work out the scope. If you were given one — a range of commits, files, screens, or a sweep — use it. Otherwise,
 review what the checked-out branch has gained since your last review:
