@@ -387,11 +387,15 @@ object SignIn {
             cls := "actions",
             submit(Buttons.signIn.signIn),
             // Beside "Sign in" and drawn as a button, not among the links below: somebody without an account
-            // is looking for the way in, and should find it at the same glance as the way back.
+            // is looking for the way in, and should find it at the same glance as the way back. Refused while a
+            // sign-in is out: right beside "Sign in", a stray second tap would leave the page mid sign-in.
             button(
               tpe := "button",
               Buttons.signIn.signUp,
-              onClick --> (_ => Auth.hostedSignUp(isKept = keep.now()).failed.foreach(Store.report))
+              aria.disabled <-- busy.signal,
+              onClick --> { _ =>
+                  if (!busy.now()) Auth.hostedSignUp(isKept = keep.now()).failed.foreach(Store.report)
+              }
             )
           ),
           // The passwordless route, kept but not put first — which is the whole reason this form
