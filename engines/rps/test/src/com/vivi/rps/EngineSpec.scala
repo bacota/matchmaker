@@ -91,7 +91,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val solo = createRequest().copy(players = createRequest().players.take(1))
         assertEquals(
           engine.createGame(solo),
-          Left(Refusal.Invalid("rock-paper-scissors is a two-player game; 1 player(s) were sent"))
+          Left(Refusal.Invalid(ErrorText.matches.twoPlayers(game = "rock-paper-scissors", sent = "1")))
         )
     }
 
@@ -101,7 +101,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val both = createRequest()
         assertEquals(
           engine.createGame(both.copy(players = both.players.map(_.copy(cognitoId = alice)))),
-          Left(Refusal.Invalid("the two seats must belong to two different players"))
+          Left(Refusal.Invalid(ErrorText.matches.samePlayer))
         )
     }
 
@@ -137,12 +137,12 @@ class EngineSpec extends FunSuite with QuietTests {
         assert(engine.move(matchId = "m-1", cognitoId = alice, shape = Shape.Rock).isRight)
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = alice, shape = Shape.Paper),
-          Left(Refusal.Invalid("you have already thrown; a throw cannot be taken back"))
+          Left(Refusal.Invalid(ErrorText.rps.alreadyThrown))
         )
         assert(engine.move(matchId = "m-1", cognitoId = bob, shape = Shape.Rock).isRight)
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = bob, shape = Shape.Paper),
-          Left(Refusal.Invalid("this match is already over"))
+          Left(Refusal.Invalid(ErrorText.matches.over))
         )
 
         // Two throws landed; the two refusals were not moves and matchmaker heard nothing of them.
@@ -153,7 +153,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val (engine, recorder, _, _, _) = fixture()
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = "sub-carol", shape = Shape.Rock),
-          Left(Refusal.NotYours("you have no seat in this match"))
+          Left(Refusal.NotYours(ErrorText.matches.noSeat("seat")))
         )
         assert(engine.move(matchId = "m-1", cognitoId = "", shape = Shape.Rock).isLeft)
         assertEquals(recorder.moves, Nil)
@@ -320,10 +320,10 @@ class EngineSpec extends FunSuite with QuietTests {
 
     test("an unknown match is a 404 to matchmaker and to a player alike") {
         val (engine, _, _, _, _) = fixture()
-        assertEquals(engine.status("nope"), Left(Refusal.NotFound("there is no such match")))
+        assertEquals(engine.status("nope"), Left(Refusal.NotFound(ErrorText.matches.notFound)))
         assertEquals(
           engine.move(matchId = "nope", cognitoId = alice, shape = Shape.Rock),
-          Left(Refusal.NotFound("there is no such match"))
+          Left(Refusal.NotFound(ErrorText.matches.notFound))
         )
     }
 

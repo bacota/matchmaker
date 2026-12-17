@@ -9,7 +9,7 @@ import org.scalacheck.Prop._
 import com.vivi.matchmaker.{PropertySuite, TestMigration}
 import com.vivi.matchmaker.engine._
 import com.vivi.matchmaker.model._
-import com.vivi.matchmaker.notify.{ConcurrentNotifier, RecordingNotifier}
+import com.vivi.matchmaker.notify.{ConcurrentNotifier, MailTemplates, MailText, RecordingNotifier}
 import com.vivi.matchmaker.persistence.{GameRepo, ParticipantRepo, SuppressionRepo, TestSession}
 
 /** Who is written to while a match is being played, and when it stops.
@@ -163,6 +163,22 @@ class MatchNotificationSpec extends PropertySuite {
         )
     }
 
+    /* What a player wrote, as a mail quotes it under their name. */
+    private def quoted(author: String, lines: String): String =
+        MailTemplates.render("mail.message.said", "author" -> author, "lines" -> lines)
+
+    /* How a mail begins quoting `author`, whatever the file words it as: the quote up to where its lines go. */
+    private def quoteHeading(author: String): String =
+        quoted(author = author, lines = "\u0000").takeWhile(_ != '\u0000')
+
+    /* How a mail after the first refers back to the fixture's match. */
+    private def which(f: Fixture): String =
+        MailTemplates.render(
+          "mail.match.which",
+          "game" -> "Tic-Tac-Toe",
+          "quoted" -> MailText.quoted(f.played.description)
+        )
+
     private def move(
         f: Fixture,
         moved: ParticipantId,
@@ -194,7 +210,9 @@ class MatchNotificationSpec extends PropertySuite {
                   message = Some("  your move!\r\nno rush  ")
                 ).map { _ =>
                     val mail = f.notifier.messages.find(_.recipient == f.address(f.accepter))
-                    mail.exists(_.body.contains(s"challenger-$seed wrote:\n> your move!\n> no rush")) &&
+                    mail.exists(
+                      _.body.contains(quoted(author = s"challenger-$seed", lines = "> your move!\n> no rush"))
+                    ) &&
                     mail.exists(!_.subject.contains("your move!"))
                 }
             }
@@ -206,7 +224,10 @@ class MatchNotificationSpec extends PropertySuite {
         forAll(genUniqueString) { seed =>
             val result = fixture(seed = seed).flatMap { f =>
                 move(f = f, moved = f.seatOf(f.challenger), next = List(f.seatOf(f.accepter)), message = Some("   "))
-                    .map(_ => f.notifier.messages.nonEmpty && f.notifier.messages.forall(!_.body.contains("wrote:")))
+                    .map(_ =>
+                        f.notifier.messages.nonEmpty &&
+                            f.notifier.messages.forall(!_.body.contains(quoteHeading(s"challenger-$seed")))
+                    )
             }
             result.timeout(caseTimeout).unsafeRunSync()
         }
@@ -235,14 +256,16 @@ class MatchNotificationSpec extends PropertySuite {
     property("an entry's message is quoted to the owner, and to the other seat as the challenge's match starts") {
         forAll(genUniqueString) { seed =>
             val result = fixture(seed = seed, accepterMessage = Some("good luck\n\n\n\nhave fun")).map { f =>
-                val quoted = s"accepter-$seed wrote:\n> good luck\n>\n> have fun"
+                val entry = quoted(author = s"accepter-$seed", lines = "> good luck\n>\n> have fun")
                 val toOwner = f.setUp.filter(_.recipient == f.address(f.challenger))
                 val toAccepter = f.setUp.filter(_.recipient == f.address(f.accepter))
                 // The entry's own mail, and the start's.
-                toOwner.count(_.body.contains(quoted)) == 2 &&
+                toOwner.count(_.body.contains(entry)) == 2 &&
                 toOwner.forall(m => !m.subject.contains("good luck")) &&
                 // Nobody is quoted their own message.
-                toAccepter.nonEmpty && toAccepter.forall(!_.body.contains("wrote:"))
+                toAccepter.nonEmpty && toAccepter.forall(m =>
+                    !m.body.contains("good luck") && !m.body.contains(quoteHeading(s"accepter-$seed"))
+                )
             }
             result.timeout(caseTimeout).unsafeRunSync()
         }
@@ -254,8 +277,17 @@ class MatchNotificationSpec extends PropertySuite {
                 move(f = f, moved = f.seatOf(f.challenger), next = List(f.seatOf(f.accepter))).map { _ =>
                     f.notifier.recipients == Set(f.address(f.accepter)) &&
                     f.notifier.messages.size == 1 &&
-                    f.notifier.messages.head.subject == "It is your turn in your Tic-Tac-Toe match" &&
-                    f.notifier.messages.head.body.contains(s"challenger-$seed has moved, and it is your turn")
+                    f.notifier.messages.head.subject ==
+                        MailTemplates.render("mail.match.yourTurn.subject", "game" -> "Tic-Tac-Toe") &&
+                        // Whatever the deadline, the sentence it ends runs this far.
+                        f.notifier.messages.head.body.contains(
+                          MailTemplates.render(
+                            "mail.match.yourTurn.body.moved",
+                            "mover" -> s"challenger-$seed",
+                            "which" -> which(f),
+                            "deadline" -> ""
+                          )
+                        )
                 }
             }
             result.timeout(caseTimeout).unsafeRunSync()
@@ -295,8 +327,12 @@ class MatchNotificationSpec extends PropertySuite {
                 } yield {
                     val mine = f.notifier.messages.filter(_.recipient == f.address(f.accepter))
                     mine.size == 1 &&
-                    mine.head.subject == s"challenger-$seed has moved in your Tic-Tac-Toe match" &&
-                    mine.head.body.contains(s"It is now accepter-$seed's turn.")
+                    mine.head.subject == MailTemplates.render(
+                      "mail.match.turn.subject",
+                      "mover" -> s"challenger-$seed",
+                      "game" -> "Tic-Tac-Toe"
+                    ) &&
+                    mine.head.body.contains(MailTemplates.render("mail.match.turn.next", "next" -> s"accepter-$seed"))
                 }
             }
             result.timeout(caseTimeout).unsafeRunSync()
@@ -395,16 +431,26 @@ class MatchNotificationSpec extends PropertySuite {
                     )
                     .map { _ =>
                         val told = s"${f.challenger.nickname} took the centre & the game."
-                        val score = s"Final score: ${f.challenger.nickname} 3, ${f.accepter.nickname} 1."
+                        val score = MailTemplates.render(
+                          "mail.match.ended.score",
+                          "scores" -> s"${f.challenger.nickname} 3, ${f.accepter.nickname} 1"
+                        )
+                        def say(key: String) = MailTemplates.render(key)
                         def to(player: Player) = f.notifier.messages.filter(_.recipient == f.address(player))
                         f.notifier.recipients == Set(f.address(f.challenger), f.address(f.accepter)) &&
-                        f.notifier.messages.forall(_.subject == "Your Tic-Tac-Toe match is over") &&
+                        f.notifier.messages.forall(
+                          _.subject == MailTemplates.render("mail.match.ended.subject", "game" -> "Tic-Tac-Toe")
+                        ) &&
                         f.notifier.messages.forall(_.body.contains(score)) &&
                         f.notifier.messages.forall(_.body.contains(told)) &&
-                        to(f.challenger)
-                            .forall(m => m.body.contains("You won.") && m.body.contains("Congratulations")) &&
+                        to(f.challenger).forall(m =>
+                            m.body.contains(say("mail.match.ended.won")) &&
+                                m.body.contains(say("mail.match.ended.cheer.won"))
+                        ) &&
                         to(f.accepter).forall(m =>
-                            m.body.contains(s"${f.challenger.nickname} won.") && m.body.contains("Better luck")
+                            m.body.contains(
+                              MailTemplates.render("mail.match.ended.winner", "winners" -> f.challenger.nickname)
+                            ) && m.body.contains(say("mail.match.ended.cheer.lost"))
                         )
                     }
             }
@@ -571,7 +617,7 @@ class MatchNotificationSpec extends PropertySuite {
                     )
                     .map { _ =>
                         f.notifier.recipients == Set(f.address(f.accepter)) &&
-                        f.notifier.messages.head.body.contains("Its creator has called it off.")
+                        f.notifier.messages.head.body.contains(MailTemplates.render("mail.match.ended.cancelled"))
                     }
             }
             result.timeout(caseTimeout).unsafeRunSync()

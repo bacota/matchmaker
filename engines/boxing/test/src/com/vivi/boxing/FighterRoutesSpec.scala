@@ -147,7 +147,7 @@ class FighterRoutesSpec extends FunSuite with QuietTests {
         val (routes, _) = fixture(unknown)
         val response = build(routes = routes, body = slugger)
         assertEquals(response.status, 400)
-        assert(response.body.contains("sign in to matchmaker"), response.body)
+        assert(response.body.contains(ErrorText.boxing.unregistered), response.body)
     }
 
     test(

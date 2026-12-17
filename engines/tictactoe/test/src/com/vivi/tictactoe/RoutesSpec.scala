@@ -115,7 +115,7 @@ class RoutesSpec extends FunSuite {
           )
         )
         assertEquals(answer.status, 400)
-        assertEquals(ujson.read(answer.body)("error").str, "it is X's turn, not O's")
+        assertEquals(ujson.read(answer.body)("error").str, ErrorText.tictactoe.notYourTurn(turn = "X", mark = "O"))
         assertEquals(store.get("m-9").get.board.encoded, ".........")
     }
 

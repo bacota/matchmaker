@@ -9,7 +9,7 @@ import org.scalacheck.Prop._
 import com.vivi.matchmaker.{PropertySuite, TestMigration}
 import com.vivi.matchmaker.engine._
 import com.vivi.matchmaker.model._
-import com.vivi.matchmaker.notify.RecordingNotifier
+import com.vivi.matchmaker.notify.{MailTemplates, RecordingNotifier}
 import com.vivi.matchmaker.persistence.{GameRepo, TestSession}
 
 /** Who is written to when a match begins, and what happens when the queue will not take it.
@@ -153,10 +153,16 @@ class MatchStartedNotificationSpec extends PropertySuite {
                 // answer to, so both players are told.
                 notifier.recipients == Set(s"accepter-$seed@example.com", s"challenger-$seed@example.com") &&
                 notifier.messages.forall(_.sender == "matchmaker@example.com") &&
-                notifier.messages.forall(_.subject == "Your Tic-Tac-Toe match has started") &&
+                notifier.messages.forall(
+                  _.subject == MailTemplates.render("mail.match.started.subject", "game" -> "Tic-Tac-Toe")
+                ) &&
                 // Each is named as a fellow player in the mail the other one receives.
-                notifier.messages.exists(_.body.contains(s"Playing with you: challenger-$seed.")) &&
-                notifier.messages.exists(_.body.contains(s"Playing with you: accepter-$seed."))
+                notifier.messages.exists(
+                  _.body.contains(MailTemplates.render("mail.match.started.opponents", "others" -> s"challenger-$seed"))
+                ) &&
+                notifier.messages.exists(
+                  _.body.contains(MailTemplates.render("mail.match.started.opponents", "others" -> s"accepter-$seed"))
+                )
             }
             result.timeout(caseTimeout).unsafeRunSync()
         }

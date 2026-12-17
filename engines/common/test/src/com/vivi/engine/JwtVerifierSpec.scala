@@ -126,7 +126,7 @@ class JwtVerifierSpec extends FunSuite {
         withJwks(jwks("key-1", keys)) { verifier =>
             assertEquals(
               verifier.verify(token(iss = "https://cognito-idp.us-east-1.amazonaws.com/somewhere-else")),
-              Left("token is from another issuer")
+              Left(ErrorText.token.otherIssuer)
             )
         }
     }
@@ -135,7 +135,7 @@ class JwtVerifierSpec extends FunSuite {
         withJwks(jwks("key-1", keys)) { verifier =>
             assertEquals(
               verifier.verify(token(iss = issuerOf(verifier), aud = ujson.Str("another-client"))),
-              Left("token is for another application")
+              Left(ErrorText.token.otherApplication)
             )
         }
     }
@@ -145,7 +145,10 @@ class JwtVerifierSpec extends FunSuite {
      * token does. */
     test("an access token from the same pool is refused") {
         withJwks(jwks("key-1", keys)) { verifier =>
-            assertEquals(verifier.verify(token(iss = issuerOf(verifier), tokenUse = "access")), Left("not an id token"))
+            assertEquals(
+              verifier.verify(token(iss = issuerOf(verifier), tokenUse = "access")),
+              Left(ErrorText.token.notAnIdToken)
+            )
         }
     }
 
@@ -153,14 +156,17 @@ class JwtVerifierSpec extends FunSuite {
         withJwks(jwks("key-1", keys)) { verifier =>
             assertEquals(
               verifier.verify(token(iss = issuerOf(verifier), expiresAt = now.minusSeconds(3600))),
-              Left("token has expired")
+              Left(ErrorText.token.expired)
             )
         }
     }
 
     test("a token signed by the wrong key is refused") {
         withJwks(jwks("key-1", keys)) { verifier =>
-            assertEquals(verifier.verify(token(pair = other, iss = issuerOf(verifier))), Left("bad token signature"))
+            assertEquals(
+              verifier.verify(token(pair = other, iss = issuerOf(verifier))),
+              Left(ErrorText.token.badSignature)
+            )
         }
     }
 
@@ -168,7 +174,7 @@ class JwtVerifierSpec extends FunSuite {
         withJwks(jwks("key-1", keys)) { verifier =>
             assertEquals(
               verifier.verify(token(kid = "key-2", iss = issuerOf(verifier))),
-              Left("token names an unknown key")
+              Left(ErrorText.token.unknownKey)
             )
         }
     }
@@ -177,17 +183,17 @@ class JwtVerifierSpec extends FunSuite {
         withJwks(jwks("key-1", keys)) { verifier =>
             assertEquals(
               verifier.verify(token(iss = issuerOf(verifier), alg = "none")),
-              Left("unsupported token algorithm")
+              Left(ErrorText.token.algorithm)
             )
-            assertEquals(verifier.verify("not.a.token"), Left("malformed token"))
-            assertEquals(verifier.verify(""), Left("malformed token"))
-            assertEquals(verifier.verify("only-one-part"), Left("malformed token"))
+            assertEquals(verifier.verify("not.a.token"), Left(ErrorText.token.malformed))
+            assertEquals(verifier.verify(""), Left(ErrorText.token.malformed))
+            assertEquals(verifier.verify("only-one-part"), Left(ErrorText.token.malformed))
         }
     }
 
     test("an unreachable jwks endpoint refuses rather than admits") {
         val verifier = JwtVerifier(issuer = "http://127.0.0.1:1", audience = audience, now = () => now)
-        assertEquals(verifier.verify(token()), Left("token names an unknown key"))
+        assertEquals(verifier.verify(token()), Left(ErrorText.token.unknownKey))
     }
 
     test("a multi-valued aud claim is accepted when this application is among them") {

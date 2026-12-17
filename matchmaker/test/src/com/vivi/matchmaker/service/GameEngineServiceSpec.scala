@@ -513,8 +513,12 @@ class GameEngineServiceSpec extends PropertySuite {
                 refused <- offer(fixture, """{"rounds":"9"}""")
                 notObject <- offer(fixture, "[]")
             } yield refused.left.toOption.exists {
-                case ValidationError(msg) => msg.contains("'9' is not a value of rounds; expected one of 3, 4, 5")
-                case _                    => false
+                case ValidationError(msg) =>
+                    msg.contains(
+                      com.vivi.matchmaker.ErrorText.settings
+                          .notAValue(value = "9", parameter = "rounds", values = "3, 4, 5")
+                    )
+                case _ => false
             } && notObject.left.toOption.exists(_.isInstanceOf[ValidationError])
             result.timeout(15.seconds).unsafeRunSync()
         }

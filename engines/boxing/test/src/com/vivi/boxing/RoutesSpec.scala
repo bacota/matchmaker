@@ -133,7 +133,7 @@ class RoutesSpec extends FunSuite {
         assertEquals(over.status, 400)
         assertEquals(
           ujson.read(over.body)("error").str,
-          "a round is planned with exactly your workrate of 5; these add up to 9"
+          ErrorText.boxing.workrate(workrate = "5", total = "9")
         )
         assertEquals(planning(routes = routes, player = "sub-alice", offense = 5, defense = 0, power = 0).status, 200)
         assertEquals(planning(routes = routes, player = "sub-alice", offense = 0, defense = 5, power = 0).status, 400)

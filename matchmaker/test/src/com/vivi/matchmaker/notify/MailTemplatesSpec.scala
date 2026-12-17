@@ -1,5 +1,9 @@
 package com.vivi.matchmaker.notify
 
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.Properties
+import scala.jdk.CollectionConverters._
 import munit.FunSuite
 
 /** The file, and the rules about reading it.
@@ -19,41 +23,56 @@ class MailTemplatesSpec extends FunSuite {
     }
 
     // Read through a UTF-8 reader rather than the stream, whose own default is ISO-8859-1. Read the
-    // other way, this dash reaches a player as mojibake.
+    // other way, a dash in the file reaches a player as mojibake.
     test("the file is read as UTF-8") {
-        assert(MailTemplates.render("mail.match.ended.forfeited").contains("—"))
+        val stream = getClass.getResourceAsStream("/mail/messages.properties")
+        val asUtf8 =
+            try {
+                val properties = new Properties()
+                properties.load(new InputStreamReader(stream, StandardCharsets.UTF_8))
+                properties.asScala.toMap
+            } finally stream.close()
+        assertEquals(MailTemplates.keys.toSeq.sorted.map(key => key -> MailTemplates.raw(key)), asUtf8.toSeq.sorted)
     }
 
     test("a backslash-n in the file is a line break") {
-        val body = MailTemplates.render("mail.match.turn.body", "moved" -> "a", "next" -> "b")
-        assertEquals(body, "a\nb")
+        val templates = MailTemplates.keys.toSeq.sorted.map(key => key -> MailTemplates.raw(key))
+        assert(templates.exists((_, template) => template.contains("\n")))
+        assertEquals(templates.filter((_, template) => template.contains("\\n")), Seq.empty)
     }
 
     /* A value may begin with a space, written "\ " in the file, because some clauses are spliced
      * straight after a word. Properties would otherwise drop it, and the mail would read
      * "your Chess tournament"Spring Open"". */
     test("a clause that must begin with a space does") {
-        assertEquals(MailTemplates.render("mail.quoted", "description" -> "best of three"), " \"best of three\"")
+        val quoted = MailTemplates.render("mail.quoted", "description" -> "best of three")
+        assert(quoted.startsWith(" ") && !quoted.startsWith("  "), quoted)
+        assert(quoted.contains("best of three"), quoted)
     }
 
     // How an optional clause disappears: the sentence is one template, and the clause is empty.
     test("an empty variable leaves the sentence reading correctly") {
-        val unquoted = MailTemplates.render(
-          "mail.challenge.accepted.body",
-          "actor" -> "bob",
-          "game" -> "Chess",
-          "what" -> "challenge",
-          "quoted" -> "",
-          "roster" -> "It is now full."
-        )
-        assertEquals(unquoted, "bob has entered your Chess challenge.\nIt is now full.")
+        def accepted(quoted: String) =
+            MailTemplates.render(
+              "mail.challenge.accepted.body",
+              "actor" -> "bob",
+              "game" -> "Chess",
+              "what" -> "challenge",
+              "quoted" -> quoted,
+              "roster" -> "It is now full."
+            )
+        val clause = MailTemplates.render("mail.quoted", "description" -> "Spring Open")
+        val unquoted = accepted("")
+        assertEquals(unquoted, accepted(clause).replace(clause, ""))
+        assert(!unquoted.contains("${"), unquoted)
+        assert(!unquoted.contains("  ") && !unquoted.contains(" ."), unquoted)
     }
 
     // A player's own text is not a template. A nickname with a dollar in it used to be a
     // backreference as far as the regex was concerned.
     test("a value containing a dollar or a backslash is text, not a substitution") {
         val body = MailTemplates.render("mail.match.turn.next", "next" -> """a$1b\c""")
-        assertEquals(body, """It is now a$1b\c's turn.""")
+        assertEquals(body, MailTemplates.raw("mail.match.turn.next").replace("${next}", """a$1b\c"""))
     }
 
     /* Both refusals. A mail that reaches a player saying "Hello ${nickname}," is worse than one that
@@ -73,43 +92,46 @@ class MailTemplatesSpec extends FunSuite {
     // The two bodies that name the site, as the main site and as a game site. See design/game-sites-plan.md.
     private val gameSite = MailSite(name = "Capture the Flag", url = "https://capture-the-flag.example")
     private val main = MailSite(name = MailText.mainSiteName, url = "https://matchmaker.example.com")
-    private val tournament = Seq("game" -> "Capture the Flag", "tournament" -> "Spring Open", "round" -> "2")
+    // The game is not called what the game site is, so that naming the site is not done for it by naming the game.
+    private val tournament = Seq("game" -> "Flags", "tournament" -> "Spring Open", "round" -> "2")
 
     test("the main site is called matchmaker") {
-        assertEquals(MailText.mainSiteName, "matchmaker")
+        assert(MailText.mainSiteName.trim.nonEmpty)
+        assertEquals(MailText.mainSiteName, MailTemplates.raw("mail.site.main"))
+    }
+
+    /* Both bodies name the site they send their reader to, and only that one. */
+    private def namesOnlyItsSite(key: String): Unit = {
+        val onMain = MailTemplates.render(key, (tournament ++ MailText.siteValues(main))*)
+        assert(onMain.contains(main.name), onMain)
+        assert(!onMain.contains(gameSite.name), onMain)
+        val onSite = MailTemplates.render(key, (tournament ++ MailText.siteValues(gameSite))*)
+        assert(onSite.contains(gameSite.name), onSite)
+        assert(!onSite.contains(main.name), onSite)
     }
 
     test("a round over says to open the tournament in the site it was made on") {
-        assert(
-          MailTemplates
-              .render("mail.tournament.roundDone.body", (tournament ++ MailText.siteValues(main))*)
-              .contains("open the tournament in matchmaker")
-        )
-        val onSite =
-            MailTemplates.render("mail.tournament.roundDone.body", (tournament ++ MailText.siteValues(gameSite))*)
-        assert(onSite.contains("open the tournament in Capture the Flag"), onSite)
-        assert(!onSite.contains("matchmaker"), onSite)
+        namesOnlyItsSite("mail.tournament.roundDone.body")
     }
 
     test("a match not created says to open the tournament in the site it was made on") {
-        assert(
-          MailTemplates
-              .render("mail.tournament.matchNotCreated.body", (tournament ++ MailText.siteValues(main))*)
-              .contains("Open the tournament in matchmaker")
-        )
-        val onSite =
-            MailTemplates.render("mail.tournament.matchNotCreated.body", (tournament ++ MailText.siteValues(gameSite))*)
-        assert(onSite.contains("Open the tournament in Capture the Flag"), onSite)
-        assert(!onSite.contains("matchmaker"), onSite)
+        namesOnlyItsSite("mail.tournament.matchNotCreated.body")
     }
 
     test("the links name the site and go to it") {
         val links = MailText.links(site = gameSite, playUrl = None)
-        assertEquals(links, "Open Capture the Flag: https://capture-the-flag.example")
+        assertEquals(links, MailTemplates.render("mail.links", MailText.siteValues(gameSite)*))
+        assert(links.contains(gameSite.name) && links.contains(gameSite.url), links)
+
+        val both = MailText.links(site = main, playUrl = Some("https://engine/play/1"))
         assertEquals(
-          MailText.links(site = main, playUrl = Some("https://engine/play/1")),
-          "Play: https://engine/play/1\nOpen matchmaker: https://matchmaker.example.com"
+          both,
+          MailTemplates.render(
+            "mail.links.play",
+            (("playUrl" -> "https://engine/play/1") +: MailText.siteValues(main))*
+          )
         )
+        assert(both.contains("https://engine/play/1") && both.contains(main.name) && both.contains(main.url), both)
     }
 
     /* Every `${` in the file has to be a variable this can actually substitute: the pattern is

@@ -117,7 +117,7 @@ class ArchiveSpec extends FunSuite with QuietTests {
         val page = routes(EngineRequest(method = "GET", path = "/matches/m-1/play", query = Map("archived" -> "1")))
         assertEquals(page.status, 410)
         assert(page.contentType.startsWith("text/html"), page.contentType)
-        assert(page.body.contains("kept for 30 days"), page.body)
+        assert(page.body.contains(ErrorText.archive.expiredDetail), page.body)
 
         assertEquals(
           routes(EngineRequest(method = "GET", path = "/matches/m-1/state", query = Map("as" -> "sub-bob"))).status,

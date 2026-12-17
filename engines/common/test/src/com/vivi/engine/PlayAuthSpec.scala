@@ -28,7 +28,7 @@ class PlayAuthSpec extends FunSuite {
         val auth = PlayAuth.GatewayClaims(Some(login))
         assertEquals(
           auth.callerOf(EngineRequest(method = "GET", path = "/x")),
-          Left(Refusal.Unauthenticated("sign in to play"))
+          Left(Refusal.Unauthenticated(ErrorText.auth.signIn))
         )
         assertEquals(auth.callerOf(EngineRequest(method = "GET", path = "/x", claims = Map("sub" -> ""))).isLeft, true)
         // A bearer token is not read here: in this mode the gateway is what verifies one, and reading

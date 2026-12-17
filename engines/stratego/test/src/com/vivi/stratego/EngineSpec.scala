@@ -116,16 +116,16 @@ class EngineSpec extends FunSuite with QuietTests {
         val solo = createRequest().copy(players = createRequest().players.take(1))
         assertEquals(
           engine.createGame(solo),
-          Left(Refusal.Invalid("stratego is a two-player game; 1 player(s) were sent"))
+          Left(Refusal.Invalid(ErrorText.matches.twoPlayers(game = "stratego", sent = "1")))
         )
         val doubled = createRequest().copy(players = createRequest().players.map(_.copy(cognitoId = alice)))
         assertEquals(
           engine.createGame(doubled),
-          Left(Refusal.Invalid("the two seats must belong to two different players"))
+          Left(Refusal.Invalid(ErrorText.matches.samePlayer))
         )
         assertEquals(
           engine.createGame(createRequest(parameters = Map("maxMoves" -> "0"))),
-          Left(Refusal.Invalid("maxMoves must be a positive whole number, not '0'"))
+          Left(Refusal.Invalid(ErrorText.stratego.badMaxMoves("0")))
         )
     }
 
@@ -172,16 +172,16 @@ class EngineSpec extends FunSuite with QuietTests {
         val f = Fixture()
         assertEquals(
           f.engine.deploy(matchId = "m-1", cognitoId = alice, ranks = names(setup(Side.Red)).tail),
-          Left(Refusal.Invalid("a setup places 40 pieces, not 39"))
+          Left(Refusal.Invalid(ErrorText.stratego.setupSize("39")))
         )
         assertEquals(
           f.engine.deploy(matchId = "m-1", cognitoId = alice, ranks = "Admiral" :: names(setup(Side.Red)).tail),
-          Left(Refusal.Invalid("'Admiral' is not a rank"))
+          Left(Refusal.Invalid(ErrorText.stratego.notARank("Admiral")))
         )
         assert(f.engine.deploy(matchId = "m-1", cognitoId = alice, ranks = names(setup(Side.Red))).isRight)
         assertEquals(
           f.engine.deploy(matchId = "m-1", cognitoId = alice, ranks = names(setup(Side.Red))),
-          Left(Refusal.Invalid("you have already deployed; a setup cannot be changed"))
+          Left(Refusal.Invalid(ErrorText.stratego.alreadyDeployed))
         )
         assertEquals(f.recorder.moves.size, 1)
     }
@@ -190,29 +190,29 @@ class EngineSpec extends FunSuite with QuietTests {
         val f = Fixture()
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 30, to = 40),
-          Left(Refusal.Invalid("deploy your army before moving"))
+          Left(Refusal.Invalid(ErrorText.stratego.deployFirst))
         )
         f.engine.deploy(matchId = "m-1", cognitoId = alice, ranks = names(setup(Side.Red, Map(30 -> Rank.Scout))))
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 30, to = 40),
-          Left(Refusal.Invalid("Blue has not deployed yet"))
+          Left(Refusal.Invalid(ErrorText.stratego.otherNotDeployed("Blue")))
         )
         f.engine.deploy(matchId = "m-1", cognitoId = bob, ranks = names(setup(Side.Blue)))
 
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = bob, from = 60, to = 50),
-          Left(Refusal.Invalid("it is Red's turn, not Blue's"))
+          Left(Refusal.Invalid(ErrorText.stratego.notYourTurn(turn = "Red", side = "Blue")))
         )
         assert(f.engine.move(matchId = "m-1", cognitoId = alice, from = 30, to = 40).isRight)
         assertEquals(f.recorder.moves.last._2.next, List(22L))
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 40, to = 41),
-          Left(Refusal.Invalid("it is Blue's turn, not Red's"))
+          Left(Refusal.Invalid(ErrorText.stratego.notYourTurn(turn = "Blue", side = "Red")))
         )
         assert(f.engine.move(matchId = "m-1", cognitoId = bob, from = 60, to = 50).isRight)
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 1, to = 11),
-          Left(Refusal.Invalid("a bomb cannot move"))
+          Left(Refusal.Invalid(ErrorText.stratego.immovable("bomb")))
         )
     }
 
@@ -220,7 +220,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val f = Fixture()
         assertEquals(
           f.engine.deploy(matchId = "m-1", cognitoId = "sub-carol", ranks = names(setup(Side.Red))),
-          Left(Refusal.NotYours("you have no seat in this match"))
+          Left(Refusal.NotYours(ErrorText.matches.noSeat("seat")))
         )
         assertEquals(f.recorder.moves, Nil)
     }
@@ -295,11 +295,11 @@ class EngineSpec extends FunSuite with QuietTests {
         val f = deployed()
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 100, to = 0),
-          Left(Refusal.Invalid("square 100 is not on the board; squares are numbered 0 to 99"))
+          Left(Refusal.Invalid(ErrorText.stratego.offBoard("100")))
         )
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = -1, to = 0),
-          Left(Refusal.Invalid("square -1 is not on the board; squares are numbered 0 to 99"))
+          Left(Refusal.Invalid(ErrorText.stratego.offBoard("-1")))
         )
     }
 
@@ -318,7 +318,7 @@ class EngineSpec extends FunSuite with QuietTests {
             )
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 40, to = 30),
-          Left(Refusal.Invalid("that would be a fourth move in a row between a5 and a4"))
+          Left(Refusal.Invalid(ErrorText.stratego.shuttling(from = "a5", to = "a4")))
         )
         assert(!f.state(Some(alice)).legalMoves.contains(List(40, 30)))
         assert(f.engine.move(matchId = "m-1", cognitoId = alice, from = 40, to = 41).isRight)
@@ -348,7 +348,7 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = bob, from = 61, to = 51),
-          Left(Refusal.Invalid("this match is already over"))
+          Left(Refusal.Invalid(ErrorText.matches.over))
         )
     }
 
@@ -386,9 +386,9 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           f.engine.move(matchId = "m-1", cognitoId = alice, from = 30, to = 40),
-          Left(Refusal.Invalid("this match is already over"))
+          Left(Refusal.Invalid(ErrorText.matches.over))
         )
-        assertEquals(f.engine.concede("m-1", alice), Left(Refusal.Invalid("this match is already over")))
+        assertEquals(f.engine.concede("m-1", alice), Left(Refusal.Invalid(ErrorText.matches.over)))
     }
 
     test("a player may concede during setup, before either army is down") {
@@ -399,7 +399,7 @@ class EngineSpec extends FunSuite with QuietTests {
         assertEquals(f.state(Some(bob)).phase, "over")
         assertEquals(
           f.engine.deploy(matchId = "m-1", cognitoId = bob, ranks = names(setup(Side.Blue, Map.empty))),
-          Left(Refusal.Invalid("this match is already over"))
+          Left(Refusal.Invalid(ErrorText.matches.over))
         )
     }
 

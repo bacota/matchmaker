@@ -55,6 +55,34 @@ class ChallengeMailSpec extends FunSuite {
           news = news
         )
 
+    /* What the file says, with the values this spec's news holds: a test names the sentence a recipient should get
+     * by its key, and is indifferent to how that sentence is worded. A later value replaces a default. */
+    private def says(key: String, values: (String, String)*): String =
+        MailTemplates.render(
+          key,
+          (Seq(
+            "actor" -> "bob",
+            "challenger" -> "carol",
+            "game" -> "Tic-Tac-Toe",
+            "what" -> "challenge",
+            "quoted" -> "",
+            "roster" -> "",
+            "siteName" -> main.name
+          ) ++ values)*
+        )
+
+    /* The whole body of a mail to alice whose own paragraphs are `body`, linking to `site`. */
+    private def letter(body: String, site: MailSite = main): String =
+        MailTemplates.render(
+          "mail.letter",
+          "nickname" -> "alice",
+          "body" -> body,
+          "links" -> MailTemplates.render("mail.links", "siteName" -> site.name, "siteUrl" -> site.url)
+        )
+
+    private def room(count: Int): String = MailTemplates.render("mail.challenge.roster.room", "count" -> count.toString)
+    private val full = MailTemplates.render("mail.challenge.roster.full")
+
     test("a player with no address gets nothing") {
         assertEquals(
           compose(kind = NotificationType.CompetitionEntered, news = news(), recipient = player("alice", None)),
@@ -67,18 +95,18 @@ class ChallengeMailSpec extends FunSuite {
 
         assertEquals(mail.sender, "matchmaker@example.com")
         assertEquals(mail.recipient, "player@example.com")
-        assertEquals(mail.subject, "bob has entered your Tic-Tac-Toe challenge")
-        assert(mail.body.contains("Hello alice,"))
-        assert(mail.body.contains("bob has entered your Tic-Tac-Toe challenge."))
-        assert(mail.body.contains("It has room for 2 more."))
-        assert(mail.body.contains("Open matchmaker: https://matchmaker.example.com"))
+        assertEquals(mail.subject, says("mail.challenge.accepted.subject"))
+        assertEquals(mail.body, letter(says("mail.challenge.accepted.body", "roster" -> room(2))))
+        assert(mail.subject.contains("bob"), mail.subject)
+        assert(mail.body.contains("alice"), mail.body)
+        assert(mail.body.contains("https://matchmaker.example.com"), mail.body)
     }
 
     test("the owner is told who withdrew") {
         val mail = compose(kind = NotificationType.CompetitionEntered, news = news(joined = false)).get
 
-        assertEquals(mail.subject, "bob has withdrawn from your Tic-Tac-Toe challenge")
-        assert(mail.body.contains("bob has withdrawn from your Tic-Tac-Toe challenge."))
+        assertEquals(mail.subject, says("mail.challenge.withdrawn.subject"))
+        assertEquals(mail.body, letter(says("mail.challenge.withdrawn.body", "roster" -> room(1))))
     }
 
     // A tournament is named, where a challenge's name would only say that it is one.
@@ -88,16 +116,22 @@ class ChallengeMailSpec extends FunSuite {
           news = news(what = "tournament", title = "Spring Open")
         ).get
 
-        assertEquals(mail.subject, "bob has entered your Tic-Tac-Toe tournament")
-        assert(mail.body.contains("bob has entered your Tic-Tac-Toe tournament \"Spring Open\"."))
+        val tournament = Seq(
+          "what" -> "tournament",
+          "quoted" -> MailTemplates.render("mail.quoted", "description" -> "Spring Open"),
+          "roster" -> room(1)
+        )
+        assertEquals(mail.subject, says("mail.challenge.accepted.subject", tournament*))
+        assertEquals(mail.body, letter(says("mail.challenge.accepted.body", tournament*)))
+        assert(mail.body.contains("Spring Open"), mail.body)
     }
 
     // One that takes any number of entries has no "how full" to say.
     test("one with no limit on entries says nothing about room") {
         val mail = compose(kind = NotificationType.CompetitionEntered, news = news(room = None)).get
 
-        assert(!mail.body.contains("room for"), mail.body)
-        assert(!mail.body.contains("now full"), mail.body)
+        assertEquals(mail.body, letter(says("mail.challenge.accepted.body")))
+        assert(!mail.body.contains(full), mail.body)
     }
 
     // The one mail of these that asks the player to do something.
@@ -105,16 +139,16 @@ class ChallengeMailSpec extends FunSuite {
         val mail =
             compose(kind = NotificationType.CompetitionEntered, news = news(room = Some(0), isReady = true)).get
 
-        assertEquals(mail.subject, "Your Tic-Tac-Toe challenge is ready to start")
-        assert(mail.body.contains("It is now full, so you can start it whenever you like."))
+        assertEquals(mail.subject, says("mail.challenge.ready.subject"))
+        assertEquals(mail.body, letter(says("mail.challenge.ready.body")))
     }
 
     // One that starts itself once full is starting, not waiting on its owner.
     test("an entry that fills one that is not waiting on its owner says only that it is full") {
         val mail = compose(kind = NotificationType.CompetitionEntered, news = news(room = Some(0))).get
 
-        assertEquals(mail.subject, "bob has entered your Tic-Tac-Toe challenge")
-        assert(mail.body.contains("It is now full."))
+        assertEquals(mail.subject, says("mail.challenge.accepted.subject"))
+        assertEquals(mail.body, letter(says("mail.challenge.accepted.body", "roster" -> full)))
     }
 
     // A challenge has no name worth repeating, so nothing is quoted.
@@ -126,7 +160,10 @@ class ChallengeMailSpec extends FunSuite {
           NotificationType.InvitationRejected
         ).foreach { kind =>
             val mail = compose(kind = kind, news = news()).get
-            assert(!mail.body.contains("\""), s"$kind: ${mail.body}")
+            assert(
+              !mail.body.contains(MailTemplates.render("mail.quoted", "description" -> "")),
+              s"$kind: ${mail.body}"
+            )
         }
     }
 
@@ -137,17 +174,20 @@ class ChallengeMailSpec extends FunSuite {
     test("the invited player is told who invited them, and to what") {
         val mail = compose(kind = NotificationType.InvitationReceived, news = news()).get
 
-        assertEquals(mail.subject, "carol has invited you to play Tic-Tac-Toe")
-        assert(mail.body.contains("carol has invited you to a Tic-Tac-Toe challenge."))
-        assert(mail.body.contains("Open matchmaker to enter it, or to turn it down."))
+        assertEquals(mail.subject, says("mail.invitation.received.subject"))
+        assertEquals(mail.body, letter(says("mail.invitation.received.body")))
+        assert(mail.subject.contains("carol"), mail.subject)
         assert(!mail.body.contains("bob"), mail.body)
     }
 
     test("an invitation made on a game site names that site and links to it") {
         val mail = compose(kind = NotificationType.InvitationReceived, news = news(), site = gameSite).get
 
-        assert(mail.body.contains("Open Capture the Flag to enter it, or to turn it down."), mail.body)
-        assert(mail.body.contains("Open Capture the Flag: https://capture-the-flag.example"), mail.body)
+        assertEquals(
+          mail.body,
+          letter(says("mail.invitation.received.body", "siteName" -> gameSite.name), site = gameSite)
+        )
+        assert(mail.body.contains("https://capture-the-flag.example"), mail.body)
         assert(!mail.body.contains("matchmaker"), mail.body)
     }
 
@@ -155,15 +195,15 @@ class ChallengeMailSpec extends FunSuite {
     test("an invitation does not tell the invitee how full it is") {
         val mail = compose(kind = NotificationType.InvitationReceived, news = news(room = Some(2))).get
 
-        assert(!mail.body.contains("room for"), mail.body)
+        assert(!mail.body.contains(room(2)), mail.body)
+        assert(!mail.body.contains(full), mail.body)
     }
 
     test("the owner is told their invitation was accepted, and how many more it takes") {
         val mail = compose(kind = NotificationType.InvitationAccepted, news = news(room = Some(1))).get
 
-        assertEquals(mail.subject, "bob has accepted your Tic-Tac-Toe invitation")
-        assert(mail.body.contains("bob has accepted your invitation to your Tic-Tac-Toe challenge."))
-        assert(mail.body.contains("It has room for 1 more."))
+        assertEquals(mail.subject, says("mail.invitation.accepted.subject"))
+        assertEquals(mail.body, letter(says("mail.invitation.accepted.body", "roster" -> room(1))))
     }
 
     /* And the refusal, which deliberately says nothing about how full it is: turning an invitation down
@@ -171,10 +211,9 @@ class ChallengeMailSpec extends FunSuite {
     test("a refusal says it is still open, and nothing about how full it is") {
         val mail = compose(kind = NotificationType.InvitationRejected, news = news(joined = false, room = Some(1))).get
 
-        assertEquals(mail.subject, "bob has turned down your Tic-Tac-Toe invitation")
-        assert(mail.body.contains("bob has turned down your invitation to your Tic-Tac-Toe challenge."))
-        assert(mail.body.contains("It is still open, and you can invite somebody else."))
-        assert(!mail.body.contains("room for"), mail.body)
+        assertEquals(mail.subject, says("mail.invitation.rejected.subject"))
+        assertEquals(mail.body, letter(says("mail.invitation.rejected.body")))
+        assert(!mail.body.contains(room(1)), mail.body)
     }
 
     // The template covers seven of the twelve kinds. A caller that has chosen one of the others has chosen wrong, and
@@ -195,14 +234,19 @@ class ChallengeMailSpec extends FunSuite {
 
     private val said = SaidMessage(author = "Iron Mike (bob)", text = "good luck\n\nhave fun")
 
+    // The message as a mail quotes it, every line marked.
+    private val quoted =
+        MailTemplates.render(
+          "mail.message.said",
+          "author" -> "Iron Mike (bob)",
+          "lines" -> "> good luck\n>\n> have fun"
+        )
+
     test("an entry's message is quoted after the news, under its writer's name, every line marked") {
         val mail = compose(kind = NotificationType.CompetitionEntered, news = news().copy(message = Some(said))).get
 
-        assert(
-          mail.body.contains("It has room for 1 more.\n\nIron Mike (bob) wrote:\n> good luck\n>\n> have fun\n"),
-          mail.body
-        )
-        assertEquals(mail.subject, "bob has entered your Tic-Tac-Toe challenge")
+        assertEquals(mail.body, letter(says("mail.challenge.accepted.body", "roster" -> room(1)) + "\n\n" + quoted))
+        assertEquals(mail.subject, says("mail.challenge.accepted.subject"))
     }
 
     test("the message is quoted in the mail asking the owner to start it, and in an invitation taken up") {
@@ -211,7 +255,7 @@ class ChallengeMailSpec extends FunSuite {
           NotificationType.InvitationAccepted -> news()
         ).foreach { (kind, n) =>
             val mail = compose(kind = kind, news = n.copy(message = Some(said))).get
-            assert(mail.body.contains("Iron Mike (bob) wrote:"), s"$kind")
+            assert(mail.body.contains(quoted), s"$kind: ${mail.body}")
         }
     }
 
@@ -220,12 +264,11 @@ class ChallengeMailSpec extends FunSuite {
           kind = NotificationType.CompetitionEntered,
           news = news(joined = false).copy(message = Some(said))
         ).get
-        assert(!mail.body.contains("wrote:"))
+        assert(!mail.body.contains("good luck"), mail.body)
     }
 
     test("an entry without a message reads as it always has") {
         val mail = compose(kind = NotificationType.CompetitionEntered, news = news()).get
-        assert(!mail.body.contains("wrote:"))
-        assert(mail.body.contains("It has room for 1 more.\n\nOpen matchmaker"), mail.body)
+        assertEquals(mail.body, letter(says("mail.challenge.accepted.body", "roster" -> room(1))))
     }
 }

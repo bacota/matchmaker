@@ -54,7 +54,7 @@ class RulesSpec extends ScalaCheckSuite {
     test("bombs and flags never move") {
         val board = boardOf(0 -> (Side.Red, Rank.Bomb), 1 -> (Side.Red, Rank.Flag))
         assertEquals(board.targets(Side.Red, 0), Nil)
-        assertEquals(board.move(side = Side.Red, from = 1, to = 11), Left("a flag cannot move"))
+        assertEquals(board.move(side = Side.Red, from = 1, to = 11), Left(ErrorText.stratego.immovable("flag")))
     }
 
     test("a scout runs any distance in a straight line, attacks the first enemy and never jumps") {
@@ -104,8 +104,8 @@ class RulesSpec extends ScalaCheckSuite {
 
     test("a move is refused for a missing piece, an enemy piece, or a square off the board") {
         val board = boardOf(30 -> (Side.Red, Rank.Major), 60 -> (Side.Blue, Rank.Captain))
-        assertEquals(board.move(side = Side.Red, from = 31, to = 32), Left("there is no piece on b4"))
-        assertEquals(board.move(side = Side.Red, from = 60, to = 50), Left("the piece on a7 is not yours"))
+        assertEquals(board.move(side = Side.Red, from = 31, to = 32), Left(ErrorText.stratego.noPiece("b4")))
+        assertEquals(board.move(side = Side.Red, from = 60, to = 50), Left(ErrorText.stratego.notYourPiece("a7")))
         assert(board.move(side = Side.Red, from = 30, to = 100).isLeft)
         assert(board.move(side = Side.Red, from = 30, to = 50).isLeft)
     }
@@ -113,11 +113,16 @@ class RulesSpec extends ScalaCheckSuite {
     test("a setup is exactly one army") {
         val army = Board.randomSetup(Random(1))
         assert(Board.validateSetup(army).isRight)
-        assertEquals(Board.validateSetup(army.tail), Left("a setup places 40 pieces, not 39"))
+        assertEquals(Board.validateSetup(army.tail), Left(ErrorText.stratego.setupSize("39")))
         val twoMarshals = Rank.Marshal :: army.filterNot(_ == Rank.General)
         assertEquals(
           Board.validateSetup(twoMarshals),
-          Left("a setup has the wrong number of general (0, not 1), marshal (2, not 1)")
+          Left(
+            ErrorText.stratego.setupCounts(
+              ErrorText.stratego.setupCount(rank = "general", placed = "0", count = "1") + ", " +
+                  ErrorText.stratego.setupCount(rank = "marshal", placed = "2", count = "1")
+            )
+          )
         )
     }
 

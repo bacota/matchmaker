@@ -1,6 +1,7 @@
 package com.vivi.matchmaker.util
 
 import munit.FunSuite
+import com.vivi.matchmaker.ErrorText
 
 class ChallengeSettingsSpec extends FunSuite {
 
@@ -29,14 +30,14 @@ class ChallengeSettingsSpec extends FunSuite {
         assertEquals(ChallengeSettings.problem("{}", allowed), None)
         assertEquals(
           ChallengeSettings.problem("""{"rounds":"26"}""", allowed),
-          Some("'26' is not a value of rounds; expected one of " + (3 to 25).mkString(", "))
+          Some(ErrorText.settings.notAValue(value = "26", parameter = "rounds", values = (3 to 25).mkString(", ")))
         )
         assert(ChallengeSettings.problem("""{"board":true}""", allowed).isDefined)
     }
 
     test("settings must be a JSON object, but keys naming no parameter are the engine's and left alone") {
-        assertEquals(ChallengeSettings.problem("[]", allowed), Some("settings must be a JSON object"))
-        assertEquals(ChallengeSettings.problem("", allowed), Some("settings must be a JSON object"))
+        assertEquals(ChallengeSettings.problem("[]", allowed), Some(ErrorText.settings.notAnObject))
+        assertEquals(ChallengeSettings.problem("", allowed), Some(ErrorText.settings.notAnObject))
         assertEquals(ChallengeSettings.problem("""{"variant":"anything"}""", allowed), None)
     }
 

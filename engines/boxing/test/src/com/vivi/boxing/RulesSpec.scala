@@ -161,15 +161,15 @@ class RulesSpec extends ScalaCheckSuite {
         assert(Fighter.validate(Fighter(strength = 10, speed = 10, agility = 1, workrate = 1, chin = 3)).isRight)
         assertEquals(
           Fighter.validate(Fighter(strength = 5, speed = 5, agility = 5, workrate = 5, chin = 4)),
-          Left("a fighter is built from exactly 25 points; these add up to 24")
+          Left(ErrorText.boxing.budget(budget = "25", total = "24"))
         )
         assertEquals(
           Fighter.validate(Fighter(strength = 11, speed = 5, agility = 5, workrate = 3, chin = 1)),
-          Left("strength must be between 1 and 10; it was 11")
+          Left(ErrorText.boxing.statRange(stat = "strength", least = "1", most = "10", was = "11"))
         )
         assertEquals(
           Fighter.validate(Fighter(strength = 9, speed = 9, agility = 9, workrate = 0, chin = -2)),
-          Left("workrate must be between 1 and 10; it was 0")
+          Left(ErrorText.boxing.statRange(stat = "workrate", least = "1", most = "10", was = "0"))
         )
     }
 
@@ -196,11 +196,11 @@ class RulesSpec extends ScalaCheckSuite {
         assert(Allocation.validate(Allocation(offense = 2, defense = 2, power = 2), f).isRight)
         assertEquals(
           Allocation.validate(Allocation(offense = 2, defense = 2, power = 1), f),
-          Left("a round is planned with exactly your workrate of 6; these add up to 5")
+          Left(ErrorText.boxing.workrate(workrate = "6", total = "5"))
         )
         assertEquals(
           Allocation.validate(Allocation(offense = 8, defense = -1, power = -1), f),
-          Left("offense, defense and power cannot be negative")
+          Left(ErrorText.boxing.negativePlan)
         )
     }
 
@@ -209,7 +209,7 @@ class RulesSpec extends ScalaCheckSuite {
         // In Int arithmetic this sums to 5, exactly the workrate.
         assertEquals(
           Allocation.validate(Allocation(offense = Int.MaxValue, defense = Int.MaxValue, power = 7), f),
-          Left(s"a round is planned with exactly your workrate of 5; these add up to ${2L * Int.MaxValue + 7}")
+          Left(ErrorText.boxing.workrate(workrate = "5", total = (2L * Int.MaxValue + 7).toString))
         )
     }
 

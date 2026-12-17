@@ -87,11 +87,11 @@ class EngineSpec extends FunSuite with QuietTests {
         assert(order(engine, 1, "S", "-").isRight)
         assertEquals(
           order(engine, 1, "D", "-").left.toOption,
-          Some(Refusal.Invalid("you have already given your orders for this turn"))
+          Some(Refusal.Invalid(ErrorText.wavinghands.alreadyOrdered))
         )
         assertEquals(
           order(engine, 2, "stab", "stab").left.toOption,
-          Some(Refusal.Invalid("a wizard has only one knife, and cannot stab with both hands"))
+          Some(Refusal.Invalid(ErrorText.wavinghands.oneKnife))
         )
         assert(order(engine, 2, "x", "-").isLeft)
     }

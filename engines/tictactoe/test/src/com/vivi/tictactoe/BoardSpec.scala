@@ -23,7 +23,7 @@ class BoardSpec extends FunSuite {
     }
 
     test("a mark cannot be placed off the board or on a taken cell") {
-        assertEquals(Board.empty.place(9, Mark.X).left.map(_.take(6)), Left("cell 9"))
+        assertEquals(Board.empty.place(9, Mark.X), Left(ErrorText.tictactoe.offBoard("9")))
         assertEquals(Board.empty.place(-1, Mark.X).isLeft, true)
         val taken = Board.empty.place(4, Mark.X).toOption.get
         assert(taken.place(4, Mark.O).isLeft)

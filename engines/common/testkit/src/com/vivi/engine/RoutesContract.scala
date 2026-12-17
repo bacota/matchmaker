@@ -243,7 +243,10 @@ abstract class RoutesContract extends FunSuite with QuietTests {
         assertEquals(page.status, 200)
         assert(page.body.contains("oauth2/token"), "the callback page redeems the authorization code")
         // And says so when it cannot reach the token endpoint, rather than "signing in…" for ever.
-        assert(page.body.contains("could not be reached"), "an unreachable token endpoint must end in a failure")
+        assert(
+          page.body.contains(HtmlText.jsString(ErrorText.signIn.callbackUnreachable)),
+          "an unreachable token endpoint must end in a failure"
+        )
         // Its status changes from "signing in…" to a failure with nothing pressed, so it is announced.
         assert(page.body.contains("""<p id="error" role="status" aria-live="polite">"""))
         // Laid out for the phone it is most likely opened on, not shrunk from a desktop width.

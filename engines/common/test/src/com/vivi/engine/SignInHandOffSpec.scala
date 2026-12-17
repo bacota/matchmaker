@@ -216,7 +216,7 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           held,
           login = Some(login),
           hasForm = true,
-          handOffAnswer = answered(404, ujson.Obj("error" -> "that sign-in code is spent, expired or unknown"))
+          handOffAnswer = answered(404, ujson.Obj("error" -> ErrorText.handOff.unknown))
         )
         assertEquals(after.storage, held)
         assertEquals(after.problem, Some(ErrorText.signIn.handOffFailed))
@@ -262,7 +262,10 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           handOffAnswer = tokens(bob, Some("r-bob")),
           isSwitchConfirmed = false
         )
-        assertEquals(kept.asked, Seq("Signed in here as alice@example.com. Switch to bob@example.com?"))
+        assertEquals(
+          kept.asked,
+          Seq(ErrorText.signIn.switchAccount(current = "alice@example.com", handed = "bob@example.com"))
+        )
         assertEquals(kept.storage, held)
 
         val switched = load(handedHash("handoff" -> "c0de"), held, handOffAnswer = tokens(bob, Some("r-bob")))

@@ -4,6 +4,7 @@ import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
 import com.sun.net.httpserver.HttpServer
 import munit.FunSuite
+import com.vivi.matchmaker.{ErrorText => MatchmakerText}
 import upickle.default.read
 import Protocol.given
 
@@ -76,7 +77,7 @@ class HttpMatchmakerSpec extends FunSuite {
     }
 
     test("matchmaker failing is not a refusal: nothing was decided about the character") {
-        withMatchmaker(500, """{"error":"internal error"}""") { (matchmaker, url, _) =>
+        withMatchmaker(500, ujson.Obj("error" -> MatchmakerText.request.internal).render()) { (matchmaker, url, _) =>
             intercept[AwsError](matchmaker.registerCharacter(url, request))
         }
     }
@@ -132,11 +133,11 @@ class HttpMatchmakerSpec extends FunSuite {
               Protocol.StoreConfigurationRequest(playerExternalId = "sub-1", configuration = "{\"a\":1}")
             )
         }
-        withMatchmaker(404, """{"error":"there is no such player"}""") { (matchmaker, url, _) =>
+        withMatchmaker(404, ujson.Obj("error" -> MatchmakerText.player.notFound).render()) { (matchmaker, url, _) =>
             val refusal = intercept[MatchmakerRefusal](
               matchmaker.storeConfiguration(matchmakerUrl = url, playerExternalId = "sub-2", configuration = "")
             )
-            assertEquals(refusal, MatchmakerRefusal(404, "there is no such player"))
+            assertEquals(refusal, MatchmakerRefusal(404, MatchmakerText.player.notFound))
         }
     }
 
@@ -163,7 +164,7 @@ class HttpMatchmakerSpec extends FunSuite {
     }
 
     test("a code matchmaker does not redeem is None, not a refusal") {
-        withMatchmaker(404, """{"error":"that sign-in code is spent, expired or unknown"}""") { (matchmaker, url, _) =>
+        withMatchmaker(404, ujson.Obj("error" -> MatchmakerText.handOff.unknown).render()) { (matchmaker, url, _) =>
             assertEquals(matchmaker.redeemHandOff(url, "spent"), None)
         }
     }

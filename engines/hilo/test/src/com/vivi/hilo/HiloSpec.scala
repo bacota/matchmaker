@@ -84,12 +84,12 @@ class HiloSpec extends FunSuite with QuietTests {
 
     test("a number must be from 1 to the number of players, and is picked once a round") {
         val (engine, _, _) = fixture()
-        assertEquals(pick(engine, 1, 0).left.toOption, Some(Refusal.Invalid("pick a number from 1 to 3")))
-        assertEquals(pick(engine, 1, 4).left.toOption, Some(Refusal.Invalid("pick a number from 1 to 3")))
+        assertEquals(pick(engine, 1, 0).left.toOption, Some(Refusal.Invalid(ErrorText.hilo.outOfRange("3"))))
+        assertEquals(pick(engine, 1, 4).left.toOption, Some(Refusal.Invalid(ErrorText.hilo.outOfRange("3"))))
         assert(pick(engine, 1, 3).isRight)
         assertEquals(
           pick(engine, 1, 2).left.toOption,
-          Some(Refusal.Invalid("you have already picked this round; a pick cannot be taken back"))
+          Some(Refusal.Invalid(ErrorText.hilo.alreadyPicked))
         )
     }
 

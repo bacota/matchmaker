@@ -8,7 +8,7 @@ import munit.FunSuite
 import com.vivi.matchmaker.TestMigration
 import com.vivi.matchmaker.engine._
 import com.vivi.matchmaker.model._
-import com.vivi.matchmaker.notify.{MailMessage, MailSettings, Notifications, RecordingNotifier}
+import com.vivi.matchmaker.notify.{MailMessage, MailSettings, MailTemplates, MailText, Notifications, RecordingNotifier}
 import com.vivi.matchmaker.persistence.{GameAdminRepo, GameRepo, Repos, TestSession}
 import com.vivi.matchmaker.util.{Site, Sites}
 
@@ -141,14 +141,29 @@ class SiteMailSpec extends FunSuite {
     private def tournament(f: Fixture, id: TournamentId): IO[Tournament] =
         TestSession.resource.use(session => Repos(session).tournaments.read(f.game.gameId, id).map(_.get))
 
+    /* The links a mail to `name` at `url` ends with, with the engine's play link and without. */
+    private def linksTo(name: String, url: String): Seq[String] =
+        Seq(
+          MailTemplates.render("mail.links", "siteName" -> name, "siteUrl" -> url),
+          MailTemplates.render(
+            "mail.links.play",
+            "playUrl" -> "https://engine/play/1",
+            "siteName" -> name,
+            "siteUrl" -> url
+          )
+        )
+
     private def isOnSite(message: MailMessage): Boolean =
-        message.body.contains(s"Open $siteHeading: $siteOrigin") && !message.body.contains("matchmaker")
+        linksTo(siteHeading, siteOrigin).exists(message.body.contains) &&
+            !message.body.contains(MailText.mainSiteName) && !message.body.contains(mainUrl)
 
     private def isOnMain(message: MailMessage): Boolean =
-        message.body.contains(s"Open matchmaker: $mainUrl") && !message.body.contains(siteHeading)
+        linksTo(MailText.mainSiteName, mainUrl).exists(message.body.contains) && !message.body.contains(siteHeading)
 
     private def startMails(f: Fixture): List[MailMessage] =
-        f.notifier.messages.filter(_.subject.contains("has started"))
+        f.notifier.messages.filter(
+          _.subject == MailTemplates.render("mail.match.started.subject", "game" -> f.game.displayName)
+        )
 
     test("a match in a challenge made on a site that shows its game sends every seat to that site") {
         val f = run(fixture())
@@ -221,7 +236,15 @@ class SiteMailSpec extends FunSuite {
 
         val mails = f.notifier.messages
         assertEquals(mails.map(_.recipient), List(f.red.email.get), mails)
-        assert(mails.head.body.contains(s"open the tournament in $siteHeading"), mails.head.body)
+        val roundDone = MailTemplates.render(
+          "mail.tournament.roundDone.body",
+          "game" -> f.game.displayName,
+          "tournament" -> t.name,
+          "round" -> "1",
+          "siteName" -> siteHeading,
+          "siteUrl" -> siteOrigin
+        )
+        assert(mails.head.body.contains(roundDone), mails.head.body)
         assert(isOnSite(mails.head), mails.head.body)
     }
 
@@ -247,7 +270,14 @@ class SiteMailSpec extends FunSuite {
         val toAdmin = f.notifier.messages.filter(_.recipient == admin.email.get)
         assertEquals(toOwner.size, 1, f.notifier.messages)
         assertEquals(toAdmin.size, 1, f.notifier.messages)
-        assert(toOwner.head.body.contains(s"Open the tournament in $siteHeading"), toOwner.head.body)
+        val notCreated = MailTemplates.render(
+          "mail.tournament.matchNotCreated.body",
+          "game" -> f.game.displayName,
+          "tournament" -> t.name,
+          "siteName" -> siteHeading,
+          "siteUrl" -> siteOrigin
+        )
+        assert(toOwner.head.body.contains(notCreated), toOwner.head.body)
         assert(isOnSite(toOwner.head), toOwner.head.body)
         assert(isOnMain(toAdmin.head), toAdmin.head.body)
     }

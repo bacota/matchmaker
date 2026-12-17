@@ -19,13 +19,14 @@ class DesignSpec extends FunSuite {
         val problems = Validation
             .validate(design = bad, game = twoPlayer, roundDuration = None, turnDuration = None, defaultPoolSize = None)
             .filterNot(_.isWarning)
-            .map(_.describe)
-        assert(problems.exists(_.startsWith("stage 1: demote must be greater than 1")), problems.toString)
+            .map(p => (p.where, p.message))
+        val design = com.vivi.matchmaker.ErrorText.design
+        assert(problems.contains((design.stage("1"), design.demoteTooLow)), problems.toString)
         assert(
-          problems.exists(_.contains("stage 2: with brackets, the number advancing (3) must divide")),
+          problems.contains((design.stage("2"), design.bracketsUneven(advancing = "3", pool = "4"))),
           problems.toString
         )
-        assert(problems.exists(_.startsWith("stage 3: promote must be a better rank")), problems.toString)
+        assert(problems.contains((design.stage("3"), design.promoteBelowDemote)), problems.toString)
     }
 
     test("a stage with no pool size takes the tournament's default, and a model alone is checked as pools of R") {

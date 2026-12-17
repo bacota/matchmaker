@@ -129,7 +129,7 @@ class EngineSpec extends FunSuite with QuietTests {
 
     test("a bout scheduled for fewer than 3 or more than 25 rounds is refused") {
         val (_, _, _, _, tooShort) = fixture(createRequest(parameters = Map("rounds" -> "2")))
-        assertEquals(tooShort, Left(Refusal.Invalid("a bout is scheduled for 3 to 25 rounds; '2' is not that")))
+        assertEquals(tooShort, Left(Refusal.Invalid(ErrorText.boxing.rounds(least = "3", most = "25", raw = "2"))))
         val (_, _, _, _, tooLong) = fixture(createRequest(parameters = Map("rounds" -> "26")))
         assert(tooLong.isLeft)
         val (_, _, _, _, longest) = fixture(createRequest(parameters = Map("rounds" -> "25")))
@@ -141,7 +141,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val (_, _, _, _, response) = fixture(plain.copy(players = plain.players.map(_.copy(characterId = None))))
         assertEquals(
           response,
-          Left(Refusal.Invalid("every corner needs a fighter; register boxing in matchmaker as a character game"))
+          Left(Refusal.Invalid(ErrorText.boxing.noFighters))
         )
     }
 
@@ -159,7 +159,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val (_, recorder, store, _, unbuilt) = fixture(createRequest(blue = None))
         assertEquals(
           unbuilt,
-          Left(Refusal.Invalid("every fighter must be built before a bout, and these are not: Sugar Ray"))
+          Left(Refusal.Invalid(ErrorText.boxing.unbuiltFighters("Sugar Ray")))
         )
         assertEquals(store.get("m-1"), None)
         assertEquals(recorder.characterStates, Nil)
@@ -170,7 +170,7 @@ class EngineSpec extends FunSuite with QuietTests {
         )
         assertEquals(
           overBudget,
-          Left(Refusal.Invalid("every fighter must be built before a bout, and these are not: Iron Mike"))
+          Left(Refusal.Invalid(ErrorText.boxing.unbuiltFighters("Iron Mike")))
         )
     }
 
@@ -217,7 +217,7 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           engine.plan(matchId = "m-1", cognitoId = alice, allocation = Allocation(offense = 2, defense = 2, power = 2)),
-          Left(Refusal.Invalid("a round is planned with exactly your workrate of 5; these add up to 6"))
+          Left(Refusal.Invalid(ErrorText.boxing.workrate(workrate = "5", total = "6")))
         )
         assert(
           engine
@@ -226,7 +226,7 @@ class EngineSpec extends FunSuite with QuietTests {
         )
         assertEquals(
           engine.plan(matchId = "m-1", cognitoId = alice, allocation = Allocation(offense = 0, defense = 0, power = 5)),
-          Left(Refusal.Invalid("you have already planned round 1; a plan cannot be changed"))
+          Left(Refusal.Invalid(ErrorText.boxing.alreadyPlanned("1")))
         )
     }
 
@@ -422,7 +422,7 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           engine.plan(matchId = "m-1", cognitoId = alice, allocation = Allocation(offense = 5, defense = 0, power = 0)),
-          Left(Refusal.Invalid("this bout is already over"))
+          Left(Refusal.Invalid(ErrorText.boxing.over))
         )
     }
 

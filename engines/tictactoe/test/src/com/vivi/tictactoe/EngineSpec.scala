@@ -134,7 +134,7 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           engine.createGame(other),
-          Left(Refusal.Conflict("this match already exists with other players"))
+          Left(Refusal.Conflict(ErrorText.matches.otherPlayers))
         )
         assertEquals(store.get("m-1").get, m)
     }
@@ -145,7 +145,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val solo = createRequest().copy(players = createRequest().players.take(1))
         assertEquals(
           engine.createGame(solo),
-          Left(Refusal.Invalid("tic-tac-toe is a two-player game; 1 player(s) were sent"))
+          Left(Refusal.Invalid(ErrorText.matches.twoPlayers(game = "tic-tac-toe", sent = "1")))
         )
     }
 
@@ -224,16 +224,16 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = playerOf(m, Mark.O), cell = 0),
-          Left(Refusal.Invalid("it is X's turn, not O's"))
+          Left(Refusal.Invalid(ErrorText.tictactoe.notYourTurn(turn = "X", mark = "O")))
         )
         assert(engine.move(matchId = "m-1", cognitoId = playerOf(m, Mark.X), cell = 0).isRight)
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = playerOf(m, Mark.X), cell = 1),
-          Left(Refusal.Invalid("it is O's turn, not X's"))
+          Left(Refusal.Invalid(ErrorText.tictactoe.notYourTurn(turn = "O", mark = "X")))
         )
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = playerOf(m, Mark.O), cell = 0),
-          Left(Refusal.Invalid("cell 0 is already taken by X"))
+          Left(Refusal.Invalid(ErrorText.tictactoe.taken(cell = "0", mark = "X")))
         )
         // A refused move is not a move: matchmaker heard about exactly the one that landed.
         assertEquals(recorder.moves.size, 1)
@@ -243,7 +243,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val (engine, recorder, _, _, _) = fixture()
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = "sub-carol", cell = 0),
-          Left(Refusal.NotYours("you have no seat in this match"))
+          Left(Refusal.NotYours(ErrorText.matches.noSeat("seat")))
         )
         assertEquals(engine.move(matchId = "m-1", cognitoId = "", cell = 0).isLeft, true)
         assertEquals(recorder.moves, Nil)
@@ -256,7 +256,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val doubled = both.copy(players = both.players.map(_.copy(cognitoId = "sub-alice")))
         assertEquals(
           engine.createGame(doubled),
-          Left(Refusal.Invalid("the two seats must belong to two different players"))
+          Left(Refusal.Invalid(ErrorText.matches.samePlayer))
         )
     }
 
@@ -325,7 +325,7 @@ class EngineSpec extends FunSuite with QuietTests {
 
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = o, cell = 8),
-          Left(Refusal.Invalid("this match is already over"))
+          Left(Refusal.Invalid(ErrorText.matches.over))
         )
         assertEquals(recorder.results.size, 1)
     }
@@ -388,10 +388,10 @@ class EngineSpec extends FunSuite with QuietTests {
 
     test("an unknown match is a 404 to matchmaker and to a player alike") {
         val (engine, _, _, _, _) = fixture()
-        assertEquals(engine.status("nope"), Left(Refusal.NotFound("there is no such match")))
+        assertEquals(engine.status("nope"), Left(Refusal.NotFound(ErrorText.matches.notFound)))
         assertEquals(
           engine.move(matchId = "nope", cognitoId = "sub-alice", cell = 0),
-          Left(Refusal.NotFound("there is no such match"))
+          Left(Refusal.NotFound(ErrorText.matches.notFound))
         )
     }
 

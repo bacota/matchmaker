@@ -99,7 +99,7 @@ class RoutesSpec extends FunSuite {
 
         val bad = throwing(routes = routes, player = "sub-bob", shape = "scissor")
         assertEquals(bad.status, 400)
-        assertEquals(ujson.read(bad.body)("error").str, "'scissor' is not a throw; expected rock, paper or scissors")
+        assertEquals(ujson.read(bad.body)("error").str, ErrorText.rps.notAThrow("scissor"))
         assertEquals(store.get("m-9").get.throws.size, 1)
     }
 
@@ -109,7 +109,7 @@ class RoutesSpec extends FunSuite {
 
         val again = throwing(routes = routes, player = "sub-alice", shape = "paper")
         assertEquals(again.status, 400)
-        assertEquals(ujson.read(again.body)("error").str, "you have already thrown; a throw cannot be taken back")
+        assertEquals(ujson.read(again.body)("error").str, ErrorText.rps.alreadyThrown)
         assertEquals(store.get("m-9").get.throws.map(_.shape), List(Shape.Rock))
     }
 

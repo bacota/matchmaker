@@ -16,7 +16,7 @@ import com.vivi.matchmaker.ending.MatchEndings
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.model.tournament.Draw
 import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, SingleElimination}
-import com.vivi.matchmaker.notify.RecordingNotifier
+import com.vivi.matchmaker.notify.{MailTemplates, RecordingNotifier}
 import com.vivi.matchmaker.persistence.{
     GameRepo,
     Generators,
@@ -101,6 +101,16 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
     private def unique(prefix: String) = s"$prefix-${java.util.UUID.randomUUID()}"
 
     private case class Fixture(w: World, game: Game, owner: Player, players: List[Player], t: Tournament)
+
+    /** Whether `text` is the mail template `key` with its variables filled, whatever its wording. */
+    private def isRendered(key: String)(text: String): Boolean =
+        text.matches(
+          MailTemplates
+              .raw(key)
+              .split("""\$\{[A-Za-z0-9_.]+\}""", -1)
+              .map(java.util.regex.Pattern.quote)
+              .mkString("(?s)", ".*", "")
+        )
 
     /** A plain two-role game — or with `roles` false a two-player game without roles, whose seats have nothing to
       * choose — `n` players entered in a tournament of `design` owned by a further player, started. With `isMailed` the
@@ -334,7 +344,10 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
             _ <- reportAll(f)
         } yield (afterFirst, d.summary, f.w.mail.messages, f.owner.email))
         assertEquals(afterFirst.map(_.recipient), ownerAddress.toList)
-        assertEquals(afterFirst.map(_.subject), List("Round 1 of Cup is over"))
+        assertEquals(
+          afterFirst.map(_.subject),
+          List(MailTemplates.render("mail.tournament.roundDone.subject", "round" -> "1", "tournament" -> "Cup"))
+        )
         assert(summaryAfterFirst.isRoundOver)
         assertEquals(summaryAfterFirst.round, Some(1))
         assertEquals(summaryAfterFirst.formatName, SingleElimination.name)
@@ -929,7 +942,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         assertEquals(ownerSees.map(_.tries), Some(CreateFailure.maxTries))
         assert(ownerSees.exists(f => f.isStopped && f.error == ErrorText.round.engineFailed), ownerSees)
         assertEquals(playerSees, None)
-        assertEquals(subjects.count(_.contains("could not be started")), 1, subjects)
+        assertEquals(subjects.count(isRendered("mail.tournament.matchNotCreated.subject")), 1, subjects)
         assertEquals(afterCheck.status, TournamentMatchStatus.Started)
         assertEquals(afterCheck.createFailure, None)
     }
@@ -1178,7 +1191,7 @@ class TournamentRoundsSpec extends FunSuite with QuietTests {
         } yield (played.exists(_.isCancelled), f.w.engine.cancelled, f.w.mail.messages.map(_.subject), matchId))
         assert(cancelled)
         assertEquals(engineTold, List(s"https://engine/cancel/${matchId.value}"))
-        assert(!subjects.exists(_.contains("has started")), subjects)
+        assert(!subjects.exists(isRendered("mail.match.started.subject")), subjects)
     }
 
     test("a withdrawn entrant's seat forfeits, and their opponent wins without a match") {

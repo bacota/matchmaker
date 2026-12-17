@@ -96,11 +96,18 @@ class RoutesSpec extends FunSuite {
         val (routes, _) = fixture()
         val early = post(routes = routes, player = "sub-alice", body = """{"from":30,"to":40}""")
         assertEquals(early.status, 400)
-        assertEquals(ujson.read(early.body)("error").str, "deploy your army before moving")
+        assertEquals(ujson.read(early.body)("error").str, ErrorText.stratego.deployFirst)
 
         val both = post(routes = routes, player = "sub-alice", body = """{"setup":[],"from":30,"to":40}""")
         assertEquals(both.status, 400)
-        assert(ujson.read(both.body)("error").str.startsWith("a move is {"))
+        assertEquals(
+          ujson.read(both.body)("error").str,
+          ErrorText.stratego.badMove(
+            setup = """{"setup":[40 ranks]}""",
+            step = """{"from":square,"to":square}""",
+            concede = """{"concede":true}"""
+          )
+        )
         assertEquals(post(routes = routes, player = "sub-alice", body = """{"from":30}""").status, 400)
     }
 
@@ -112,7 +119,7 @@ class RoutesSpec extends FunSuite {
         assertEquals(answer.status, 400)
         assertEquals(
           ujson.read(answer.body)("error").str,
-          "square 100 is not on the board; squares are numbered 0 to 99"
+          ErrorText.stratego.offBoard("100")
         )
     }
 

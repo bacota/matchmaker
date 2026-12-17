@@ -846,8 +846,12 @@ class GameServiceSpec extends PropertySuite {
             // And the game still has both, rather than having been half-written before the refusal.
             after <- gameService.list(admin.externalId, GameScope.All).map(_.find(_.gameId == created.gameId))
         } yield attempt.left.exists {
-            case e: ValidationError => e.getMessage.contains("cannot be deleted")
-            case _                  => false
+            case e: ValidationError =>
+                e.getMessage == ErrorText.game.rolesPlayed(
+                  roles = created.roles.drop(1).map(r => s"'${r.name}'").mkString(", "),
+                  game = created.name
+                )
+            case _ => false
         } && after.exists(_.roles.sizeIs == created.roles.size)
 
         assert(result.unsafeRunSync())
@@ -902,8 +906,12 @@ class GameServiceSpec extends PropertySuite {
                 .attempt
             after <- gameService.list(admin.externalId, GameScope.All).map(_.find(_.gameId == created.gameId))
         } yield attempt.left.exists {
-            case e: ValidationError => e.getMessage.contains("once every side is optional")
-            case _                  => false
+            case e: ValidationError =>
+                e.getMessage == ErrorText.game.rolesNotOptional(
+                  game = created.name,
+                  roles = s"'${created.roles.head.name}'"
+                )
+            case _ => false
         } && after.exists(g => !g.isRoleless && g.roles.sizeIs == created.roles.size)
 
         assert(result.unsafeRunSync())
@@ -929,7 +937,7 @@ class GameServiceSpec extends PropertySuite {
                 .attempt
             after <- gameService.list(admin.externalId, GameScope.All).map(_.find(_.gameId == created.gameId))
         } yield attempt.left.exists {
-            case e: ValidationError => e.getMessage.contains("open or under way")
+            case e: ValidationError => e.getMessage == ErrorText.game.rolesInPlay(created.name)
             case _                  => false
         } && after.exists(g => !g.isRoleless && g.roles.sizeIs == created.roles.size)
 

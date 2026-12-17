@@ -6,7 +6,7 @@ import com.vivi.matchmaker.util.{Site, Sites}
 /** Which site a mail sends its reader to. No database. See design/game-sites-plan.md, step 6b. */
 class MailSitesSpec extends FunSuite {
 
-    private val main = MailSite(name = "matchmaker", url = "https://matchmaker.example.com")
+    private val main = MailSite(name = MailText.mainSiteName, url = "https://matchmaker.example.com")
 
     private val ctf =
         Site(origin = "https://ctf.example", heading = "Capture the Flag", games = List("capture-the-flag"))

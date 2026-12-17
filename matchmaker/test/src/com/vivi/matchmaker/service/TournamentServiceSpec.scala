@@ -6,7 +6,7 @@ import cats.effect.unsafe.implicits.global
 import java.time.Duration
 import scala.concurrent.duration._
 import munit.FunSuite
-import com.vivi.matchmaker.QuietTests
+import com.vivi.matchmaker.{ErrorText, QuietTests}
 import com.vivi.matchmaker.model._
 import com.vivi.matchmaker.model.tournament.standard.{RoundRobin, SingleMatch, StandardModels}
 import com.vivi.matchmaker.util.Site
@@ -183,11 +183,14 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
               site = None
             )
         })
-        assert(empty.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("pool")), empty)
+        assert(
+          empty.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains(ErrorText.design.emptyPool)),
+          empty
+        )
     }
 
     test("no pool may be smaller than the game's required roles; a round robin's may be larger than all its roles") {
-        val (tooSmall, larger) = run(for {
+        val (tooSmall, larger, requiredSeats) = run(for {
             // A generated game has two roles, both required.
             f <- fixture(0)
             tooSmall <- tournaments
@@ -205,8 +208,12 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
               callerExternalId = f.owner.externalId,
               site = None
             )
-        } yield (tooSmall, larger))
-        assert(tooSmall.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("required sides")))
+        } yield (tooSmall, larger, f.game.requiredSeats))
+        val belowRoles = ErrorText.design.poolBelowRoles(pool = "1", roles = requiredSeats.toString)
+        assert(
+          tooSmall.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains(belowRoles)),
+          tooSmall
+        )
         assertEquals(larger.defaultPoolSize, Some(3))
     }
 
@@ -307,7 +314,7 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
     }
 
     test("a player can enter an open tournament once") {
-        val (entered, again) = run(for {
+        val (entered, again, noun) = run(for {
             f <- fixture(1)
             t <- tournaments.create(
               gameId = f.game.gameId,
@@ -325,9 +332,10 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
             again <- tournaments
                 .enter(gameId = f.game.gameId, tournamentId = t.tournamentId, characterId = None, callerExternalId = p)
                 .attempt
-        } yield (entered, again))
+        } yield (entered, again, TournamentService.noun(t)))
         assertEquals(entered.ratingAtEntry, EloRating.initial)
-        assert(again.left.exists(e => e.isInstanceOf[ConflictError] && e.getMessage.contains("already entered")))
+        val alreadyEntered = ErrorText.tournament.alreadyEntered(noun)
+        assert(again.left.exists(e => e.isInstanceOf[ConflictError] && e.getMessage == alreadyEntered), again)
     }
 
     /* What an entry said as it was made, as it is kept: `entry_message`, which nothing reads back but the mail. */
@@ -393,7 +401,10 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
             )
         } yield (refused, detail.entries.filter(_.playerId.contains(f.players.head.playerId))))
         assert(
-          refused.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("too long")),
+          refused.left.exists(e =>
+              e.isInstanceOf[ValidationError] &&
+                  e.getMessage == ErrorText.tournament.entryMessageTooLong(EntryMessage.maxLength.toString)
+          ),
           refused.toString
         )
         assertEquals(entries, Nil)
@@ -438,7 +449,9 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
                 .attempt
             listed <- tournaments.listForGame(f.game.gameId, f.owner.externalId)
         } yield (refused, listed))
-        assert(refused.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("rating")), refused)
+        val outside = ErrorText.tournament.ratingOutside(EloRating.initial.toString) +
+            ErrorText.tournament.ratingAtLeast((EloRating.initial + 100).toString)
+        assert(refused.left.exists(e => e.isInstanceOf[ValidationError] && e.getMessage == outside), refused)
         assert(listed.isEmpty, listed)
     }
 
@@ -792,7 +805,9 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
               callerExternalId = f.players.head.externalId
             )
         } yield ())
-        assert(refused.exists(e => e.isInstanceOf[ValidationError] && e.getMessage.contains("at least 5100")), refused)
+        val outside =
+            ErrorText.tournament.ratingOutside(EloRating.initial.toString) + ErrorText.tournament.ratingAtLeast("5100")
+        assert(refused.exists(e => e.isInstanceOf[ValidationError] && e.getMessage == outside), refused)
     }
 
     test("a character game's entry is one of the caller's characters") {
