@@ -1255,6 +1255,14 @@ button.toggle {
   }
 }
 
+/* "Sign in" and "Create an account" side by side, far enough apart that a thumb meant for one
+   does not land on the other; they wrap rather than squeeze on a narrow screen. */
+.sign-in .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
 /* Everything that is not the primary action: the OTP route and reset. Set apart and
    below, so the password path stays the obvious one. */
 .sign-in .alternatives {

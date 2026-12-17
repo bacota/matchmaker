@@ -383,13 +383,16 @@ object SignIn {
               Labels.signIn.keepSignedIn
             )
           ),
-          submit(Buttons.signIn.signIn),
-          // Beside "Sign in" and drawn as a button, not among the links below: somebody without an account
-          // is looking for the way in, and should find it at the same glance as the way back.
-          button(
-            tpe := "button",
-            Buttons.signIn.signUp,
-            onClick --> (_ => Auth.hostedSignUp(isKept = keep.now()).failed.foreach(Store.report))
+          div(
+            cls := "actions",
+            submit(Buttons.signIn.signIn),
+            // Beside "Sign in" and drawn as a button, not among the links below: somebody without an account
+            // is looking for the way in, and should find it at the same glance as the way back.
+            button(
+              tpe := "button",
+              Buttons.signIn.signUp,
+              onClick --> (_ => Auth.hostedSignUp(isKept = keep.now()).failed.foreach(Store.report))
+            )
           ),
           // The passwordless route, kept but not put first — which is the whole reason this form
           // exists instead of a redirect to managed login.
