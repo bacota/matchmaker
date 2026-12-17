@@ -76,6 +76,11 @@ trait Game[M <: MatchLike, S <: SeatLike, T <: TurnLike] {
     /** A new match from matchmaker's create request, or why the request cannot be played. */
     def create(request: Protocol.CreateGameRequest, now: Instant): Either[String, M]
 
+    /** What a player's place in the match is called, in what they are told when they have none: a seat, a corner. The
+      * word alone, which `matches.noSeat` puts in its sentence.
+      */
+    def seatName: String = "seat"
+
     def seats(m: M): List[S]
 
     def isOver(m: M): Boolean

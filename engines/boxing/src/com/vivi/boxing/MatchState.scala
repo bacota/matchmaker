@@ -299,6 +299,8 @@ object Bout extends Game[Bout, Corner, Plan] {
         }
     }
 
+    override def seatName: String = "corner"
+
     def seats(m: Bout): List[Corner] = m.corners
 
     def isOver(m: Bout): Boolean = m.isOver
