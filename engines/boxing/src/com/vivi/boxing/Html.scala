@@ -148,7 +148,19 @@ ${TurnTimer.script}
 ${Finale.script(victory, defeat)}
 
   // What board.js says when something goes wrong, from the engines' errors file.
-  const errors = ${jsObject("noCorner" -> ErrorText.boxing.noCorner, "unreachable" -> ErrorText.page.unreachable)};
+  const errors = ${jsObject(
+              "noCorner" -> ErrorText.page.noSeat,
+              "unreachable" -> ErrorText.page.unreachable,
+              "signIn" -> ErrorText.page.signIn,
+              "sayWho" -> ErrorText.page.sayWho
+            )};
+  // Its status lines, from the engines' messages file.
+  const messages = ${jsObject(
+              "signIn" -> Messages.play.signIn,
+              "notYours" -> Messages.play.notYours,
+              "youRanOut" -> Messages.play.youRanOut,
+              "theyRanOut" -> Messages.play.theyRanOut
+            )};
 $boardScript
 </script>
 </body>
@@ -395,8 +407,8 @@ $fightersScript
     /* The heading as first served, before any script runs; `describe()` in the page says the same thing. */
     private def heading(state: Option[Protocol.StateResponse]): String =
         state match {
-            case None                                                     => "sign in to fight"
-            case Some(s) if s.isCompleted && s.method.contains("forfeit") => "time ran out"
+            case None                                                     => Messages.play.signIn
+            case Some(s) if s.isCompleted && s.method.contains("forfeit") => Messages.play.timeRanOut
             case Some(s) if s.isCompleted =>
                 val how = if (s.method.contains("knockout")) " by knockout" else " on points"
                 if (s.isDrawn) "a draw on points"

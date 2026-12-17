@@ -81,8 +81,6 @@ case class Duel(
 
 object Duel extends Game[Duel, Wizard, Orders] {
 
-    override def seatName: String = "place in this duel"
-
     def create(request: Protocol.CreateGameRequest, now: Instant): Either[String, Duel] =
         if (request.players.sizeIs < 2) Left(ErrorText.wavinghands.tooFewWizards(request.players.size.toString))
         else if (request.players.map(_.cognitoId).distinct.sizeIs != request.players.size)

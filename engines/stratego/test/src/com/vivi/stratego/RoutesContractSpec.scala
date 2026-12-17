@@ -72,7 +72,7 @@ class RoutesContractSpec extends RoutesContract {
 
     protected def aliceSeat: String = "Red"
 
-    protected def signInPrompt: String = "sign in to play"
+    protected def signInPrompt: String = Messages.play.signIn
 
     override protected def noStateInPage: String = "\"state\":null}"
 }

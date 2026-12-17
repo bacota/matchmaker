@@ -68,5 +68,5 @@ class RoutesContractSpec extends RoutesContract {
 
     protected def aliceSeat: String = "1"
 
-    protected def signInPrompt: String = "sign in to play"
+    protected def signInPrompt: String = Messages.play.signIn
 }

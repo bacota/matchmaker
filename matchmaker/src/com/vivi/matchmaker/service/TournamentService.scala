@@ -1324,7 +1324,9 @@ object TournamentService {
         t.tournamentModelId == SingleMatch.modelId && game.roleBids.isDefined
 
     /** What a tournament is called in a refusal: a challenge, or a tournament. */
-    def noun(t: Tournament): String = if (t.tournamentModelId == SingleMatch.modelId) "challenge" else "tournament"
+    def noun(t: Tournament): String =
+        if (t.tournamentModelId == SingleMatch.modelId) ErrorText.tournament.nounChallenge
+        else ErrorText.tournament.nounTournament
 
     /** A round's match as the tournament's page shows it. */
     def view(m: TournamentMatch): TournamentMatchView = {

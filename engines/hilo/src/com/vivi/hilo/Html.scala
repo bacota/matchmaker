@@ -30,7 +30,7 @@ object Html {
             case Some(s) if s.isCompleted                         => "the match is over"
             case Some(s) if s.you.isDefined && s.yourPick.isEmpty => "pick a number"
             case Some(_)                                          => "waiting for the others"
-            case None                                             => "sign in to play"
+            case None                                             => Messages.play.signIn
         }
 
         s"""<!doctype html>
@@ -195,10 +195,12 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
   }
 
   function describe() {
-    if (!state) return login ? "sign in to play" : "not your match";
+    if (!state) return login ? ${jsString(Messages.play.signIn)} : ${jsString(Messages.play.notYours)};
     if (state.isCompleted) {
       const late = ranOut();
-      if (late.length && state.you) return late.includes(Number(state.you)) ? "your time ran out — you lose" : "their time ran out — you win";
+      if (late.length && state.you) return late.includes(Number(state.you)) ? ${jsString(
+              Messages.play.youRanOut
+            )} : ${jsString(Messages.play.theyRanOut)};
       if (!state.winners.length) return "nobody wins";
       if (state.you) return state.winners.includes(Number(state.you)) ? "you win" : "you lose";
       return state.winners.map(nameOf).join(" and ") + (state.winners.length > 1 ? " win" : " wins");
@@ -252,7 +254,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
         if (token) clearSession();
         state = null;
         render();
-        tell(ticket, login ? "sign in to play this match" : "say who you are with ?as=<cognito sub>");
+        tell(ticket, login ? ${jsString(ErrorText.page.signIn)} : ${jsString(ErrorText.page.sayWho)});
         return null;
       }
       if (response.status === 403) {
@@ -260,7 +262,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
         noSeat = true;
         state = null;
         render();
-        tell(ticket, ${jsString(ErrorText.hilo.noPlace)});
+        tell(ticket, ${jsString(ErrorText.page.noSeat)});
         return null;
       }
       return response;

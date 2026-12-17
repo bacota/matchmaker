@@ -105,7 +105,7 @@ object TurnTimer {
       face.classList.remove("short");
       if (!clock.seats.length) {
         stop();
-        say(clock.timedOut.length ? "time ran out" : "");
+        say(clock.timedOut.length ? ${HtmlText.jsString(Messages.play.timeRanOut)} : "");
         face.hidden = !clock.timedOut.length;
         return;
       }

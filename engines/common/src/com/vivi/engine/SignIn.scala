@@ -33,7 +33,7 @@ class SignIn(storagePrefix: String) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>signing in</title>
+<title>${escape(Messages.callback.title)}</title>
 <style>
   body { margin: 0; min-height: 100vh; display: grid; place-items: center;
          font: 16px/1.5 ui-sans-serif, system-ui, sans-serif; color-scheme: light dark; }
@@ -53,10 +53,10 @@ class SignIn(storagePrefix: String) {
 <body>
 <main>
 <!-- Announced: the page changes from "signing in…" to a failure without anything being pressed. -->
-<p id="error" role="status" aria-live="polite">signing in…</p>
+<p id="error" role="status" aria-live="polite">${escape(Messages.callback.signingIn)}</p>
 <div class="actions" id="actions" hidden>
   <button type="button" id="retry" hidden>${escape(Buttons.signIn.tryAgain)}</button>
-  <a id="back" href="/">Back to the match</a>
+  <a id="back" href="/">${escape(Messages.callback.back)}</a>
 </div>
 </main>
 <script>
@@ -409,8 +409,9 @@ ${authScript(Some(login))}
     const token = sessionStorage.getItem(TokenKey);
     const claims = token && claimsOf(token);
     const email = claims && typeof claims.email === "string" ? claims.email : null;
-    const text = !isShown ? "" : handingOff ? "Signing in…" :
-      email ? "Signed in as " + email + " — not you?" : "Signed in.";
+    const text = !isShown ? "" : handingOff ? ${jsString(Messages.signIn.signingIn)} :
+      email ? ${jsString(Messages.signIn.signedInAs("{email}"))}.replace("{email}", () => email) :
+      ${jsString(Messages.signIn.signedIn)};
     const who = document.getElementById("signed-in-who");
     if (who.textContent !== text) who.textContent = text;
   }
@@ -529,7 +530,9 @@ ${authScript(Some(login))}
     const current = held && claimsOf(held);
     const next = claimsOf(handed);
     if (!current || !current.sub || !next || current.sub === next.sub) return true;
-    const name = claims => typeof claims.email === "string" ? claims.email : "another account";
+    const name = claims => typeof claims.email === "string" ? claims.email : ${jsString(
+              Messages.signIn.anotherAccount
+            )};
     return confirm(${jsString(ErrorText.signIn.switchAccount(current = "{current}", handed = "{handed}"))}
       .replace("{current}", name(current)).replace("{handed}", name(next)));
   }
@@ -754,14 +757,15 @@ ${authScript(Some(login))}
     if (stage.kind === "credentials") {
       box.innerHTML = trouble +
         "<form><h2>" + ${jsString(escape(Headings.signIn.signIn))} + "</h2>" +
-        field("si-email", "email", "username", "Email", signInEmail) +
-        field("si-password", "password", "current-password", "Password", signInPassword) +
+        field("si-email", "email", "username", ${jsString(escape(Messages.signIn.email))}, signInEmail) +
+        field("si-password", "password", "current-password", ${jsString(
+              escape(Messages.signIn.password)
+            )}, signInPassword) +
         // What the box does, and when to leave it alone, as matchmaker's form says it in a tip. Here
         // beside the box, since this page has no tips; the box is described by it.
         '<label class="keep"><input id="si-keep" type="checkbox" aria-describedby="si-keep-hint"' +
-        (signInKeep ? " checked" : "") + "> Keep me signed in</label>" +
-        '<p id="si-keep-hint" class="hint">Stay signed in on this browser after you close it. ' +
-        "Leave it unticked on a computer other people use.</p>" +
+        (signInKeep ? " checked" : "") + "> " + ${jsString(escape(Messages.signIn.keepSignedIn))} + "</label>" +
+        '<p id="si-keep-hint" class="hint">' + ${jsString(escape(Messages.signIn.keepSignedInHint))} + "</p>" +
         '<button type="submit" id="si-submit"' + off + ">" + ${jsString(escape(Buttons.signIn.signIn))} + "</button>" +
         '<div class="alternatives">' +
         // The passwordless route, kept but not put first — which is the whole reason this form
@@ -803,10 +807,16 @@ ${authScript(Some(login))}
     } else if (stage.kind === "code") {
       box.innerHTML = trouble +
         "<form><h2>" + ${jsString(escape(Headings.signIn.code))} + "</h2><p>" +
-        (stage.deliveredTo ? "We sent a sign-in code to " + escapeHtml(stage.deliveredTo) + "." : "We sent you a sign-in code.") +
+        (stage.deliveredTo
+          ? ${jsString(
+              escape(Messages.signIn.codeSentTo("{address}"))
+            )}.replace("{address}", () => escapeHtml(stage.deliveredTo))
+          : ${jsString(escape(Messages.signIn.codeSent))}) +
         "</p>" +
         // one-time-code lets phones offer the code straight from the notification.
-        field("si-code-value", "text", "one-time-code", "Code", "", ' inputmode="numeric"') +
+        field("si-code-value", "text", "one-time-code", ${jsString(
+              escape(Messages.signIn.code)
+            )}, "", ' inputmode="numeric"') +
         '<button type="submit" id="si-submit"' + off + ">" + ${jsString(escape(Buttons.signIn.signIn))} + "</button>" +
         '<div class="alternatives"><button type="button" id="si-restart">' + ${jsString(
               escape(Buttons.signIn.startAgain)
@@ -825,8 +835,8 @@ ${authScript(Some(login))}
     } else {
       box.innerHTML = trouble +
         "<form><h2>" + ${jsString(escape(Headings.signIn.newPassword))} + "</h2>" +
-        "<p>This account is signed in with a temporary password. Pick a permanent one to continue.</p>" +
-        field("si-new-password", "password", "new-password", "New password", "") +
+        "<p>" + ${jsString(escape(Messages.signIn.temporaryPassword))} + "</p>" +
+        field("si-new-password", "password", "new-password", ${jsString(escape(Messages.signIn.newPassword))}, "") +
         '<button type="submit" id="si-submit"' + off + ">" + ${jsString(
               escape(Buttons.signIn.saveAndSignIn)
             )} + "</button>" +

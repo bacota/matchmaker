@@ -82,7 +82,7 @@ class ForfeitSpec extends FunSuite {
           login = None
         )
         assert(page.contains("\"forfeited\":[11]"))
-        assert(page.contains("time ran out"))
+        assert(page.contains(Messages.play.timeRanOut))
     }
 
     test("a forfeit stored on a match round-trips through its JSON") {

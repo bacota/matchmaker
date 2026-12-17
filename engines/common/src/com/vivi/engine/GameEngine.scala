@@ -310,7 +310,7 @@ class GameEngine[M <: MatchLike, S <: SeatLike, T <: TurnLike](
         game
             .seats(m)
             .find(_.cognitoId == cognitoId)
-            .toRight(Refusal.NotYours(ErrorText.matches.noSeat(game.seatName)))
+            .toRight(Refusal.NotYours(ErrorText.matches.noSeat))
 
     /** Step 4's other half: what matchmaker asks for when a participant hits refresh.
       *

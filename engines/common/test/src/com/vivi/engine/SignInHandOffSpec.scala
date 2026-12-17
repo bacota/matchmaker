@@ -242,14 +242,16 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
             handingOff = redeemHandOff("c0de").finally(() => { handingOff = null; renderSignedInAs(); });
             renderSignedInAs();
             if (!isSignedIn()) throw new Error("not signed in while handing off");
-            if (elements["signed-in-who"].textContent !== "Signing in…") throw new Error("not shown as signing in");
+            if (elements["signed-in-who"].textContent !== ${HtmlText.jsString(
+                Messages.signIn.signingIn
+              )}) throw new Error("not shown as signing in");
             const token = freshIdToken();
             answer(${tokens(id)});
             if (await token !== "$id") throw new Error("the token was asked for before it was stored");
           """
         )
         assertEquals(waited.storage.get("stratego.idToken"), Some(id))
-        assertEquals(waited.signedInAs, Some("Signed in as alice@example.com — not you?"))
+        assertEquals(waited.signedInAs, Some(Messages.signIn.signedInAs("alice@example.com")))
     }
 
     test("a tab signed in as someone else asks before switching, and keeps its session if told not to") {
@@ -314,26 +316,26 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
     test("a handed-over session says whose account it is") {
         val id = idToken("email" -> "mallory@example.com", "exp" -> inAnHour)
         val after = load(handedHash("handoff" -> "c0de"), login = Some(login), handOffAnswer = tokens(id, Some("r-1")))
-        assertEquals(after.signedInAs, Some("Signed in as mallory@example.com — not you?"))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedInAs("mallory@example.com")))
     }
 
     // An address beyond ASCII is read as UTF-8, not as the bytes `atob` gives.
     test("the address is read as UTF-8") {
         val id = idToken("email" -> "zoë@example.com", "exp" -> inAnHour)
         val after = load("\"\"", Map("stratego.idToken" -> id), login = Some(login))
-        assertEquals(after.signedInAs, Some("Signed in as zoë@example.com — not you?"))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedInAs("zoë@example.com")))
     }
 
     // The address does not change with a refresh, so an expired ID token beside a refresh token still names it.
     test("an expired ID token still names the account while a refresh token holds the session") {
         val id = idToken("email" -> "alice@example.com", "exp" -> 1)
         val after = load("\"\"", Map("stratego.idToken" -> id, "stratego.refreshToken" -> "r-1"), login = Some(login))
-        assertEquals(after.signedInAs, Some("Signed in as alice@example.com — not you?"))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedInAs("alice@example.com")))
     }
 
     test("a session whose token names no address is still shown as signed in") {
         val after = load("\"\"", Map("stratego.refreshToken" -> "r-1"), login = Some(login))
-        assertEquals(after.signedInAs, Some("Signed in."))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedIn))
     }
 
     test("the line is hidden with no session") {
@@ -373,7 +375,7 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
             await new Promise(resolve => setTimeout(resolve, 200));
           """
         )
-        assertEquals(after.signedInAs, Some("Signed in as alice@example.com — not you?"))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedInAs("alice@example.com")))
     }
 
     // The reload is not instant, and Cognito may answer a refresh begun before Sign out was pressed in the meantime.
@@ -468,7 +470,7 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           s"""{ ok: true, text: async () => JSON.stringify({ AuthenticationResult: { IdToken: "$old" } }) }"""
         )
         assertEquals(after.storage, Map("stratego.idToken" -> bob, "stratego.refreshToken" -> "r-bob"))
-        assertEquals(after.signedInAs, Some("Signed in as bob@example.com — not you?"))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedInAs("bob@example.com")))
     }
 
     test("a refusal of the old session's refresh answered after signing in on the page does not sign the tab out") {
@@ -476,6 +478,6 @@ const signingOut = $isSignOutPressed ? listeners.click() : null;
           """{ ok: false, status: 400, text: async () => JSON.stringify({ __type: "NotAuthorizedException" }) }"""
         )
         assertEquals(after.storage, Map("stratego.idToken" -> bob, "stratego.refreshToken" -> "r-bob"))
-        assertEquals(after.signedInAs, Some("Signed in as bob@example.com — not you?"))
+        assertEquals(after.signedInAs, Some(Messages.signIn.signedInAs("bob@example.com")))
     }
 }

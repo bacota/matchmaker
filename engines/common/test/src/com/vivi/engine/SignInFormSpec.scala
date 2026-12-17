@@ -79,7 +79,10 @@ console.log(JSON.stringify({ html: box.innerHTML }));
     test("the address a code was sent to is escaped") {
         val html = drawn(setUp = s"""stage = { kind: "code", deliveredTo: ${ujson.write(markup)} };""")
         assert(!html.contains(markup), html)
-        assert(html.contains(s"We sent a sign-in code to $escaped."), html)
+        assert(
+          html.contains(HtmlText.escape(Messages.signIn.codeSentTo("{address}")).replace("{address}", escaped)),
+          html
+        )
     }
 
     test("the Google button is drawn when the config enables it, and not otherwise") {
@@ -98,7 +101,7 @@ console.log(JSON.stringify({ html: box.innerHTML }));
         val form = drawn(setUp = "")
         assert(form.contains("""aria-describedby="si-keep-hint""""), form)
         assert(form.contains("""<p id="si-keep-hint" class="hint">"""), form)
-        assert(form.contains("Leave it unticked on a computer other people use."), form)
+        assert(form.contains(HtmlText.escape(Messages.signIn.keepSignedInHint)), form)
     }
 
     test("Keep me signed in is drawn on the first step only, and a tick survives a re-render") {

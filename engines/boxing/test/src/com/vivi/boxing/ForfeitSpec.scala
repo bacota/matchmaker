@@ -108,7 +108,7 @@ class ForfeitSpec extends FunSuite {
         assertEquals(state.forfeited, List(11L))
         val page = Html.board(matchId = "m-1", title = "Boxing", state = Some(state), login = None)
         assert(page.contains("\"forfeited\":[11]"))
-        assert(page.contains("time ran out"))
+        assert(page.contains(Messages.play.timeRanOut))
     }
 
     test("a forfeit stored on a bout round-trips through its JSON") {

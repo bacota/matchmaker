@@ -17,6 +17,13 @@ what failed and what you think the cause is; take it off when it is fixed.
 - 2026-12-11: failed the same way (`double-elimination` appeared) in a full run of `matchmaker.test`, then passed
   alone.
 
+## GameScreenServiceSpec: "every format is sent to the game's admin and to a site admin, and to nobody else"
+
+- 2026-12-17: failed once in a full `./test.sh` run of every module (`GameScreenServiceSpec.scala:211`): the admin's
+  screen held one tournament model more than `listAll` had read just before. Passed alone, with nothing changed.
+- Tournament models are shared rows, so another spec syncing or writing one between the two reads is the likely
+  cause, as for `ActionEffectsSpec` above.
+
 ## CharacterServiceSpec: "create records a character the game made, owned by the given player with the state it was given"
 
 - 2026-12-09: failed once in a full `./test.sh matchmaker.test matchmaker.ui.test` run with

@@ -517,17 +517,18 @@ object engines extends Module {
     }
   }
 
-  /** Where on an engine's classpath its own `errors.properties`, `headings.properties` or `buttons.properties` is, for
-    * engines.common to read the keys it overrides from.
+  /** Where on an engine's classpath its own `errors.properties`, `headings.properties`, `buttons.properties` or
+    * `messages.properties` is, for engines.common to read the keys it overrides from.
     */
   def textOverrides(fileName: String): String = s"com/vivi/engine/overrides/$fileName"
 
   /** A game's engine, on engines.common, with its own text.
     *
-    * Its `errors.properties` holds the game's errors and warnings, and its `headings.properties` and
-    * `buttons.properties`, if it has them, the headings and button names it gives the pages every engine serves. Each
-    * may also give a key of common's file, to say it differently in this game. Each is generated, merged with common's,
-    * into an `ErrorText`, a `Headings` and a `Buttons` in the engine's own package, which its code uses in place of common's; and each is put on the classpath at
+    * Its `errors.properties` holds the game's errors and warnings, and its `headings.properties`, `buttons.properties`
+    * and `messages.properties`, if it has them, the headings, button names and other words it gives the pages every
+    * engine serves. Each may also give a key of common's file, to say it differently in this game. Each is generated,
+    * merged with common's, into an `ErrorText`, a `Headings`, a `Buttons` and a `Messages` in the engine's own package,
+    * which its code uses in place of common's; and each is put on the classpath at
     * [[textOverrides]], from which common's own objects take what the engine overrides.
     */
   trait GameModule extends EngineModule {
@@ -536,11 +537,14 @@ object engines extends Module {
     def errorsFile = Task.Source(moduleDir / "errors.properties")
     def headingsFile = Task.Source(moduleDir / "headings.properties")
     def buttonsFile = Task.Source(moduleDir / "buttons.properties")
+    def messagesFile = Task.Source(moduleDir / "messages.properties")
 
     /** The engine's package, `com.vivi.<module>`. */
     def textPackage = s"com.vivi.${moduleDir.last}"
 
-    /** The engine's files merged with common's, as its own `ErrorText`, `Headings` and `Buttons`; see [[textObject]]. */
+    /** The engine's files merged with common's, as its own `ErrorText`, `Headings`, `Buttons` and `Messages`; see
+      * [[textObject]].
+      */
     def generatedSources = Task {
       os.write(
         Task.dest / "ErrorText.scala",
@@ -575,12 +579,23 @@ object engines extends Module {
           overrides = Option.when(os.exists(buttonsFile().path))(buttonsFile().path)
         )
       )
+      os.write(
+        Task.dest / "Messages.scala",
+        textObject(
+          file = common.messagesFile().path,
+          objectName = "Messages",
+          example = "signIn.email",
+          pkg = textPackage,
+          modifier = "",
+          overrides = Option.when(os.exists(messagesFile().path))(messagesFile().path)
+        )
+      )
       super.generatedSources() ++ Seq(PathRef(Task.dest))
     }
 
     /** The engine's own files, where engines.common looks for them. */
     def textResources = Task {
-      Seq(errorsFile(), headingsFile(), buttonsFile()).map(_.path).filter(os.exists).foreach { file =>
+      Seq(errorsFile(), headingsFile(), buttonsFile(), messagesFile()).map(_.path).filter(os.exists).foreach { file =>
         os.copy(file, Task.dest / os.RelPath(textOverrides(file.last)), createFolders = true)
       }
       PathRef(Task.dest)
@@ -627,8 +642,12 @@ object engines extends Module {
     /** The button names of the pages every engine serves alike; a game's own page keeps its own. */
     def buttonsFile = Task.Source(moduleDir / "buttons.properties")
 
-    /** `errors.properties` as `com.vivi.engine.ErrorText`, `headings.properties` as `com.vivi.engine.Headings` and
-      * `buttons.properties` as `com.vivi.engine.Buttons`; see [[textObject]]. Each takes a key the engine it runs in says otherwise from that engine's file, which
+    /** The other words of the pages every engine serves alike: captions, hints and status lines. */
+    def messagesFile = Task.Source(moduleDir / "messages.properties")
+
+    /** `errors.properties` as `com.vivi.engine.ErrorText`, `headings.properties` as `com.vivi.engine.Headings`,
+      * `buttons.properties` as `com.vivi.engine.Buttons` and `messages.properties` as `com.vivi.engine.Messages`; see
+      * [[textObject]]. Each takes a key the engine it runs in says otherwise from that engine's file, which
       * [[GameModule]] puts on the classpath at [[textOverrides]].
       */
     def generatedSources = Task {
@@ -663,6 +682,17 @@ object engines extends Module {
           pkg = "com.vivi.engine",
           modifier = "",
           runtimeOverrides = Some(textOverrides("buttons.properties"))
+        )
+      )
+      os.write(
+        Task.dest / "Messages.scala",
+        textObject(
+          file = messagesFile().path,
+          objectName = "Messages",
+          example = "signIn.email",
+          pkg = "com.vivi.engine",
+          modifier = "",
+          runtimeOverrides = Some(textOverrides("messages.properties"))
         )
       )
       super.generatedSources() ++ Seq(PathRef(Task.dest))

@@ -219,12 +219,12 @@
   }
 
   function describe() {
-    if (!state) return login ? "sign in to fight" : "not your bout";
+    if (!state) return login ? messages.signIn : messages.notYours;
     if (state.isCompleted) {
       if (state.method === "forfeit") {
         const late = state.corners.filter(c => (state.forfeited || []).includes(c.participantId)).map(c => c.side);
         if (!state.you) return late.join(" and ") + " ran out of time";
-        return late.includes(state.you) ? "your time ran out — you lose" : "their time ran out — you win";
+        return late.includes(state.you) ? messages.youRanOut : messages.theyRanOut;
       }
       if (state.isDrawn) return "a draw on points";
       const how = state.method === "knockout" ? " by knockout" : " on points";
@@ -285,7 +285,7 @@
         if (token) clearSession();
         state = null;
         render();
-        tell(ticket, login ? "sign in to fight this bout" : "say who you are with ?as=<cognito sub>");
+        tell(ticket, login ? errors.signIn : errors.sayWho);
         return null;
       }
       if (response.status === 403) {

@@ -78,7 +78,7 @@ object Html {
             case Some(s) if s.isCompleted      => outcome(s)
             case Some(s) if s.phase == "setup" => "deploying"
             case Some(s)                       => s"${s.turn.getOrElse("")} to move"
-            case None                          => "sign in to play"
+            case None                          => Messages.play.signIn
         }
         val pageData = scriptSafe(
           s"""{"publicView":$publicView,"state":${state.map(s => write(s)).getOrElse("null")}}"""
@@ -202,7 +202,16 @@ $replayScript
   const errors = ${jsObject(
               "notAnswered" -> ErrorText.page.notAnswered,
               "noSeat" -> ErrorText.page.noSeat,
-              "unreachable" -> ErrorText.page.unreachable
+              "unreachable" -> ErrorText.page.unreachable,
+              "signIn" -> ErrorText.page.signIn,
+              "sayWho" -> ErrorText.page.sayWho
+            )};
+  // Its status lines, from the engines' messages file.
+  const messages = ${jsObject(
+              "signIn" -> Messages.play.signIn,
+              "notYours" -> Messages.play.notYours,
+              "youRanOut" -> Messages.play.youRanOut,
+              "theyRanOut" -> Messages.play.theyRanOut
             )};
 $script
 </script>
@@ -363,7 +372,7 @@ $script
 </defs></svg>"""
 
     private def outcome(state: Protocol.StateResponse): String =
-        if (state.forfeited.nonEmpty) "time ran out"
+        if (state.forfeited.nonEmpty) Messages.play.timeRanOut
         else if (state.isDrawn) "drawn"
         else if (state.ending.contains("conceded"))
             state.winner.flatMap(Side.parse).map(w => s"${w.other} conceded — $w wins").getOrElse("over")

@@ -84,7 +84,7 @@ class ForfeitSpec extends FunSuite with QuietTests {
         assertEquals(state.forfeited, List(11L))
         val page = Html.board(matchId = "m-1", title = "Tic-tac-toe", state = Some(state), login = None)
         assert(page.contains("\"forfeited\":[11]"), "the inlined state carries the forfeit")
-        assert(page.contains("time ran out"), "the server-rendered status names the forfeit")
+        assert(page.contains(Messages.play.timeRanOut), "the server-rendered status names the forfeit")
     }
 
     test("a forfeit stored on a match round-trips through its JSON") {

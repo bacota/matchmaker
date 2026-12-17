@@ -28,11 +28,11 @@
   }
 
   function statusText() {
-    if (!state) return login ? "sign in to play" : "not your match";
+    if (!state) return login ? messages.signIn : messages.notYours;
     if (state.isCompleted && ranOut().length) {
       const late = ranOut();
       return !state.you ? late.join(" and ") + " ran out of time"
-        : late.includes(state.you) ? "your time ran out — you lose" : "their time ran out — you win";
+        : late.includes(state.you) ? messages.youRanOut : messages.theyRanOut;
     }
     if (state.isCompleted) return endingText();
     if (state.phase === "setup")
@@ -801,7 +801,7 @@
         if (token) clearSession();
         state = null;
         render();
-        tell(ticket, login ? "sign in to play this match" : "say who you are with ?as=<cognito sub>");
+        tell(ticket, login ? errors.signIn : errors.sayWho);
         return null;
       }
       if (response.status === 403) {

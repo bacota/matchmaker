@@ -115,8 +115,6 @@ object HiloMatch extends Game[HiloMatch, Player, Pick] {
               )
             )
 
-    override def seatName: String = "place in this match"
-
     def seats(m: HiloMatch): List[Player] = m.players
 
     def isOver(m: HiloMatch): Boolean = m.isOver

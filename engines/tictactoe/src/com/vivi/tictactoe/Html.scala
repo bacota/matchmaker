@@ -35,7 +35,7 @@ object Html {
         val heading = state match {
             case Some(s) if s.isCompleted => outcome(s)
             case Some(s)                  => s"${s.turn.getOrElse("")} to move"
-            case None                     => "sign in to play"
+            case None                     => Messages.play.signIn
         }
 
         s"""<!doctype html>
@@ -141,11 +141,11 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
   }
 
   function describe() {
-    if (!state) return login ? "sign in to play" : "not your match";
+    if (!state) return login ? ${jsString(Messages.play.signIn)} : ${jsString(Messages.play.notYours)};
     if (state.isCompleted && ranOut().length) {
       const late = ranOut();
       return !state.you ? late.join(" and ") + " ran out of time"
-        : late.includes(state.you) ? "your time ran out — you lose" : "their time ran out — you win";
+        : late.includes(state.you) ? ${jsString(Messages.play.youRanOut)} : ${jsString(Messages.play.theyRanOut)};
     }
     if (state.isCompleted) return state.isDrawn ? "drawn" : state.winner + " wins";
     if (state.you) return state.turn === state.you ? "your move (" + state.you + ")" : state.turn + " to move";
@@ -262,7 +262,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
         if (token) clearSession();
         state = null;
         render();
-        tell(ticket, login ? "sign in to play this match" : "say who you are with ?as=<cognito sub>");
+        tell(ticket, login ? ${jsString(ErrorText.page.signIn)} : ${jsString(ErrorText.page.sayWho)});
         return null;
       }
       if (response.status === 403) {
@@ -300,7 +300,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
     }
 
     private def outcome(state: Protocol.StateResponse): String =
-        if (state.forfeited.nonEmpty) "time ran out"
+        if (state.forfeited.nonEmpty) Messages.play.timeRanOut
         else if (state.isDrawn) "drawn"
         else state.winner.map(w => s"$w wins").getOrElse("over")
 }

@@ -132,12 +132,14 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
   function show(message) { document.getElementById("error").textContent = message || ""; }
 
   function describe() {
-    if (!state) return login ? "sign in to play" : "not your duel";
+    if (!state) return login ? ${jsString(Messages.play.signIn)} : ${jsString(Messages.play.notYours)};
     if (state.isCompleted) {
       // Ended by forfeit: worded as the summary words it, by who did not give their orders in time.
       const late = state.forfeited || [];
       if (late.length) {
-        if (youId() != null && !publicView) return late.includes(youId()) ? "your time ran out — you lose" : "their time ran out — you win";
+        if (youId() != null && !publicView) return late.includes(youId()) ? ${jsString(
+              Messages.play.youRanOut
+            )} : ${jsString(Messages.play.theyRanOut)};
         if (!state.winners.length) return "nobody gave their orders in time";
         return state.winners.map(nameOf).join(" and ") + " " + (state.winners.length === 1 ? "wins" : "win") + ": the others did not give their orders in time";
       }
@@ -422,7 +424,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
         if (token) clearSession();
         state = null;
         render();
-        tell(ticket, login ? "sign in to play this duel" : "say who you are with ?as=<cognito sub>");
+        tell(ticket, login ? ${jsString(ErrorText.page.signIn)} : ${jsString(ErrorText.page.sayWho)});
         return null;
       }
       if (response.status === 403) {
@@ -430,7 +432,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
         noSeat = true;
         state = null;
         render();
-        tell(ticket, ${jsString(ErrorText.wavinghands.noPlace)});
+        tell(ticket, ${jsString(ErrorText.page.noSeat)});
         return null;
       }
       return response;
@@ -454,7 +456,7 @@ ${Finale.script(Finale.trophy, Finale.brighterDays)}
     /** The heading the page is served with, before any script runs. */
     private def heading(state: Option[Protocol.StateResponse]): String =
         state match {
-            case None                                             => "sign in to play"
+            case None                                             => Messages.play.signIn
             case Some(s) if s.isCompleted && s.forfeited.nonEmpty => "the duel is over: time ran out"
             case Some(s) if s.isCompleted                         => "the duel is over"
             case Some(s) if s.yourTurn.exists(!_.isOrdered)       => s"turn ${s.turn}: give your orders"

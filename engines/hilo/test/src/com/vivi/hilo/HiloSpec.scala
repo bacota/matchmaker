@@ -93,6 +93,14 @@ class HiloSpec extends FunSuite with QuietTests {
         )
     }
 
+    // Said by common's code in hilo's own words, once: it used to read "no place in this match in this match".
+    test("someone with no place in the match may not pick in it, and is told so in hilo's words") {
+        val (engine, _, _) = fixture()
+        val refusal = engine.move(matchId = "m-1", cognitoId = "sub-9", number = 1).left.toOption
+        assertEquals(refusal, Some(Refusal.NotYours(ErrorText.matches.noSeat)))
+        assertEquals(com.vivi.engine.ErrorText.matches.noSeat, ErrorText.matches.noSeat)
+    }
+
     test("the picks of the round being played are hidden, except the viewer's own") {
         val (engine, _, store) = fixture()
         assert(pick(engine, 1, 2).isRight)

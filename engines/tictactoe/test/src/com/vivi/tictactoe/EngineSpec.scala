@@ -243,7 +243,7 @@ class EngineSpec extends FunSuite with QuietTests {
         val (engine, recorder, _, _, _) = fixture()
         assertEquals(
           engine.move(matchId = "m-1", cognitoId = "sub-carol", cell = 0),
-          Left(Refusal.NotYours(ErrorText.matches.noSeat("seat")))
+          Left(Refusal.NotYours(ErrorText.matches.noSeat))
         )
         assertEquals(engine.move(matchId = "m-1", cognitoId = "", cell = 0).isLeft, true)
         assertEquals(recorder.moves, Nil)
