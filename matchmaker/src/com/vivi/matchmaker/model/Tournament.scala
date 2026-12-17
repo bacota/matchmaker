@@ -135,6 +135,17 @@ object Tournament {
       * fewer than two. The start refuses fewer, and the Start buttons are shown only from this many.
       */
     def leastToStart(game: Game): Int = math.max(2, game.requiredSeats)
+
+    /* The day in a default name: `TournamentService.defaultName`'s "d MMM yyyy". */
+    private val defaultNameDay = """\d{1,2} [A-Z][a-z]{2} \d{4}""".r
+
+    /** Whether `name` is the one a competition made by `creator` without a name was given --
+      * `TournamentService.defaultName`, their nickname and a day -- so that it can be shown by something better.
+      */
+    def isDefaultName(name: String, creator: String): Boolean = {
+        val prefix = s"$creator, "
+        name.startsWith(prefix) && defaultNameDay.matches(name.drop(prefix.length))
+    }
 }
 
 /** An entry in a tournament: a player's in a plain game, a character's in a character game, the rating it entered at,

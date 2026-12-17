@@ -361,8 +361,7 @@ object Tournaments {
           ),
           button(
             tpe := "button",
-            Buttons.tournaments.join,
-            aria.label := Buttons.tournaments.joinNamed(competition = t.name),
+            joinLabel(t = t, owner = s.ownerNickname),
             Option.when(!isCharacterGame)(opensDialog),
             onClick --> { _ =>
                 welcoming.set(None)
@@ -370,7 +369,7 @@ object Tournaments {
                 // join dialog's close to put the focus back on.
                 newCompetitionTriggers.get(NewCompetition.Challenge).foreach(_.focus())
                 if (isCharacterGame) Store.show(Store.Page.OneTournament(t.gameId, t.tournamentId))
-                else openJoin(game = game, t = t, characterId = None)
+                else openJoin(game = game, t = t, owner = s.ownerNickname, characterId = None)
             }
           )
         )
@@ -549,9 +548,16 @@ object Tournaments {
     // ---- joining a challenge, from a dialog ----------------------------------------------------
 
     /** A join the caller has asked for, waiting in its dialog on their message and, in a game whose sides are bid for,
-      * their preferences for the sides: made as `signIn`, in `t` of `game`, with `characterId` in a character game.
+      * their preferences for the sides: made as `signIn`, in `t` of `game`, which `owner` made, with `characterId` in a
+      * character game.
       */
-    private case class JoinAsked(signIn: Int, game: Game, t: Tournament, characterId: Option[CharacterId])
+    private case class JoinAsked(
+        signIn: Int,
+        game: Game,
+        t: Tournament,
+        owner: String,
+        characterId: Option[CharacterId]
+    )
 
     /* The join whose dialog is open, if one is. Out here, not on a page, since Join on a game's list opens it there and
      * its answer takes the player on to the competition's page. */
@@ -575,15 +581,23 @@ object Tournaments {
     private def joinedInDialog(t: Tournament): Option[Game] =
         Option.when(isJoinedInDialog(t))(()).flatMap(_ => Store.games.now().find(_.gameId == t.gameId))
 
+    /* The words on a Join: "Play in" `t` by its name, or "Play against" `owner`, who made it, where it was made
+     * without one and so has only the name made up for it. */
+    private def joinLabel(t: Tournament, owner: String): String =
+        if (Tournament.isDefaultName(name = t.name, creator = owner)) Buttons.tournaments.joinAgainst(opponent = owner)
+        else Buttons.tournaments.join(competition = t.name)
+
     /* Said of a Join or Enter that opens the join dialog. */
     private def opensDialog: Modifier[HtmlElement] =
         htmlAttr("aria-haspopup", com.raquo.laminar.codecs.StringAsIsCodec) := "dialog"
 
     /* Opens the join dialog, from the button that has the focus. */
-    private def openJoin(game: Game, t: Tournament, characterId: Option[CharacterId]): Unit = {
+    private def openJoin(game: Game, t: Tournament, owner: String, characterId: Option[CharacterId]): Unit = {
         joinTrigger = Option(dom.document.activeElement).collect { case e: dom.html.Element => e }
         joinMessage.set("")
-        joining.set(Some(JoinAsked(signIn = Store.currentSignIn, game = game, t = t, characterId = characterId)))
+        joining.set(
+          Some(JoinAsked(signIn = Store.currentSignIn, game = game, t = t, owner = owner, characterId = characterId))
+        )
     }
 
     /* Closing the dialog joins nothing. Refused while its entry is out, which closes it as it is answered. */
@@ -612,13 +626,13 @@ object Tournaments {
                         h3(idAttr := headingId, Headings.tournaments.joinChallenge(competition = j.t.name)),
                         messageField(j.t),
                         j.game.roleBids.fold[HtmlElement](
-                          busyButton(label = Buttons.tournaments.join, busy = answerBusy(j.t))(busy =>
+                          busyButton(label = joinLabel(t = j.t, owner = j.owner), busy = answerBusy(j.t))(busy =>
                               joinFromDialog(t = j.t, characterId = j.characterId, preferences = None, busy = busy)
                           )
                         )(bids =>
                             preferencesForm(
                               t = j.t,
-                              target = Preferring.Joining(t = j.t, characterId = j.characterId),
+                              target = Preferring.Joining(t = j.t, owner = j.owner, characterId = j.characterId),
                               game = j.game,
                               bids = bids,
                               saved = None
@@ -1101,7 +1115,7 @@ object Tournaments {
                       Option.when(s.isOwner)("yours") ++ Option.when(s.isEntered)("entered") ++
                       Option.when(s.isInvited && !s.isEntered)("invited")).mkString(" · ", " · ", "")
                 ),
-                joinIn.fold(emptyNode)(joinButton(_, t))
+                joinIn.fold(emptyNode)(joinButton(_, s))
               )
           }
         )
@@ -1112,12 +1126,13 @@ object Tournaments {
      * page's lists, a refusal's the same, since what the list offered had stopped being true. The answer is announced
      * wherever the player is, but takes them to the main page only if they are still where they pressed Join, as a
      * save does. */
-    private def joinButton(game: Game, t: Tournament): HtmlElement = {
+    private def joinButton(game: Game, s: TournamentSummary): HtmlElement = {
+        val t = s.tournament
         val page = Store.Page.OneTournament(t.gameId, t.tournamentId)
         val from = Store.page.now()
-        busyButton(label = Buttons.tournaments.join, busy = answerBusy(t))(busy =>
+        busyButton(label = joinLabel(t = t, owner = s.ownerNickname), busy = answerBusy(t))(busy =>
             if (game.gameType == GameType.Character) Store.show(page)
-            else if (isJoinedInDialog(t)) openJoin(game = game, t = t, characterId = None)
+            else if (isJoinedInDialog(t)) openJoin(game = game, t = t, owner = s.ownerNickname, characterId = None)
             else
                 Store.runSignedIn(
                   Store.act(
@@ -1136,10 +1151,7 @@ object Tournaments {
                   ),
                   busy
                 )(_ => Views.announce(s"Joined ${t.name}."))
-        ).amend(
-          aria.label := Buttons.tournaments.joinNamed(competition = t.name),
-          Option.when(isJoinedInDialog(t))(opensDialog)
-        )
+        ).amend(Option.when(isJoinedInDialog(t))(opensDialog))
     }
 
     // ---- a tournament's page ----------------------------------------------------------------
@@ -1655,8 +1667,9 @@ object Tournaments {
             busy = answerBusy(t)
           )(busy =>
               joinedInDialog(t) match {
-                  case Some(game) => openJoin(game = game, t = t, characterId = chosen.now())
-                  case None       => enter(t = t, chosen = chosen, busy = busy, onBarred = onBarred)
+                  case Some(game) =>
+                      openJoin(game = game, t = t, owner = d.summary.ownerNickname, characterId = chosen.now())
+                  case None => enter(t = t, chosen = chosen, busy = busy, onBarred = onBarred)
               }
           ).amend(Option.when(isJoinedInDialog(t))(opensDialog)),
           declineButton(d, me)
@@ -2028,13 +2041,14 @@ object Tournaments {
         case InMatch(m: TournamentMatchView)
         /* `name` tells the caller's entries apart, given when they have more than one with a form. */
         case ForEntry(e: Entrant, name: Option[String])
-        case Joining(t: Tournament, characterId: Option[CharacterId])
+        /* `owner` made `t`, and is who its Join names in one made without a name. */
+        case Joining(t: Tournament, owner: String, characterId: Option[CharacterId])
 
         /** What tells this form's draft, fields and busy flag from every other's on the page. */
         def key: String = this match {
-            case InMatch(m)     => m.matchId.value.toString
-            case ForEntry(e, _) => s"entry-${e.entrantId.value}"
-            case Joining(t, _)  => s"join-${t.tournamentId.value}"
+            case InMatch(m)       => m.matchId.value.toString
+            case ForEntry(e, _)   => s"entry-${e.entrantId.value}"
+            case Joining(t, _, _) => s"join-${t.tournamentId.value}"
         }
     }
 
@@ -2189,8 +2203,8 @@ object Tournaments {
         draft.takeSaved(saved)
         // A join's is the competition's Join and Enter flag, which its answer settles alike.
         val busy = target match {
-            case Preferring.Joining(_, _) => answerBusy(t)
-            case _                        => heldBusy(s"state preferences in $key")
+            case Preferring.Joining(_, _, _) => answerBusy(t)
+            case _                           => heldBusy(s"state preferences in $key")
         }
         // The welcome's form is over the page's own for the same entry, which shares its draft but not its elements' ids.
         val idKey = if (onSent.isDefined) s"welcome-$key" else key
@@ -2249,8 +2263,8 @@ object Tournaments {
                     draft.problem.set(None)
                     draft.invalidBids.set(Set.empty)
                     target match {
-                        case Preferring.Joining(_, characterId) => join(preferences, characterId)
-                        case _                                  => ()
+                        case Preferring.Joining(_, _, characterId) => join(preferences, characterId)
+                        case _                                     => ()
                     }
                 case Right(preferences) =>
                     draft.problem.set(None)
@@ -2293,7 +2307,7 @@ object Tournaments {
                                 )
                                 .map(acted => Acted[Unit](lists = acted.lists))
                         // Sent by `join` instead.
-                        case Preferring.Joining(_, _) => Future.successful(Acted[Unit](lists = Nil))
+                        case Preferring.Joining(_, _, _) => Future.successful(Acted[Unit](lists = Nil))
                     }
                     Store.runSignedIn(
                       Store.act(
@@ -2467,9 +2481,9 @@ object Tournaments {
           busyButton(label = "", busy = busy)(send).amend(
             child.text <-- draft.isSent.signal.map(isSent =>
                 target match {
-                    case Preferring.Joining(_, _) => Buttons.tournaments.join
-                    case _ if isSent              => Buttons.tournaments.changePreferences
-                    case _                        => Buttons.tournaments.sendPreferences
+                    case Preferring.Joining(joined, owner, _) => joinLabel(t = joined, owner = owner)
+                    case _ if isSent                          => Buttons.tournaments.changePreferences
+                    case _                                    => Buttons.tournaments.sendPreferences
                 }
             ),
             onMountCallback { ctx =>
