@@ -49,4 +49,8 @@ hosted_login_custom_domain = "test-auth.vivi.com"
 cognito_sender_email        = "matchmaker@vivi.com"
 cognito_sender_identity_arn = "arn:aws:ses:us-east-1:181246307823:identity/vivi.com"
 
+// Notifications come from a person in test, not the pool's address. This address is verified in
+// SES as an identity of its own, so the identity ARN main.tf derives from it is the right one.
+mail_sender = "bruce.cota@vivi.com"
+
 google_client_id = "890818879913-nur4tsi8sgrced3jijl73edunhs5rgh1.apps.googleusercontent.com"
