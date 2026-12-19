@@ -20,6 +20,7 @@ object TournamentJson {
     given ReadWriter[TournamentSettings] = macroRW
     given ReadWriter[Tournament] = macroRW
     given ReadWriter[TournamentEntry] = macroRW
+    given ReadWriter[TournamentInvitation] = macroRW
     given ReadWriter[TournamentRequest] = macroRW
     given ReadWriter[TournamentModel] = macroRW
     given ReadWriter[TournamentModelSync] = macroRW

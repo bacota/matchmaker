@@ -188,6 +188,10 @@ class TournamentService[T](
       * refused makes no tournament either. Nobody is told of that entry: the owner is the only one who would be, and
       * they made it.
       *
+      * With `request.invite`, in a plain game, the player it names is invited as it is made, held to every rule of
+      * [[invite]] but the tournament's being over, and mailed once it is committed, quoting the message. One too long
+      * is refused before anything is read, and makes no tournament.
+      *
       * `site` is the game site the request came from, if any: its origin is recorded on the tournament, and its mail
       * sends everyone in it there. See design/game-sites-plan.md.
       */
@@ -196,49 +200,61 @@ class TournamentService[T](
         request: TournamentRequest,
         callerExternalId: String,
         site: Option[Site]
-    ): IO[Tournament] =
-        sessionPool
+    ): IO[Tournament] = {
+        val said = request.invite.flatMap(i => EntryMessage.clean(i.message))
+        refuseTooLong(said) *> sessionPool
             .use { session =>
                 val repos = Repos(session)
-                session.transaction.use { _ =>
-                    for {
-                        caller <- requireCaller(repos, callerExternalId)
-                        // Held FOR SHARE, the one exception to reading the game plainly: an admin retiring its roles
-                        // checks that none of its tournaments is open first (`GameService.checkRoles`), and that
-                        // check must wait for this one to commit, or the tournament is made for roles then retired.
-                        _ <- repos.games[T].lockForShare(gameId)
-                        game <- requireGame(repos, gameId)
-                        _ <- IO.whenA(!request.settings.isFriendly)(
-                          requireCanMakeRated(repos = repos, player = caller, game = game)
-                        )
-                        model <- requireModel(repos = repos, gameId = gameId, id = request.tournamentModelId)
-                        made <- createIn(
-                          repos = repos,
-                          caller = caller,
-                          game = game,
-                          model = model,
-                          request = request,
-                          siteOrigin = site.map(_.origin)
-                        )
-                        // No lock to take: nobody else can see the row until this transaction commits. Answered as the
-                        // entry left it, which is started when it fills one that starts itself.
-                        entered <- request.entry.traverse(e =>
-                            enterIn(
-                              repos = repos,
-                              t = made,
-                              game = game,
-                              caller = caller,
-                              characterId = e.characterId
+                session.transaction
+                    .use { _ =>
+                        for {
+                            caller <- requireCaller(repos, callerExternalId)
+                            // Held FOR SHARE, the one exception to reading the game plainly: an admin retiring its roles
+                            // checks that none of its tournaments is open first (`GameService.checkRoles`), and that
+                            // check must wait for this one to commit, or the tournament is made for roles then retired.
+                            _ <- repos.games[T].lockForShare(gameId)
+                            game <- requireGame(repos, gameId)
+                            _ <- IO.whenA(!request.settings.isFriendly)(
+                              requireCanMakeRated(repos = repos, player = caller, game = game)
                             )
-                        )
-                    } yield entered.flatMap(_._2).getOrElse(made)
-                }
+                            model <- requireModel(repos = repos, gameId = gameId, id = request.tournamentModelId)
+                            made <- createIn(
+                              repos = repos,
+                              caller = caller,
+                              game = game,
+                              model = model,
+                              request = request,
+                              siteOrigin = site.map(_.origin)
+                            )
+                            // No lock to take: nobody else can see the row until this transaction commits. Answered as the
+                            // entry left it, which is started when it fills one that starts itself.
+                            entered <- request.entry.traverse(e =>
+                                enterIn(
+                                  repos = repos,
+                                  t = made,
+                                  game = game,
+                                  caller = caller,
+                                  characterId = e.characterId
+                                )
+                            )
+                            invitee <- request.invite.flatTraverse(i =>
+                                inviteIn(repos = repos, t = made, game = game, playerId = i.playerId)
+                            )
+                        } yield (entered.flatMap(_._2).getOrElse(made), invitee)
+                    }
+                    // Mailed once it is committed, as an invitation made on its page is.
+                    .flatMap { (t, invitee) =>
+                        invitee.traverse_(p =>
+                            notifications.invitationMade(repos = repos, tournament = t, invited = p, message = said)
+                        ) *> IO.pure(t)
+                    }
             }
             .flatTap(t =>
                 IO.whenA(t.status == TournamentStatus.Running && t.settings.isAutoStarted)(
                   started(t.gameId, t.tournamentId)
                 )
             )
+    }
 
     /* A tournament written, open for entries, with its stages and root pool, under the caller's transaction. */
     private def createIn(
@@ -439,18 +455,8 @@ class TournamentService[T](
                           ConflictError(ErrorText.tournament.over)
                         )
                         game <- requireGame(repos, gameId)
-                        _ <- requireInvitationKind(game = game, players = 1, characters = 0)
-                        invitee <- repos.players.readForShare(playerId).flatMap {
-                            case Some(p) => IO.pure(p)
-                            case None    => IO.raiseError(NotFoundError(ErrorText.player.notFound))
-                        }
-                        already <- repos.invitations.isInvited(
-                          game = gameId,
-                          tournament = tournamentId,
-                          player = playerId
-                        )
-                        _ <- repos.invitations.invite(game = gameId, tournament = tournamentId, player = playerId)
-                    } yield Option.unless(already)((t, invitee))
+                        invitee <- inviteIn(repos = repos, t = t, game = game, playerId = playerId)
+                    } yield invitee.map((t, _))
                 }
                 .flatMap(
                   _.traverse_((t, invitee) =>
@@ -1176,6 +1182,19 @@ class TournamentService[T](
                   repos.characterInvitations.isInvited(game.gameId, tournamentId, _)
                 )
         }
+
+    /* A player invited to `t`, of a plain game, under the caller's transaction: the player, if this invited them, and
+     * `None` if they were invited already, so that nobody is mailed twice. */
+    private def inviteIn(repos: Repos, t: Tournament, game: Game, playerId: PlayerId): IO[Option[Player]] =
+        for {
+            _ <- requireInvitationKind(game = game, players = 1, characters = 0)
+            invitee <- repos.players.readForShare(playerId).flatMap {
+                case Some(p) => IO.pure(p)
+                case None    => IO.raiseError(NotFoundError(ErrorText.player.notFound))
+            }
+            already <- repos.invitations.isInvited(game = t.gameId, tournament = t.tournamentId, player = playerId)
+            _ <- repos.invitations.invite(game = t.gameId, tournament = t.tournamentId, player = playerId)
+        } yield Option.unless(already)(invitee)
 
     /* A message, cleaned, that is too long to send: refused before anything is read, as an entry's or an invitation's. */
     private def refuseTooLong(said: Option[String]): IO[Unit] =

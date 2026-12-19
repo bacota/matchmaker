@@ -241,7 +241,8 @@ object CreateFailure {
 
 /** What a tournament is created or edited with: the model it is made from, its default pool size (`None` for the
   * model's suggestion), and its settings. `owner` hands an existing tournament to another player; a new one is its
-  * creator's. `entry` enters the creator in a new one as it is made, and is ignored by an edit.
+  * creator's. `entry` enters the creator in a new one as it is made, and `invite` invites a player to it; an edit
+  * ignores both.
   */
 case class TournamentRequest(
     name: String,
@@ -250,11 +251,17 @@ case class TournamentRequest(
     defaultPoolSize: Option[Int] = None,
     settings: TournamentSettings = TournamentSettings(),
     owner: Option[PlayerId] = None,
-    entry: Option[TournamentEntry] = None
+    entry: Option[TournamentEntry] = None,
+    invite: Option[TournamentInvitation] = None
 )
 
 /** A creator's entry in the tournament they are making: with which character of theirs, in a character game. */
 case class TournamentEntry(characterId: Option[CharacterId] = None)
+
+/** A player invited to the tournament being made, in a plain game, with what its creator wrote to them: quoted in the
+  * mail that tells them, as an invitation made on its page is.
+  */
+case class TournamentInvitation(playerId: PlayerId, message: Option[String] = None)
 
 /** A tournament as a list shows it: the tournament, its game's name, its owner's nickname, how many have entered,
   * whether the viewer owns it, has entered it, or is invited, and whether it is under way with every match of its round

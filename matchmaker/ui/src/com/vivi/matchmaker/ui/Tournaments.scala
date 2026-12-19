@@ -2853,9 +2853,12 @@ object Tournaments {
         // The model chosen, by id; none until the models have come, for a new tournament.
         val modelId: Var[Option[TournamentModelId]] = Var(existing.map(_.tournamentModelId))
         val poolSize = Var(existing.flatMap(_.defaultPoolSize).fold("")(_.toString))
-        // Who a new competition is for, when it was asked for from their page: invitational, and once it is made its
-        // page opens with them found, ready to invite.
+        // Who a new competition is for, when it was asked for from their page: invitational, and -- in a plain game --
+        // invited as it is made, with what is written to them here. A character game invites one of their characters,
+        // which this form does not choose, so its page opens with them found, ready to invite one.
         val asked = if (existing.isEmpty) Store.invitee.now() else None
+        val isInvitedOnSave = asked.isDefined && game.gameType != GameType.Character
+        val inviteNote = Var("")
         // A new competition starts open to anybody, unless it was asked for from someone's page.
         def isNewInvitational = asked.isDefined
         val invitational = Var(existing.fold(isNewInvitational)(_.settings.isInvitational))
@@ -3301,7 +3304,14 @@ object Tournaments {
               }
           },
           asked.fold(emptyNode)(who =>
-              p(cls := "detail", s"Once it is made, you can invite ${who.nickname} from its page.")
+              if (isInvitedOnSave)
+                  messageBox(
+                    idPrefix = s"$key-invite",
+                    text = inviteNote,
+                    caption = Labels.competition.inviteMessageTo(nickname = who.nickname),
+                    tip = Tips.competition.inviteMessageTo(nickname = who.nickname)
+                  )
+              else p(cls := "detail", s"Once it is made, you can invite ${who.nickname} from its page.")
           ),
           field(
             labelOf("competition.name", Labels.competition.name),
@@ -3568,7 +3578,15 @@ object Tournaments {
                           ),
                           defaultPoolSize = poolSizeAsked,
                           settings = settings,
-                          entry = Option.when(isJoining)(TournamentEntry(joinWith.now()))
+                          entry = Option.when(isJoining)(TournamentEntry(joinWith.now())),
+                          invite = asked
+                              .filter(_ => isInvitedOnSave)
+                              .map(who =>
+                                  TournamentInvitation(
+                                    playerId = who.playerId,
+                                    message = Some(inviteNote.now().trim).filter(_.nonEmpty)
+                                  )
+                              )
                         )
                         // What the save changes comes back with it, and the competition's page it goes to; a new
                         // competition's page is named before its id is known, and read for the one the save made.
@@ -3601,10 +3619,10 @@ object Tournaments {
                                 extra = extra,
                                 goTo = _.map(pageOf),
                                 // After the move, which forgets the invitee as it leaves the game's screen, and before
-                                // the page is drawn, which takes it.
+                                // the page is drawn, which takes it: only one the save did not invite already.
                                 beforeCommit = {
                                     case Success(Some(saved)) if Store.page.now() == pageOf(saved) =>
-                                        Store.invitee.set(asked)
+                                        if (!isInvitedOnSave) Store.invitee.set(asked)
                                     case _ => ()
                                 }
                               )
@@ -3613,6 +3631,8 @@ object Tournaments {
                         ) { saved =>
                             if (Store.page.now() == pageOf(saved)) {
                                 if (existing.isDefined) Views.announce("Changes saved.")
+                                else if (isInvitedOnSave)
+                                    asked.foreach(who => Views.announce(s"${who.nickname} invited."))
                                 onSaved(Saved(tournament = saved, entry = request.entry))
                             }
                         }

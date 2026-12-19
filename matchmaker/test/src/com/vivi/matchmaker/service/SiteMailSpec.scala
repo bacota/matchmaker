@@ -252,6 +252,37 @@ class SiteMailSpec extends FunSuite {
         assert(isOnSite(mails.head), mails.head.body)
     }
 
+    test("a challenge made with an invitation mails the invitee once, on its site, quoting the message") {
+        val f = run(fixture())
+        run(Challenges.offeredIn(f.game))
+        f.notifier.clear()
+
+        run(
+          f.services.tournaments.create(
+            gameId = f.game.gameId,
+            request = TournamentRequest(
+              name = "",
+              tournamentModelId = com.vivi.matchmaker.model.tournament.standard.SingleMatch.modelId,
+              settings = TournamentSettings(isInvitational = true),
+              entry = Some(TournamentEntry()),
+              invite = Some(TournamentInvitation(playerId = f.blue.playerId, message = Some("your move, blue")))
+            ),
+            callerExternalId = f.red.externalId,
+            site = Some(f.site)
+          )
+        )
+
+        val mails = f.notifier.messages
+        assertEquals(mails.map(_.recipient), List(f.blue.email.get), mails)
+        val quoted = MailTemplates.render(
+          "mail.message.said",
+          "author" -> f.red.nickname,
+          "lines" -> "> your move, blue"
+        )
+        assert(mails.head.body.contains(quoted), mails.head.body)
+        assert(isOnSite(mails.head), mails.head.body)
+    }
+
     test("a tournament made on a site sends its owner's round-over mail to that site") {
         val f = run(fixture())
         val id = run(started(f, Some(f.site)))

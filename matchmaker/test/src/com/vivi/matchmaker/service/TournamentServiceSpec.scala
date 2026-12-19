@@ -508,6 +508,93 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assertEquals(invited, Nil)
     }
 
+    /* How many tournaments `game` has, made by any request. */
+    private def tournamentsOf(game: GameId): IO[Long] =
+        TestSession.resource.use { session =>
+            import skunk.implicits._
+            import skunk.codec.all._
+            session.unique(sql"SELECT count(*) FROM tournament WHERE game_id = $int4".query(int8))(game.value)
+        }
+
+    test("a competition made with an invitation invites that player, who may then enter") {
+        val (invited, entered) = run(for {
+            f <- fixture(2)
+            t <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(
+                f = f,
+                settings = TournamentSettings(isInvitational = true, roundDuration = Some(Duration.ofDays(1)))
+              ).copy(invite = Some(TournamentInvitation(playerId = f.players.head.playerId, message = Some("hi")))),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            entered <- tournaments
+                .enter(
+                  gameId = f.game.gameId,
+                  tournamentId = t.tournamentId,
+                  characterId = None,
+                  callerExternalId = f.players.head.externalId
+                )
+                .attempt
+            detail <- tournaments.detail(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+        } yield (detail.invited.map(_.playerId), entered))
+        assert(entered.isRight, entered.toString)
+        assertEquals(invited.size, 1)
+    }
+
+    test("a competition whose invitation's message is too long is refused, and not made") {
+        val (refused, made) = run(for {
+            f <- fixture(1)
+            refused <- tournaments
+                .create(
+                  gameId = f.game.gameId,
+                  request = request(f = f).copy(invite =
+                      Some(
+                        TournamentInvitation(
+                          playerId = f.players.head.playerId,
+                          message = Some("x" * (EntryMessage.maxLength + 1))
+                        )
+                      )
+                  ),
+                  callerExternalId = f.owner.externalId,
+                  site = None
+                )
+                .attempt
+            made <- tournamentsOf(f.game.gameId)
+        } yield (refused, made))
+        assert(
+          refused.left.exists(e =>
+              e.isInstanceOf[ValidationError] &&
+                  e.getMessage == ErrorText.tournament.entryMessageTooLong(EntryMessage.maxLength.toString)
+          ),
+          refused.toString
+        )
+        assertEquals(made, 0L)
+    }
+
+    // A character game invites characters, so a request naming a player is refused rather than half-honoured.
+    test("a character game's competition made with a player's invitation is refused, and not made") {
+        val (refused, made) = run(for {
+            f <- fixture(1, GameType.Character)
+            refused <- tournaments
+                .create(
+                  gameId = f.game.gameId,
+                  request =
+                      request(f = f).copy(invite = Some(TournamentInvitation(playerId = f.players.head.playerId))),
+                  callerExternalId = f.owner.externalId,
+                  site = None
+                )
+                .attempt
+            made <- tournamentsOf(f.game.gameId)
+        } yield (refused, made))
+        assert(refused.isLeft, refused.toString)
+        assertEquals(made, 0L)
+    }
+
     test("an invitational tournament takes only those invited, and its owner") {
         val (uninvited, invited, owner) = run(for {
             f <- fixture(2)
