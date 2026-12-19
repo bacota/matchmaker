@@ -21,6 +21,12 @@ object NewCompetition {
     val Challenge: NewCompetition = NewCompetition(
       com.vivi.matchmaker.model.tournament.standard.Category.challenge
     )
+
+    /** The order categories are listed in, the Create buttons' and every list's under them: Challenge first, as the one
+      * most people come for, then the rest alphabetically, and last `None`, the competitions of no category.
+      */
+    def listingOrder(category: Option[String]): (Boolean, Option[(Boolean, String)]) =
+        (category.isEmpty, category.map(c => (!NewCompetition(c).isChallenge, c.toLowerCase)))
 }
 
 /** What the UI knows, and how it reloads it.

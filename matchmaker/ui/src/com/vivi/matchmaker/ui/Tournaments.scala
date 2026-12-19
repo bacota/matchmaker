@@ -72,6 +72,13 @@ object Tournaments {
                 newCompetitionButton(NewCompetition(category))
             )
           ),
+          // What the player is invited to here, above the rest of what is open: an invitation is addressed to them.
+          invitationSections(
+            rows = openIn(game.gameId).map(_.filter(Invitations.isToAnswer)).distinct,
+            reload = () => Store.reloadTournaments(game.gameId),
+            showGame = false,
+            gameOf = _ => Val(Some(game))
+          ),
           children <-- openCategories(game.gameId).split(identity)((category, _, _) => openSection(game, category)),
           // The formats the game offers, for whoever administers it: nothing at all for anybody else.
           child <-- Store.currentPlayer.flatMapSwitch {
@@ -101,12 +108,13 @@ object Tournaments {
         categoriesOffered(gameId)
             .combineWith(openIn(gameId))
             .map((offered, open) =>
-                (offered.map(Some(_)) ++ open.map(_.category)).distinct.sortBy(c => (c.isEmpty, c.map(categoryOrder)))
+                (offered.map(Some(_)) ++ open.map(_.category)).distinct.sortBy(NewCompetition.listingOrder)
             )
             .distinct
 
     /* One of a game's lists of open competitions, those of one category, with a refresh of its own, which re-fetches
-     * the game's open competitions for every category. */
+     * the game's open competitions for every category. Those the player is invited to are listed above, under the
+     * category's Invitations, and left out here. */
     private def openSection(game: Game, category: Option[String]): HtmlElement =
         Views.refreshableSection(
           heading = category.fold(Headings.tournaments.openOther)(c => Headings.tournaments.open(category = c)),
@@ -114,12 +122,46 @@ object Tournaments {
           subsection = false
         )(
           listing(
-            openIn(game.gameId).map(_.filter(_.category == category)).distinct,
+            openIn(game.gameId).map(_.filter(s => s.category == category && !Invitations.isToAnswer(s))).distinct,
             Store.loading(Store.Fetch.Tournaments(game.gameId))
           )(p(cls := "empty", "None open in this game."))(rows =>
-              summaryList(rows, showGame = false, joinIn = Some(game))
+              summaryList(rows, showGame = false, join = joinButton(game, _))
           )
         )
+
+    /* The competitions the player is invited to and has still to answer, a section of them per category that has any,
+     * "Challenge Invitations", "Tournament Invitations", in the order of the Create buttons. Each row has its Join
+     * button, for the game `gameOf` finds it in; until that is known, none. Shared by the main page, over every
+     * game's, and a game's screen, over that game's open ones. */
+    private def invitationSections(
+        rows: Signal[Seq[TournamentSummary]],
+        reload: () => Future[Unit],
+        showGame: Boolean,
+        gameOf: GameId => Signal[Option[Game]]
+    ): Modifier[HtmlElement] =
+        children <-- rows
+            .map(Invitations.categories)
+            .distinct
+            .split(identity)((category, _, _) =>
+                Views.refreshableSection(
+                  heading = category.fold(Headings.tournaments.invitationsOther)(c =>
+                      Headings.tournaments.invitationsIn(category = c)
+                  ),
+                  reload = reload,
+                  subsection = false
+                )(
+                  child <-- rows
+                      .map(_.filter(_.category == category))
+                      .distinct
+                      .map(shown =>
+                          summaryList(
+                            shown,
+                            showGame = showGame,
+                            join = s => child <-- gameOf(s.tournament.gameId).map(_.fold(emptyNode)(joinButton(_, s)))
+                          )
+                      )
+                )
+            )
 
     /* The buttons the new competition dialogs are opened from, so closing one can put focus back on its own. */
     private var newCompetitionTriggers: Map[NewCompetition, dom.html.Element] = Map.empty
@@ -132,14 +174,10 @@ object Tournaments {
               _.getOrElse(gameId, Seq.empty)
                   .flatMap(_.category)
                   .distinct
-                  .sortBy(categoryOrder)
+                  .sortBy(c => NewCompetition.listingOrder(Some(c)))
                   .toList
             )
             .distinct
-
-    /* Challenge first, as the one most people come for, then the rest alphabetically. */
-    private def categoryOrder(category: String): (Boolean, String) =
-        (!NewCompetition(category).isChallenge, category.toLowerCase)
 
     /* Create Challenge, Create Tournament: each opens the form as its own dialog, with its category's formats. */
     private def newCompetitionButton(kind: NewCompetition): HtmlElement =
@@ -850,13 +888,22 @@ object Tournaments {
                 .distinct
                 .map(names => if (names.isEmpty) "" else names.mkString("A round is ready to start in ", ", ", "."))
           ),
+          // What the player is invited to, in every game, above what they run and have entered.
+          invitationSections(
+            rows = Store.myTournaments.signal.map(_.filter(Invitations.isToAnswer)).distinct,
+            reload = () => Store.reloadMyTournaments(),
+            showGame = true,
+            gameOf = Store.game
+          ),
           runningSection(None),
-          // Those the caller runs are listed above, under their own headings, and challenges they entered are left out:
-          // the section lists tournaments only. Drawn once and hidden while empty, its rows redrawn only when they
+          // Those the caller runs are listed above, under their own headings, and so are the invitations still to answer;
+          // challenges they entered are left out: the section lists tournaments only. Drawn once and hidden while empty, its rows redrawn only when they
           // change: a section rebuilt by its own reload took its refresh button's focus with it, and the flag that
           // refuses a second press while one is out.
           {
-              val mine = Store.myTournaments.signal.map(_.filterNot(s => s.isOwner || isChallenge(s))).distinct
+              val mine = Store.myTournaments.signal
+                  .map(_.filterNot(s => s.isOwner || isChallenge(s) || Invitations.isToAnswer(s)))
+                  .distinct
               Views
                   .refreshableSection(
                     heading = Headings.tournaments.mine,
@@ -1109,11 +1156,11 @@ object Tournaments {
      * page as it is drawn. */
     private var editOnArrival: Option[TournamentId] = None
 
-    /* With `joinIn`, a game's list of competitions the caller could enter, each row with its Join button. */
+    /* With `join`, a list of competitions the caller could enter, each row ending with what it gives: its Join button. */
     private def summaryList(
         rows: Seq[TournamentSummary],
         showGame: Boolean,
-        joinIn: Option[Game] = None
+        join: TournamentSummary => Modifier[HtmlElement] = _ => emptyNode
     ): HtmlElement =
         ul(
           rows.map { s =>
@@ -1133,7 +1180,7 @@ object Tournaments {
                       Option.when(s.isOwner)("yours") ++ Option.when(s.isEntered)("entered") ++
                       Option.when(s.isInvited && !s.isEntered)("invited")).mkString(" · ", " · ", "")
                 ),
-                joinIn.fold(emptyNode)(joinButton(_, s))
+                join(s)
               )
           }
         )
