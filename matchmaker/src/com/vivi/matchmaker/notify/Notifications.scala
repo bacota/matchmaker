@@ -111,11 +111,22 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
       * Nobody else, unlike every other event here: an invitation is between the owner who made it and the player it was
       * made to. The entrants are not waiting on it, and telling them would be reporting a decision that is not theirs
       * and may never come to anything.
+      *
+      * @param message
+      *   what the owner wrote with the invitation, already cleaned, quoted in the mail under their name
       */
-    def invitationMade(repos: Repos, tournament: Tournament, invited: Player): IO[Unit] =
-        aboutInvitation(repos = repos, tournament = tournament, kind = NotificationType.InvitationReceived)(owner =>
-            (invited, owner.nickname)
-        )
+    def invitationMade(
+        repos: Repos,
+        tournament: Tournament,
+        invited: Player,
+        message: Option[String] = None
+    ): IO[Unit] =
+        aboutInvitation(
+          repos = repos,
+          tournament = tournament,
+          kind = NotificationType.InvitationReceived,
+          message = message
+        )(owner => (invited, owner.nickname))
 
     /** An invitation has been turned down. Told to the owner.
       *
@@ -134,8 +145,15 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
      *
      * One kind rather than a list, unlike a change to the entries: there is no second, plainer thing
      * any of these could say, so a recipient who has turned the kind off hears nothing -- which is what
-     * turning it off means. */
-    private def aboutInvitation(repos: Repos, tournament: Tournament, kind: NotificationType)(
+     * turning it off means.
+     *
+     * `message` is the owner's, the only one any of these quotes: an invitation made is what they wrote it with. */
+    private def aboutInvitation(
+        repos: Repos,
+        tournament: Tournament,
+        kind: NotificationType,
+        message: Option[String] = None
+    )(
         addressee: Player => (Player, String)
     ): IO[Unit] =
         dispatch(repos, s"invitation to tournament ${tournament.tournamentId} of game ${tournament.gameId}") {
@@ -162,6 +180,16 @@ class Notifications(notifier: Notifier, mail: MailSettings) {
                                               joined = true,
                                               offeredBy,
                                               room
+                                            ).copy(message =
+                                                message.map(text =>
+                                                    SaidMessage(
+                                                      author = MailText.author(
+                                                        nickname = offeredBy.nickname,
+                                                        characterName = None
+                                                      ),
+                                                      text = text
+                                                    )
+                                                )
                                             )
                                             Option
                                                 .when(NotificationPolicy.isWanted(kind, levels.apply))(())

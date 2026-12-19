@@ -72,12 +72,16 @@ object TournamentJson {
     case class RoundStarted(round: Option[Int])
     given ReadWriter[RoundStarted] = macroRW
 
-    /** Inviting a player to a tournament of a plain game. */
-    case class TournamentInvite(playerId: PlayerId)
+    /** Inviting a player to a tournament of a plain game, with what the owner wrote to them, quoted in the mail that
+      * tells them.
+      */
+    case class TournamentInvite(playerId: PlayerId, message: Option[String] = None)
     given ReadWriter[TournamentInvite] = macroRW
 
-    /** Inviting a character to a tournament of a character game. */
-    case class TournamentCharacterInvite(characterId: CharacterId)
+    /** Inviting a character to a tournament of a character game, with what the owner wrote to the character's owner,
+      * quoted in the mail that tells them.
+      */
+    case class TournamentCharacterInvite(characterId: CharacterId, message: Option[String] = None)
     given ReadWriter[TournamentCharacterInvite] = macroRW
 
     /** A game's screen as it is opened, in one answer: `GET /games/{gameId}/screen`. Here rather than in [[Json]]

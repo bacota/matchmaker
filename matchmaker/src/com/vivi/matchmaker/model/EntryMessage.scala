@@ -1,8 +1,8 @@
 package com.vivi.matchmaker.model
 
-/** What a player may write with an action that is mailed to others: entering a challenge, or a turn, whose engine
-  * collects it (design/entry-and-turn-messages-plan.md). The message rides on the mail the action already sends, as a
-  * quoted block in its plain-text body, and never in a subject.
+/** What a player may write with an action that is mailed to others: entering a challenge, inviting somebody to one, or
+  * a turn, whose engine collects it (design/entry-and-turn-messages-plan.md). The message rides on the mail the action
+  * already sends, as a quoted block in its plain-text body, and never in a subject.
   *
   * Compiled for the UI too, which takes [[maxLength]] for its message box. The engines restate this as
   * `com.vivi.engine.MoveMessage`, and their `ProtocolSpec` checks that the two caps agree.

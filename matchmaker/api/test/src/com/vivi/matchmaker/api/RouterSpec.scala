@@ -894,6 +894,7 @@ class RouterSpec extends FunSuite {
         @volatile var ran: List[String] = Nil
         @volatile var listsRead: Option[(Seq[Listed], Option[TournamentId])] = None
         @volatile var gameMade: Option[GameId] = None
+        @volatile var inviteMessage: Option[String] = None
 
         val services: Services[String] = RouterSpec.this.services.copy(
           engineAccess = new EngineAccessService[String](unusablePool) {
@@ -916,8 +917,9 @@ class RouterSpec extends FunSuite {
                   gameId: GameId,
                   tournamentId: TournamentId,
                   playerId: PlayerId,
-                  callerExternalId: String
-              ): IO[Unit] = IO { ran = "invite" :: ran }
+                  callerExternalId: String,
+                  message: Option[String]
+              ): IO[Unit] = IO { ran = "invite" :: ran; inviteMessage = message }
               override def revoke(
                   gameId: GameId,
                   tournamentId: TournamentId,
@@ -1013,6 +1015,15 @@ class RouterSpec extends FunSuite {
         assertEquals(invited.statusCode, 204)
         assertEquals(invited.body, "")
         assertEquals(acting.listsRead, None)
+    }
+
+    test("an invitation's message reaches the service, and one without has none") {
+        val acting = Acting()
+        acting.answer("POST", "/games/1/tournaments/2/invitations", """{"playerId":3,"message":"fancy a game?"}""")
+        assertEquals(acting.inviteMessage, Some("fancy a game?"))
+
+        acting.answer("POST", "/games/1/tournaments/2/invitations", """{"playerId":3}""")
+        assertEquals(acting.inviteMessage, None)
     }
 
     test("with include, an action answers its result and the lists it named, read after it") {

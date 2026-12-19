@@ -570,6 +570,16 @@ object Tournaments {
      * that the page's redraws beneath it, and the preferences form's, leave it alone. */
     private val joinMessage: Var[String] = Var("")
 
+    /* What the owner is writing to the players they invite to a competition, by sign-in and competition: held here,
+     * as `joinMessage` is, because each invitation redraws the page, and kept after one is sent so that several can be
+     * invited with the same note. A new sign-in starts with none. */
+    private val inviteMessages = scala.collection.mutable.Map.empty[(Int, TournamentId), Var[String]]
+
+    private def inviteMessage(t: Tournament): Var[String] = {
+        inviteMessages.filterInPlace((key, _) => key._1 == Store.currentSignIn)
+        inviteMessages.getOrElseUpdate((Store.currentSignIn, t.tournamentId), Var(""))
+    }
+
     /** Whether entering `t` is done from a dialog that takes a message with the entry and, in a game whose sides are
       * bid for, the caller's preferences: a challenge (design/entry-and-turn-messages-plan.md). Its entry fills it as
       * often as not, and starts its match then and there, so preferences stated on its page afterwards would come too
@@ -645,24 +655,32 @@ object Tournaments {
                     )
             }
 
-    /* The join dialog's message box, with what is left of its characters once there are few: counted as the server
-     * counts them, by character rather than by UTF-16 unit. No `maxlength`, which counts units and would stop a message
-     * with emoji in it short of the count's 0: a message over the limit is marked invalid and says by how much, and the
-     * server refuses it, saying why. */
-    private def messageField(t: Tournament): HtmlElement = {
-        val tipId = s"join-${t.tournamentId.value}-message-tip"
-        val overId = s"join-${t.tournamentId.value}-message-over"
-        val left = joinMessage.signal.map(m => EntryMessage.maxLength - EntryMessage.length(m.trim)).distinct
+    /* The join dialog's message box. */
+    private def messageField(t: Tournament): HtmlElement =
+        messageBox(
+          idPrefix = s"join-${t.tournamentId.value}",
+          text = joinMessage,
+          caption = Labels.competition.joinMessage,
+          tip = Tips.competition.joinMessage
+        )
+
+    /* A message box -- the join dialog's, or the one an invitation is sent with -- with what is left of its characters
+     * once there are few: counted as the server counts them, by character rather than by UTF-16 unit. No `maxlength`,
+     * which counts units and would stop a message with emoji in it short of the count's 0: a message over the limit is
+     * marked invalid and says by how much, and the server refuses it, saying why. */
+    private def messageBox(idPrefix: String, text: Var[String], caption: String, tip: String): HtmlElement = {
+        val tipId = s"$idPrefix-message-tip"
+        val overId = s"$idPrefix-message-over"
+        val left = text.signal.map(m => EntryMessage.maxLength - EntryMessage.length(m.trim)).distinct
         val box = textArea(
           rows := 3,
           aria.invalid <-- left.map(n => (n < 0).toString),
-          controlled(value <-- joinMessage.signal, onInput.mapToValue --> joinMessage.writer)
+          controlled(value <-- text.signal, onInput.mapToValue --> text.writer)
         )
-        val field =
-            tipField(id = tipId, caption = Labels.competition.joinMessage, text = Tips.competition.joinMessage)(box)
+        val field = tipField(id = tipId, caption = caption, text = tip)(box)
         // After `tipField`, which points the box at its tip alone: the box is described by its tip and by why it is
         // invalid, so that coming back to it says why.
-        box.amend(aria.describedBy := (if (Tips.competition.joinMessage.nonEmpty) s"$tipId $overId" else overId))
+        box.amend(aria.describedBy := (if (tip.nonEmpty) s"$tipId $overId" else overId))
         div(
           field,
           // Why the box is invalid, while it is, for the box's description: not live, as the region below announces it.
@@ -1750,6 +1768,9 @@ object Tournaments {
         val prefix = Var(asked.fold("")(_.nickname))
         val found: Var[Seq[PublicPlayer]] = Var(asked.toSeq)
         val invitedCharacters = d.invitedCharacters.map(_.character.characterId).toSet
+        // What the owner writes to whoever they invite, sent with each Invite below.
+        val note = inviteMessage(t)
+        def message(): Option[String] = Some(note.now().trim).filter(_.nonEmpty)
         sectionTag(
           h3(Headings.tournaments.invitations),
           if (d.invited.isEmpty && d.invitedCharacters.isEmpty) p(cls := "empty", "Nobody is invited yet.")
@@ -1818,6 +1839,12 @@ object Tournaments {
                 Store.run(ApiClient.searchPlayers(prefix.now().trim), busy)(r => found.set(r.players))
             )
           ),
+          messageBox(
+            idPrefix = s"invite-${t.tournamentId.value}",
+            text = note,
+            caption = Labels.competition.inviteMessage,
+            tip = Tips.competition.inviteMessage
+          ),
           ul(
             aria.live := "polite",
             children <-- found.signal.map(_.map { p =>
@@ -1835,7 +1862,8 @@ object Tournaments {
                                         gameId = t.gameId,
                                         tournamentId = t.tournamentId,
                                         characterId = c.characterId,
-                                        include = include
+                                        include = include,
+                                        message = message()
                                       ),
                                   kind = ActionKind.InviteCharacter,
                                   gameId = Some(t.gameId),
@@ -1860,7 +1888,8 @@ object Tournaments {
                                     gameId = t.gameId,
                                     tournamentId = t.tournamentId,
                                     playerId = p.playerId,
-                                    include = include
+                                    include = include,
+                                    message = message()
                                   ),
                               kind = ActionKind.Invite,
                               gameId = Some(t.gameId),

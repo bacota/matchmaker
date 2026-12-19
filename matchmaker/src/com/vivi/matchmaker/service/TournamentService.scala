@@ -414,11 +414,21 @@ class TournamentService[T](
 
     /** The owner inviting a player to an invitational tournament of a plain game. Inviting somebody already invited
       * changes nothing, and is not mailed a second time. A character game invites characters: see [[inviteCharacter]].
+      *
+      * With `message`, the mail telling the player quotes what the owner wrote, cleaned (`EntryMessage.clean`). It is
+      * not kept. One too long is refused before anything is read, so the owner can shorten it and invite again.
       */
-    def invite(gameId: GameId, tournamentId: TournamentId, playerId: PlayerId, callerExternalId: String): IO[Unit] =
+    def invite(
+        gameId: GameId,
+        tournamentId: TournamentId,
+        playerId: PlayerId,
+        callerExternalId: String,
+        message: Option[String] = None
+    ): IO[Unit] =
         sessionPool.use { session =>
             val repos = Repos(session)
-            session.transaction
+            val said = EntryMessage.clean(message)
+            refuseTooLong(said) *> session.transaction
                 .use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
@@ -444,7 +454,7 @@ class TournamentService[T](
                 }
                 .flatMap(
                   _.traverse_((t, invitee) =>
-                      notifications.invitationMade(repos = repos, tournament = t, invited = invitee)
+                      notifications.invitationMade(repos = repos, tournament = t, invited = invitee, message = said)
                   )
                 )
         }
@@ -476,18 +486,20 @@ class TournamentService[T](
 
     /** The owner inviting a character to an invitational tournament of a character game, where it is the character that
       * plays. Whoever owns it when they answer may enter with it, so the invitation follows the character if it is
-      * handed on; it is mailed to its owner now. Inviting a character already invited changes nothing, and is not
-      * mailed a second time.
+      * handed on; it is mailed to its owner now, quoting `message` as [[invite]] does. Inviting a character already
+      * invited changes nothing, and is not mailed a second time.
       */
     def inviteCharacter(
         gameId: GameId,
         tournamentId: TournamentId,
         characterId: CharacterId,
-        callerExternalId: String
+        callerExternalId: String,
+        message: Option[String] = None
     ): IO[Unit] =
         sessionPool.use { session =>
             val repos = Repos(session)
-            session.transaction
+            val said = EntryMessage.clean(message)
+            refuseTooLong(said) *> session.transaction
                 .use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
@@ -514,7 +526,7 @@ class TournamentService[T](
                 }
                 .flatMap(
                   _.traverse_((t, owner) =>
-                      notifications.invitationMade(repos = repos, tournament = t, invited = owner)
+                      notifications.invitationMade(repos = repos, tournament = t, invited = owner, message = said)
                   )
                 )
         }
@@ -643,9 +655,7 @@ class TournamentService[T](
         sessionPool.use { session =>
             val repos = Repos(session)
             val said = EntryMessage.clean(message)
-            IO.raiseWhen(said.exists(EntryMessage.isTooLong))(
-              ValidationError(ErrorText.tournament.entryMessageTooLong(EntryMessage.maxLength.toString))
-            ) *> session.transaction
+            refuseTooLong(said) *> session.transaction
                 .use { _ =>
                     for {
                         caller <- requireCaller(repos, callerExternalId)
@@ -1166,6 +1176,12 @@ class TournamentService[T](
                   repos.characterInvitations.isInvited(game.gameId, tournamentId, _)
                 )
         }
+
+    /* A message, cleaned, that is too long to send: refused before anything is read, as an entry's or an invitation's. */
+    private def refuseTooLong(said: Option[String]): IO[Unit] =
+        IO.raiseWhen(said.exists(EntryMessage.isTooLong))(
+          ValidationError(ErrorText.tournament.entryMessageTooLong(EntryMessage.maxLength.toString))
+        )
 
     /* Which kind of invitation a game takes: a plain game invites players and a character game invites characters, and
      * a request carrying the other kind is refused rather than half-honoured. */

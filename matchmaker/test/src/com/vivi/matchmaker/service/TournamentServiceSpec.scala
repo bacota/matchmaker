@@ -474,6 +474,40 @@ class TournamentServiceSpec extends FunSuite with QuietTests {
         assertEquals(detail.entries.flatMap(_.characterId), List(character.characterId))
     }
 
+    test("an invitation whose message is too long is refused, and not made") {
+        val (refused, invited) = run(for {
+            f <- fixture(1)
+            t <- tournaments.create(
+              gameId = f.game.gameId,
+              request = request(f = f),
+              callerExternalId = f.owner.externalId,
+              site = None
+            )
+            refused <- tournaments
+                .invite(
+                  gameId = f.game.gameId,
+                  tournamentId = t.tournamentId,
+                  playerId = f.players.head.playerId,
+                  callerExternalId = f.owner.externalId,
+                  message = Some("x" * (EntryMessage.maxLength + 1))
+                )
+                .attempt
+            detail <- tournaments.detail(
+              gameId = f.game.gameId,
+              tournamentId = t.tournamentId,
+              callerExternalId = f.owner.externalId
+            )
+        } yield (refused, detail.invited))
+        assert(
+          refused.left.exists(e =>
+              e.isInstanceOf[ValidationError] &&
+                  e.getMessage == ErrorText.tournament.entryMessageTooLong(EntryMessage.maxLength.toString)
+          ),
+          refused.toString
+        )
+        assertEquals(invited, Nil)
+    }
+
     test("an invitational tournament takes only those invited, and its owner") {
         val (uninvited, invited, owner) = run(for {
             f <- fixture(2)

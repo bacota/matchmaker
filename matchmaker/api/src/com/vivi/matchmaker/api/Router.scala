@@ -976,8 +976,13 @@ object Router {
                 withTournament(gameId, tid)((gid, t) =>
                     body[TournamentJson.TournamentInvite](request).flatMap(r =>
                         acting(asker, ActionKind.Invite, 204)(
-                          services.tournaments
-                              .invite(gameId = gid, tournamentId = t, playerId = r.playerId, callerExternalId = caller)
+                          services.tournaments.invite(
+                            gameId = gid,
+                            tournamentId = t,
+                            playerId = r.playerId,
+                            callerExternalId = caller,
+                            message = r.message
+                          )
                         )
                     )
                 )
@@ -1011,7 +1016,8 @@ object Router {
                             gameId = gid,
                             tournamentId = t,
                             characterId = r.characterId,
-                            callerExternalId = caller
+                            callerExternalId = caller,
+                            message = r.message
                           )
                         )
                     )

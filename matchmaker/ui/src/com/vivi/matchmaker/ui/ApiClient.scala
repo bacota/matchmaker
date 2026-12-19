@@ -477,16 +477,18 @@ object ApiClient {
           include = include
         )
 
+    /** Invites a player, in a plain game, with `message` quoted in the mail that tells them. */
     def inviteToTournament(
         gameId: GameId,
         tournamentId: TournamentId,
         playerId: PlayerId,
-        include: Seq[Listed]
+        include: Seq[Listed],
+        message: Option[String] = None
     ): Future[Acted[Unit]] =
         acting[Unit](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/invitations",
-          body = Some(write(TournamentJson.TournamentInvite(playerId))),
+          body = Some(write(TournamentJson.TournamentInvite(playerId = playerId, message = message))),
           include = include
         )
 
@@ -514,17 +516,22 @@ object ApiClient {
           include = include
         )
 
-    /** Invites a character, in a character game: whoever owns it when they answer may enter with it. */
+    /** Invites a character, in a character game: whoever owns it when they answer may enter with it. `message` is
+      * quoted in the mail to its owner now.
+      */
     def inviteCharacterToTournament(
         gameId: GameId,
         tournamentId: TournamentId,
         characterId: CharacterId,
-        include: Seq[Listed]
+        include: Seq[Listed],
+        message: Option[String] = None
     ): Future[Acted[Unit]] =
         acting[Unit](
           method = HttpMethod.POST,
           path = s"${tournamentPath(gameId, tournamentId)}/character-invitations",
-          body = Some(write(TournamentJson.TournamentCharacterInvite(characterId))),
+          body = Some(
+            write(TournamentJson.TournamentCharacterInvite(characterId = characterId, message = message))
+          ),
           include = include
         )
 

@@ -27,7 +27,8 @@ import com.vivi.matchmaker.model.NotificationType
   * @param isReady
   *   whether this entry has just filled it and it waits on its owner to start it
   * @param message
-  *   what the player who entered wrote as they did, under their name, quoted in the mails about the entry
+  *   what the player who entered wrote as they did, under their name, quoted in the mails about the entry -- or, for
+  *   [[NotificationType.InvitationReceived]], what the owner wrote with the invitation, under theirs
   */
 case class ChallengeNews(
     gameName: String,
@@ -54,12 +55,13 @@ case class ChallengeNews(
   */
 object ChallengeMail extends NotificationMail[ChallengeNews] {
 
-    /* The entry's message, in the mails about an entry: not in a withdrawal's, nor in an invitation's, which are not
-     * about one. */
+    /* The entry's message, in the mails about an entry, and the owner's, in the mail inviting somebody: not in a
+     * withdrawal's, nor in a refusal's, which say nothing of their own. */
     override protected def said(kind: NotificationType, news: ChallengeNews): Seq[SaidMessage] =
         kind match {
             case NotificationType.CompetitionEntered if news.isJoined => news.message.toSeq
             case NotificationType.InvitationAccepted                  => news.message.toSeq
+            case NotificationType.InvitationReceived                  => news.message.toSeq
             case _                                                    => Seq.empty
         }
 

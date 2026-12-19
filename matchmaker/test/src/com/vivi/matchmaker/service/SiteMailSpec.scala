@@ -225,6 +225,33 @@ class SiteMailSpec extends FunSuite {
         assert(isOnMain(onMain.head), onMain.head.body)
     }
 
+    test("an invitation made on a site sends the invitee there, quoting what the owner wrote, cleaned") {
+        val f = run(fixture())
+        val id = run(started(f, Some(f.site)))
+        f.notifier.clear()
+
+        val invitee = run(register(f.services, "invitee"))
+        run(
+          f.services.tournaments.invite(
+            gameId = f.game.gameId,
+            tournamentId = id,
+            playerId = invitee.playerId,
+            callerExternalId = f.red.externalId,
+            message = Some("  come and play\r\n\r\n\r\nbring a friend  ")
+          )
+        )
+
+        val mails = f.notifier.messages
+        assertEquals(mails.map(_.recipient), List(invitee.email.get), mails)
+        val quoted = MailTemplates.render(
+          "mail.message.said",
+          "author" -> f.red.nickname,
+          "lines" -> "> come and play\n>\n> bring a friend"
+        )
+        assert(mails.head.body.contains(quoted), mails.head.body)
+        assert(isOnSite(mails.head), mails.head.body)
+    }
+
     test("a tournament made on a site sends its owner's round-over mail to that site") {
         val f = run(fixture())
         val id = run(started(f, Some(f.site)))

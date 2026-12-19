@@ -259,6 +259,21 @@ class ChallengeMailSpec extends FunSuite {
         }
     }
 
+    test("an invitation quotes what its owner wrote with it, after the news") {
+        val owners = SaidMessage(author = "carol", text = "fancy a game?")
+        val mail = compose(kind = NotificationType.InvitationReceived, news = news().copy(message = Some(owners))).get
+
+        val quotedOwners =
+            MailTemplates.render("mail.message.said", "author" -> "carol", "lines" -> "> fancy a game?")
+        assertEquals(mail.body, letter(says("mail.invitation.received.body") + "\n\n" + quotedOwners))
+        assertEquals(mail.subject, says("mail.invitation.received.subject"))
+    }
+
+    test("a refusal quotes nothing, whatever it is given") {
+        val mail = compose(kind = NotificationType.InvitationRejected, news = news().copy(message = Some(said))).get
+        assert(!mail.body.contains("good luck"), mail.body)
+    }
+
     test("a withdrawal quotes nothing, whatever it is given") {
         val mail = compose(
           kind = NotificationType.CompetitionEntered,
